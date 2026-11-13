@@ -18,6 +18,7 @@ import (
 )
 
 type Options struct {
+	OnChange         func()
 	TitlebarTrailing float32
 	Storage          instructions.Config
 	Invalidator      *app.Invalidator
@@ -204,6 +205,9 @@ func (p *Page) save(generate bool) bool {
 		err = p.store.Generate()
 	}
 	p.rebuild()
+	if p.opts.OnChange != nil && !p.saveFailed {
+		p.opts.OnChange()
+	}
 	p.result(err)
 	return err == nil || errors.Is(err, instructions.ErrConflict)
 }
