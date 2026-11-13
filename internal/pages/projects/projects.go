@@ -252,7 +252,7 @@ func (p *Page) Dialog(f ui.C, _ gfx.Theme) {
 		if p.observation.Missing {
 			body = "（文件不存在）"
 		}
-		ui.Paragraph(f, body, 12).FontSize(12)
+		ui.Scroll(f.Key("project-confirm-body")).Height(260).FillWidth().Children(func() { ui.Paragraph(f, body, max(1, strings.Count(body, "\n")+1)+len([]rune(body))/20).FontSize(12) })
 	}, func() {
 		if ui.Button(f, "取消接管").Outline().Clicked() {
 			p.modal.Open = false
@@ -269,10 +269,7 @@ func (p *Page) Dialog(f ui.C, _ gfx.Theme) {
 				p.Sync()
 			}
 		} else if ui.Button(f, "确认接管").Clicked() {
-			err := p.manager.Takeover(p.selected, p.observation)
-			if err == nil {
-				err = p.manager.SetSnippet(p.selected, p.pending, true)
-			}
+			err := p.manager.TakeoverSnippet(p.selected, p.observation, p.pending)
 			p.result(err)
 			p.modal.Open = false
 			p.Sync()

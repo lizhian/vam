@@ -36,10 +36,11 @@ type Snippet struct {
 	Enabled, Global, Selected bool
 }
 type selection struct {
-	Snippets     []string   `json:"snippets,omitempty"`
-	Instructions bool       `json:"instructions,omitempty"`
-	Skills       []SkillRef `json:"skills,omitempty"`
-	Managed      []SkillRef `json:"managed,omitempty"`
+	Takeover     *instructions.Observation `json:"takeover,omitempty"`
+	Snippets     []string                  `json:"snippets,omitempty"`
+	Instructions bool                      `json:"instructions,omitempty"`
+	Skills       []SkillRef                `json:"skills,omitempty"`
+	Managed      []SkillRef                `json:"managed,omitempty"`
 }
 type snapshot struct {
 	Version  int                   `json:"version"`
@@ -64,7 +65,14 @@ type Manager struct {
 
 func Open(config Config, library SkillLibrary) (*Manager, error) {
 	m := &Manager{config: config, library: library, data: snapshot{Version: 1, Projects: map[string]*selection{}}}
-	if err := readJSON(filepath.Join(config.Root, "projects.json"), &m.data); err != nil {
+	b, err := os.ReadFile(filepath.Join(config.Root, "projects.json"))
+	if err == nil {
+		var data snapshot
+		if err = json.Unmarshal(b, &data); err != nil {
+			return nil, err
+		}
+		m.data = data
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	if m.data.Version != 1 || m.data.Projects == nil {
@@ -82,6 +90,13 @@ func Open(config Config, library SkillLibrary) (*Manager, error) {
 	}
 	return m, nil
 }
+func (m *Manager) canEnable(ref SkillRef) error {
+	if library, ok := m.library.(interface{ CanEnable(string, string) error }); ok {
+		return library.CanEnable(ref.Source, ref.Name)
+	}
+	return domain.ErrUnsupported
+}
+
 func validRef(ref SkillRef) bool {
 	return domain.ValidSourceName(ref.Source) && domain.ValidSkillName(ref.Name)
 }
@@ -202,6 +217,9 @@ func (m *Manager) SetSkill(path, source, name string, on bool) error {
 		}
 	}
 	if on {
+		if err := m.canEnable(ref); err != nil {
+			return err
+		}
 		next = append(next, ref)
 	}
 	s.Skills = next
@@ -262,7 +280,14 @@ func (m *Manager) syncProject(path string, s *selection) error {
 	for ref := range all {
 		skill, found := statuses[ref]
 		on := selected[ref] && found && !skill.Expired && !skill.Enabled
-		if err := m.setLink(path, ref, on); err != nil {
+		err := error(nil)
+		if on {
+			err = m.canEnable(ref)
+		}
+		if err == nil {
+			err = m.setLink(path, ref, on)
+		}
+		if err != nil {
 			failures = append(failures, err)
 			managed = append(managed, ref)
 			if selected[ref] && found && !skill.Expired {

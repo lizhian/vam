@@ -339,6 +339,79 @@ func TestSharedInstructionsReorderRemoveAndRestart(t *testing.T) {
 	}
 }
 
+func TestProjectEnableFailsWhenExpirationMetadataUnavailable(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "repo")
+	os.Mkdir(project, 0700)
+	cfg := projects.Config{Root: filepath.Join(root, "data"), Skills: filepath.Join(root, "skills")}
+	put(t, filepath.Join(cfg.Skills, "source", "review", "SKILL.md"), "# Review")
+	lib, err := library.New(library.Config{Root: cfg.Skills, Tmp: filepath.Join(root, "tmp"), DBPath: root, EnabledDir: filepath.Join(root, "global"), Installer: skillinstall.Npx{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	m, _ := projects.Open(cfg, lib)
+	if err = m.SetSkill(project, "source", "review", true); err == nil {
+		t.Fatal("enabled without expiration metadata")
+	}
+	if _, err = os.Lstat(filepath.Join(project, ".agents", "skills", "vam@source@review")); !os.IsNotExist(err) {
+		t.Fatal("created unchecked link")
+	}
+}
+
+func TestIncompleteMetadataRejectedWithoutReplacement(t *testing.T) {
+	for _, body := range []string{"{}", "null", `{"projects":{}}`, `{"version":1}`} {
+		t.Run(body, func(t *testing.T) {
+			cfg := projects.Config{Root: t.TempDir()}
+			put(t, filepath.Join(cfg.Root, "projects.json"), body)
+			if _, err := projects.Open(cfg, nil); err == nil {
+				t.Fatal("accepted incomplete config")
+			}
+			if b, _ := os.ReadFile(filepath.Join(cfg.Root, "projects.json")); string(b) != body {
+				t.Fatal("overwrote config")
+			}
+		})
+	}
+}
+
+func TestConfirmedSnippetIntentSurvivesTakeoverWriteFailure(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "repo")
+	os.Mkdir(project, 0700)
+	cfg := projects.Config{Root: filepath.Join(root, "data"), Instructions: instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "global", "AGENTS.md")}}
+	lib, _ := instructions.Open(cfg.Instructions)
+	lib.Initialize()
+	id := lib.Data.Add("One", "One")
+	lib.Save()
+	m, _ := projects.Open(cfg, nil)
+	o, _ := m.Observe(project)
+	// A directory replacing the absent file makes takeover fail safely.
+	os.Mkdir(filepath.Join(project, "AGENTS.md"), 0700)
+	if err := m.TakeoverSnippet(project, o, id); err == nil {
+		t.Fatal("expected takeover failure")
+	}
+	os.Remove(filepath.Join(project, "AGENTS.md"))
+	// Stale confirmation must not have saved an intent.
+	v, _ := m.View(project)
+	if v.Initialized {
+		t.Fatal("accepted stale confirmation")
+	}
+	o, _ = m.Observe(project)
+	if err := m.TakeoverSnippet(project, o, id); err != nil {
+		t.Fatal(err)
+	}
+	m, err := projects.Open(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = m.Sync()[project]; err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(project, "AGENTS.md")); string(b) != "One\n" {
+		t.Fatalf("lost confirmation intent %q", b)
+	}
+}
+
 func TestDiscoverMergesToolsAndDoesNotWriteProjects(t *testing.T) {
 	root := t.TempDir()
 	project := filepath.Join(root, "repo")

@@ -63,6 +63,22 @@ func (m *Manager) Observe(path string) (instructions.Observation, error) {
 
 // Takeover binds explicit confirmation to the version shown to the user.
 func (m *Manager) Takeover(path string, observed instructions.Observation) error {
+	return m.takeover(path, observed, "")
+}
+
+// TakeoverSnippet persists the confirmed selection before any output is generated.
+func (m *Manager) TakeoverSnippet(path string, observed instructions.Observation, id string) error {
+	shared, err := m.shared()
+	if err != nil {
+		return err
+	}
+	n := shared.Data.Snippet(id)
+	if n == nil || n.Enabled {
+		return errors.New("片段不存在或已全局启用")
+	}
+	return m.takeover(path, observed, id)
+}
+func (m *Manager) takeover(path string, observed instructions.Observation, id string) error {
 	if err := existing(path); err != nil {
 		return err
 	}
@@ -83,10 +99,11 @@ func (m *Manager) Takeover(path string, observed instructions.Observation) error
 		m.data.Projects[path] = s
 	}
 	s.Instructions = true
-	if err = m.save(); err != nil {
-		return err
+	if id != "" && !slices.Contains(s.Snippets, id) {
+		s.Snippets = append(s.Snippets, id)
 	}
-	if err = out.Initialize(); err != nil {
+	s.Takeover = &observed
+	if err = m.save(); err != nil {
 		return err
 	}
 	return m.syncInstructions(path, s)
@@ -133,8 +150,21 @@ func (m *Manager) syncInstructions(path string, s *selection) error {
 		return err
 	}
 	if !out.Data.Initialized {
-		return ErrTakeover
+		if s.Takeover == nil {
+			return ErrTakeover
+		}
+		now, err := out.Observe()
+		if err != nil {
+			return err
+		}
+		if now.Digest != s.Takeover.Digest {
+			return instructions.ErrConflict
+		}
+		if err = out.Initialize(); err != nil {
+			return err
+		}
 	}
+	s.Takeover = nil
 	shared, err := m.shared()
 	if err != nil {
 		return err

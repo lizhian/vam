@@ -5,6 +5,13 @@ import (
 	"github.com/lizhian/viva-agents-manager/internal/domain"
 )
 
+func (s notifyingStore) CanEnable(source, skill string) error {
+	if store, ok := s.Store.(interface{ CanEnable(string, string) error }); ok {
+		return store.CanEnable(source, skill)
+	}
+	return domain.ErrUnsupported
+}
+
 // notifyingStore preserves the skill library interface while notifying the window
 // after mutations (including partial failures) that can affect project output.
 type notifyingStore struct {
