@@ -249,6 +249,96 @@ func TestExpirationWhileProjectMissingNeverRestoresSelection(t *testing.T) {
 	}
 }
 
+func TestSkillDirectoriesCannotRedirectWritesOutsideProject(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "repo")
+	outside := filepath.Join(root, "outside")
+	os.Mkdir(project, 0700)
+	os.Mkdir(outside, 0700)
+	cfg := projects.Config{Root: filepath.Join(root, "data"), Skills: filepath.Join(root, "skills")}
+	put(t, filepath.Join(cfg.Skills, "source", "review", "SKILL.md"), "# Review")
+	lib, err := library.New(library.Config{Root: cfg.Skills, Tmp: filepath.Join(root, "tmp"), DBPath: filepath.Join(root, "index"), EnabledDir: filepath.Join(root, "global"), Installer: skillinstall.Npx{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	if err = os.Symlink(outside, filepath.Join(project, ".agents")); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := projects.Open(cfg, lib)
+	if err = m.SetSkill(project, "source", "review", true); err == nil {
+		t.Fatal("followed external directory symlink")
+	}
+	entries, _ := os.ReadDir(outside)
+	if len(entries) != 0 {
+		t.Fatal("wrote outside project")
+	}
+}
+
+func TestDiscoveryReportsBrokenSourceAndKeepsOtherTools(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "repo")
+	os.Mkdir(project, 0700)
+	cfg := projects.Config{Root: filepath.Join(root, "data"), Pi: filepath.Join(root, "pi"), Codex: filepath.Join(root, "codex")}
+	put(t, filepath.Join(cfg.Codex, ".codex-global-state.json"), "broken")
+	header, _ := json.Marshal(map[string]string{"cwd": project})
+	put(t, filepath.Join(cfg.Pi, "sessions", "x", "one.jsonl"), string(header))
+	m, err := projects.Open(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.Discover()
+	if err == nil || len(list) != 1 || list[0].Path != project {
+		t.Fatalf("list=%v err=%v", list, err)
+	}
+}
+func TestCorruptMetadataNeverOverwritesProjectFiles(t *testing.T) {
+	root := t.TempDir()
+	cfg := projects.Config{Root: filepath.Join(root, "data")}
+	put(t, filepath.Join(cfg.Root, "projects.json"), "broken")
+	if _, err := projects.Open(cfg, nil); err == nil {
+		t.Fatal("accepted corrupt config")
+	}
+	if b, _ := os.ReadFile(filepath.Join(cfg.Root, "projects.json")); string(b) != "broken" {
+		t.Fatal("replaced corrupt config")
+	}
+}
+func TestSharedInstructionsReorderRemoveAndRestart(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "repo")
+	os.Mkdir(project, 0700)
+	cfg := projects.Config{Root: filepath.Join(root, "data"), Instructions: instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "global", "AGENTS.md")}}
+	lib, _ := instructions.Open(cfg.Instructions)
+	lib.Initialize()
+	a := lib.Data.Add("A", "Alpha")
+	b := lib.Data.Add("B", "Beta")
+	lib.Save()
+	m, _ := projects.Open(cfg, nil)
+	o, _ := m.Observe(project)
+	m.Takeover(project, o)
+	m.SetSnippet(project, b, true)
+	m.SetSnippet(project, a, true)
+	lib.Data.Move(b, a)
+	lib.Save()
+	m.Sync()
+	if data, _ := os.ReadFile(filepath.Join(project, "AGENTS.md")); string(data) != "Beta\n\nAlpha\n" {
+		t.Fatalf("order %q", data)
+	}
+	lib.Data.Snippets = nil
+	lib.Save()
+	m.Sync()
+	if data, _ := os.ReadFile(filepath.Join(project, "AGENTS.md")); len(data) != 0 {
+		t.Fatalf("removed snippets still output %q", data)
+	}
+	m, err := projects.Open(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = m.Sync()[project]; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestDiscoverMergesToolsAndDoesNotWriteProjects(t *testing.T) {
 	root := t.TempDir()
 	project := filepath.Join(root, "repo")

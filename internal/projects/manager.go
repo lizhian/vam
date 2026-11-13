@@ -71,7 +71,7 @@ func Open(config Config, library SkillLibrary) (*Manager, error) {
 		return nil, errors.New("不支持或损坏的项目配置")
 	}
 	for path, s := range m.data.Projects {
-		if !filepath.IsAbs(path) || s == nil {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path || s == nil {
 			return nil, errors.New("无效项目记录")
 		}
 		for _, ref := range append(append([]SkillRef{}, s.Skills...), s.Managed...) {
@@ -290,6 +290,9 @@ func (m *Manager) syncProject(path string, s *selection) error {
 	return errors.Join(failures...)
 }
 func (m *Manager) setLink(path string, ref SkillRef, on bool) error {
+	if err := safeSkillDirectories(path, on); err != nil {
+		return err
+	}
 	link := filepath.Join(path, ".agents", "skills", "vam@"+ref.Source+"@"+ref.Name)
 	target := filepath.Join(m.config.Skills, ref.Source, ref.Name)
 	_, err := os.Lstat(link)
