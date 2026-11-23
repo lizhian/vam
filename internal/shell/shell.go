@@ -6,12 +6,15 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
+	"sync/atomic"
 
 	"github.com/lizhian/viva-agents-manager/internal/domain"
 	"github.com/lizhian/viva-agents-manager/internal/kit"
 	"github.com/lizhian/viva-agents-manager/internal/pages"
 	"github.com/lizhian/viva-agents-manager/internal/pages/agentsmd"
+	projectpage "github.com/lizhian/viva-agents-manager/internal/pages/projects"
 	"github.com/lizhian/viva-agents-manager/internal/pages/skills"
+	"github.com/lizhian/viva-agents-manager/internal/projects"
 )
 
 // The content column's narrowest width, with and without a page column beside
@@ -24,11 +27,13 @@ const (
 // Shell owns the window: the pages the navigation selects between, the two
 // splitters, and the theme.
 type Shell struct {
-	tree    gfx.Tree
-	theme   kit.Theme
-	nav     kit.Nav
-	pages   []pages.Page
-	current int
+	tree          gfx.Tree
+	theme         kit.Theme
+	nav           kit.Nav
+	pages         []pages.Page
+	current       int
+	projectsDirty atomic.Bool
+	projectPage   *projectpage.Page
 
 	split      ui.SplitterState
 	natural    float32
@@ -51,17 +56,33 @@ func New(store domain.Store) *Shell { return NewWithOptions(store, agentsmd.Opti
 
 // NewWithOptions injects instruction storage.
 func NewWithOptions(store domain.Store, options agentsmd.Options) *Shell {
+	config, _ := projects.DefaultConfig(options.Storage)
+	// Injected instruction storage also isolates project state in tests.
+	if options.Storage.Root != "" {
+		config.Root = options.Storage.Root + "-projects"
+		config.Codex = ""
+		config.Pi = ""
+	}
+	return NewWithProjectOptions(store, options, config)
+}
+
+func NewWithProjectOptions(store domain.Store, options agentsmd.Options, config projects.Config) *Shell {
 	s := &Shell{}
 	root := s.tree.Feature("shell")
 	s.divider = s.tree.ID(root, "divider")
 	s.pageDivider = s.tree.ID(root, "divider-page")
 	_, s.trailing = app.TitlebarInsets()
 
+	changed := func() { s.projectsDirty.Store(true); s.invalidator.Invalidate() }
+	options.OnChange = changed
+	store = notifyingStore{Store: store, changed: changed}
+	s.projectPage = projectpage.New(&s.tree, s.tree.Sub(root, s.tree.Name("projects")), config, store)
 	options.Invalidator = &s.invalidator
 	options.TitlebarTrailing = s.trailing
 	s.pages = []pages.Page{
 		skills.New(&s.tree, s.tree.Sub(root, s.tree.Name("skills")), store, &s.invalidator),
 		agentsmd.New(&s.tree, s.tree.Sub(root, s.tree.Name("agentsmd")), options),
+		s.projectPage,
 	}
 	s.nav = kit.Nav{
 		Items:    pageNames(s.pages),
@@ -133,6 +154,9 @@ func (s *Shell) wake() {
 func (s *Shell) page() pages.Page { return s.pages[s.current] }
 
 func (s *Shell) paint(canvas *gfx.Canvas, size gfx.Size) {
+	if s.projectsDirty.Swap(false) {
+		s.projectPage.Sync()
+	}
 	theme := s.theme.Current()
 	s.fit(canvas)
 
@@ -174,6 +198,9 @@ func (s *Shell) declare(f ui.C, theme gfx.Theme) {
 					return
 				}
 				s.current = index
+				if page, ok := s.page().(interface{ Enter() }); ok {
+					page.Enter()
+				}
 			})
 
 			// The sidebar may grow, but not shrink past the width its labels need.
