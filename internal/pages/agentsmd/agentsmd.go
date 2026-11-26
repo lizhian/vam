@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lizhian/viva-agents-manager/internal/instructions"
-	"github.com/lizhian/viva-agents-manager/internal/kit"
-	"github.com/lizhian/viva-agents-manager/internal/pages"
+	"github.com/lizhian/vam/internal/instructions"
+	"github.com/lizhian/vam/internal/kit"
+	"github.com/lizhian/vam/internal/pages"
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"

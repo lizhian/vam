@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lizhian/viva-agents-manager/internal/domain"
+	"github.com/lizhian/vam/internal/domain"
 )
 
 func TestExpiredSkillStaysDisabledAcrossUpdatesAndReopening(t *testing.T) {

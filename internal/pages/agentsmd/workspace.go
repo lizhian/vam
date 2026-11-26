@@ -3,7 +3,7 @@ package agentsmd
 import (
 	"slices"
 
-	"github.com/lizhian/viva-agents-manager/internal/kit"
+	"github.com/lizhian/vam/internal/kit"
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"

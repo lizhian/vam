@@ -15,7 +15,8 @@ import (
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 
-	"github.com/lizhian/viva-agents-manager/internal/domain"
+	"github.com/lizhian/vam/internal/domain"
+	"github.com/lizhian/vam/internal/storage"
 )
 
 // Config is where a library keeps its files, and who fetches repositories.
@@ -44,11 +45,7 @@ type Library struct {
 
 // Dir is where the application keeps everything on this machine.
 func Dir() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".viva-agents-manager"), nil
+	return storage.Dir()
 }
 
 // Open prepares the library under the application's own folder.

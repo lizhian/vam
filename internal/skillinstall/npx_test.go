@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/lizhian/viva-agents-manager/internal/domain"
+	"github.com/lizhian/vam/internal/domain"
 )
 
 // TestFindNpx checks that npx is found by scanning the path, and reported as

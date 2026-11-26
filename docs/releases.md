@@ -15,7 +15,7 @@ python3 tools/release.py prepare v1.0.0
 go vet ./...
 go test ./... -count=1
 go install github.com/vivaui/viva/cmd/viva@v0.6.1
-viva package --target darwin --arch arm64 --format dmg,zip --no-sign -o 'bin/packages/Viva Agents Manager.app'
+viva package --target darwin --arch arm64 --format dmg,zip --no-sign -o 'bin/packages/vam.app'
 python3 tools/release.py verify v1.0.0 --target darwin --arch arm64 --dir bin/packages
 ```
 

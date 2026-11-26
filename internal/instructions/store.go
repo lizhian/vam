@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"unicode/utf8"
+
+	"github.com/lizhian/vam/internal/storage"
 )
 
 var ErrConflict = errors.New("AGENTS.md 已被外部修改，生成已暂停")
@@ -34,11 +36,15 @@ type View struct {
 }
 
 func DefaultConfig() (Config, error) {
+	dir, err := storage.Dir()
+	if err != nil {
+		return Config{}, err
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return Config{}, err
 	}
-	return Config{Root: filepath.Join(home, ".viva-agents-manager", "agentsmd"), Target: filepath.Join(home, ".agents", "AGENTS.md")}, nil
+	return Config{Root: filepath.Join(dir, "agentsmd"), Target: filepath.Join(home, ".agents", "AGENTS.md")}, nil
 }
 
 // Open only reads. First-use initialization is explicit, so navigation and tests

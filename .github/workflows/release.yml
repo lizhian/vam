@@ -77,7 +77,7 @@ jobs:
         run: |
           output=bin/packages
           if [ "$TARGET" = darwin ]; then
-            output="$output/Viva Agents Manager.app"
+            output="$output/vam.app"
           fi
           viva package --target "$TARGET" --arch "$ARCH" --format "$FORMATS" --no-sign -o "$output"
           python3 tools/release.py verify "$RELEASE_TAG" --target "$TARGET" --arch "$ARCH" --dir bin/packages
@@ -125,9 +125,9 @@ jobs:
           else
             notes="docs/releases/${RELEASE_TAG#v}.md"
             if [ -f "$notes" ]; then
-              gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Viva Agents Manager $RELEASE_TAG" --notes-file "$notes"
+              gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "vam $RELEASE_TAG" --notes-file "$notes"
             else
-              gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Viva Agents Manager $RELEASE_TAG" --generate-notes
+              gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "vam $RELEASE_TAG" --generate-notes
             fi
           fi
           gh release upload "$RELEASE_TAG" bin/release/* --repo "$GITHUB_REPOSITORY" --clobber

@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/lizhian/viva-agents-manager/internal/domain"
+	"github.com/lizhian/vam/internal/domain"
 )
 
 // linkPath names a link without changing the skill's own directory or metadata.

@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lizhian/viva-agents-manager/internal/skillinstall"
+	"github.com/lizhian/vam/internal/skillinstall"
 )
 
 // TestInstallFromARealRepository is the whole chain against the real thing: npx

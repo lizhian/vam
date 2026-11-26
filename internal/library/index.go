@@ -6,7 +6,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/lizhian/viva-agents-manager/internal/domain"
+	"github.com/lizhian/vam/internal/domain"
 )
 
 // schemaVersion is how many migrations have been applied. It lives in SQLite's

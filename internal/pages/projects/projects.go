@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lizhian/viva-agents-manager/internal/domain"
-	"github.com/lizhian/viva-agents-manager/internal/instructions"
-	"github.com/lizhian/viva-agents-manager/internal/kit"
-	"github.com/lizhian/viva-agents-manager/internal/pages"
-	model "github.com/lizhian/viva-agents-manager/internal/projects"
+	"github.com/lizhian/vam/internal/domain"
+	"github.com/lizhian/vam/internal/instructions"
+	"github.com/lizhian/vam/internal/kit"
+	"github.com/lizhian/vam/internal/pages"
+	model "github.com/lizhian/vam/internal/projects"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 )

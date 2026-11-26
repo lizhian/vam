@@ -2,7 +2,7 @@ package shell
 
 import (
 	"context"
-	"github.com/lizhian/viva-agents-manager/internal/domain"
+	"github.com/lizhian/vam/internal/domain"
 )
 
 func (s notifyingStore) CanEnable(source, skill string) error {

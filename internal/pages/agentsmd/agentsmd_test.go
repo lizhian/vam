@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lizhian/viva-agents-manager/internal/instructions"
+	"github.com/lizhian/vam/internal/instructions"
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"

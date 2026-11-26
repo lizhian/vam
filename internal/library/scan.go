@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lizhian/viva-agents-manager/internal/domain"
+	"github.com/lizhian/vam/internal/domain"
 )
 
 // scan reads the library folder: every directory in it is a source, and every

@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lizhian/viva-agents-manager/internal/domain"
-	"github.com/lizhian/viva-agents-manager/internal/instructions"
-	"github.com/lizhian/viva-agents-manager/internal/pages/agentsmd"
+	"github.com/lizhian/vam/internal/domain"
+	"github.com/lizhian/vam/internal/instructions"
+	"github.com/lizhian/vam/internal/pages/agentsmd"
 	"github.com/vivaui/viva/headless"
 )
 

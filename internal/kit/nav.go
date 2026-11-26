@@ -1,7 +1,7 @@
 package kit
 
 import (
-	"github.com/lizhian/viva-agents-manager/internal/version"
+	"github.com/lizhian/vam/internal/version"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 )

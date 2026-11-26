@@ -12,10 +12,12 @@ import (
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/headless"
 
-	"github.com/lizhian/viva-agents-manager/internal/domain"
-	"github.com/lizhian/viva-agents-manager/internal/kit"
-	"github.com/lizhian/viva-agents-manager/internal/library"
+	"github.com/lizhian/vam/internal/domain"
+	"github.com/lizhian/vam/internal/kit"
+	"github.com/lizhian/vam/internal/library"
+	"github.com/lizhian/vam/internal/storage"
 )
 
 // newWindow builds the window over the placeholder store, driven without a
@@ -1030,3 +1032,99 @@ func TestURLInstallAndRemoveFromDialog(t *testing.T) {
 		t.Fatal("tree did not reload after removal")
 	}
 }
+
+func TestWindowTitleIsVam(t *testing.T) {
+	window := New(domain.NewMemory())
+	if got := window.Config().Title; got != "vam" {
+		t.Fatalf("Title = %q, want %q", got, "vam")
+	}
+}
+
+func TestStartupErrorWindowDisplaysConflictAndDoesNotTouchStorage(t *testing.T) {
+	home := t.TempDir()
+	oldDir := filepath.Join(home, storage.LegacyDirName)
+	newDir := filepath.Join(home, storage.DirName)
+	if err := os.MkdirAll(filepath.Join(oldDir, "skills"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(newDir, "skills"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	migrationErr := storage.Migrate(home)
+	if migrationErr == nil {
+		t.Fatal("expected migration conflict error")
+	}
+
+	window := NewStartupError(migrationErr)
+	cfg := window.Config()
+	if cfg.Title != "vam" {
+		t.Fatalf("Title = %q, want %q", cfg.Title, "vam")
+	}
+
+	session, err := headless.Open(cfg, nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	for _, width := range []int{1100, 720} {
+		if err := session.Resize(width, 720); err != nil {
+			t.Fatal(err)
+		}
+		snap := session.Snapshot()
+		for _, problem := range headless.CheckLayout(snap) {
+			t.Errorf("width=%d: %+v", width, problem)
+		}
+		var text strings.Builder
+		for _, label := range snap.Labels {
+			text.WriteString(label.Value)
+		}
+		rendered := text.String()
+		if !strings.Contains(rendered, "无法迁移数据目录") {
+			t.Fatalf("width=%d: missing startup error heading in %q", width, rendered)
+		}
+		if !strings.Contains(rendered, oldDir) || !strings.Contains(rendered, newDir) {
+			t.Fatalf("width=%d: missing conflict paths in %q", width, rendered)
+		}
+	}
+
+	// Verify input routing and storage isolation on startup error window.
+	var canvas gfx.Canvas
+	driver, err := app.NewDriver(window.Config(), &canvas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer driver.Close()
+	if err := driver.Click(100, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Scroll(gfx.ScrollEvent{X: 100, Y: 100, DeltaY: 50}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := driver.Shortcut('c'); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Key(gfx.KeyEscape, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := window.Config().TextInput(app.TextInputContext{}); got != nil {
+		t.Fatalf("TextInput = %+v, want nil", got)
+	}
+	window.invalidator.Invalidate()
+	if err := driver.Pump(); err != nil {
+		t.Fatal(err)
+	}
+	closed := false
+	window.Config().OnCloseRequest(func() { closed = true })
+	if !closed {
+		t.Fatal("startup error window refused close")
+	}
+
+	for _, dir := range []string{oldDir, newDir} {
+		if _, err := os.Stat(filepath.Join(dir, "sqlite.db")); !os.IsNotExist(err) {
+			t.Fatalf("startup error window created sqlite.db inside %s", dir)
+		}
+	}
+}
+

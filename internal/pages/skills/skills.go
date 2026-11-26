@@ -18,10 +18,10 @@ import (
 	"github.com/vivaui/viva/markdown"
 	"github.com/vivaui/viva/ui"
 
-	"github.com/lizhian/viva-agents-manager/internal/domain"
-	"github.com/lizhian/viva-agents-manager/internal/icons"
-	"github.com/lizhian/viva-agents-manager/internal/kit"
-	"github.com/lizhian/viva-agents-manager/internal/pages"
+	"github.com/lizhian/vam/internal/domain"
+	"github.com/lizhian/vam/internal/icons"
+	"github.com/lizhian/vam/internal/kit"
+	"github.com/lizhian/vam/internal/pages"
 )
 
 const (

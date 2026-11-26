@@ -1,8 +1,8 @@
 [app]
-name = "Viva Agents Manager"
-id = "com.github.lizhian.viva-agents-manager"
+name = "vam"
+id = "com.github.lizhian.vam"
 version = "1.2.1"
-executable = "viva-agents-manager"
+executable = "vam"
 package = "."
 icon = "assets/app-icon.png"
 
@@ -16,11 +16,11 @@ copyright = "lizhian"
 
 [windows]
 publisher = "lizhian"
-url = "https://github.com/lizhian/viva-agents-manager"
+url = "https://github.com/lizhian/vam"
 
 [linux]
 category = "Development"
 comment = "Manage local agent skills and AGENTS.md instruction snippets"
 maintainer = "lizhian <503457938@qq.com>"
-homepage = "https://github.com/lizhian/viva-agents-manager"
+homepage = "https://github.com/lizhian/vam"
 keywords = ["agents", "skills", "development"]

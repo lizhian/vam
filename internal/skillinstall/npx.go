@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lizhian/viva-agents-manager/internal/domain"
+	"github.com/lizhian/vam/internal/domain"
 )
 
 // pathProbeTimeout bounds the login-shell probe. A shell whose startup blocks

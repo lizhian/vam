@@ -3,7 +3,7 @@ package library
 import (
 	"fmt"
 
-	"github.com/lizhian/viva-agents-manager/internal/domain"
+	"github.com/lizhian/vam/internal/domain"
 )
 
 // expired reads user metadata, not the disposable directory index. A failure

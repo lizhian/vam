@@ -20,3 +20,5 @@
 启用状态的存储决策已由 [ADR-0003](0003-enablement-from-symlinks.md) 取代：实际软链可以表达启用状态，无需存入数据库。
 
 [ADR-0006](0006-manual-skill-expiration.md) 增加独立保存的过期标记：它是用户元数据，不能随派生索引重建或删除。
+
+应用更名为 `vam` 后，数据目录路径已由 [ADR-0010](0010-vam-data-dir-migration.md) 迁移至 `~/.vam`。

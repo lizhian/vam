@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lizhian/viva-agents-manager/internal/domain"
+	"github.com/lizhian/vam/internal/domain"
 )
 
 // fakeSkill is one skill a fake installer writes.

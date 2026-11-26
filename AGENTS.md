@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issue 与 spec 以 GitHub issue 形式存放在 `lizhian/viva-agents-manager`，通过 `gh` CLI 操作。见 `docs/agents/issue-tracker.md`。
+Issue 与 spec 以 GitHub issue 形式存放在 `lizhian/vam`，通过 `gh` CLI 操作。见 `docs/agents/issue-tracker.md`。
 
 ### Triage labels
 

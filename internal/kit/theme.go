@@ -6,7 +6,7 @@ package kit
 import (
 	"github.com/vivaui/viva/gfx"
 
-	"github.com/lizhian/viva-agents-manager/internal/icons"
+	"github.com/lizhian/vam/internal/icons"
 )
 
 // The theme toggle's label says what a click will do, which is what a screen

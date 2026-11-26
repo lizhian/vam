@@ -8,13 +8,14 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/lizhian/viva-agents-manager/internal/domain"
-	"github.com/lizhian/viva-agents-manager/internal/instructions"
+	"github.com/lizhian/vam/internal/domain"
+	"github.com/lizhian/vam/internal/instructions"
+	"github.com/lizhian/vam/internal/storage"
 )
 
 type Config struct {
-	Root, Codex, Pi, Skills string
-	Instructions            instructions.Config
+	Root, Codex, Pi, Skills, LegacySkills string
+	Instructions                          instructions.Config
 }
 type Project struct {
 	Path  string
@@ -268,6 +269,11 @@ func (m *Manager) syncProject(path string, s *selection) error {
 	}
 	var kept, managed []SkillRef
 	var failures []error
+	if m.config.LegacySkills != "" && m.config.Skills != "" && safeSkillDirectories(path, false) == nil {
+		if err := storage.RewriteManagedLinks(filepath.Join(path, ".agents", "skills"), m.config.LegacySkills, m.config.Skills); err != nil {
+			failures = append(failures, err)
+		}
+	}
 	selected := map[SkillRef]bool{}
 	all := map[SkillRef]bool{}
 	for _, ref := range s.Skills {

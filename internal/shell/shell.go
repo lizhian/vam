@@ -8,13 +8,13 @@ import (
 	"github.com/vivaui/viva/ui"
 	"sync/atomic"
 
-	"github.com/lizhian/viva-agents-manager/internal/domain"
-	"github.com/lizhian/viva-agents-manager/internal/kit"
-	"github.com/lizhian/viva-agents-manager/internal/pages"
-	"github.com/lizhian/viva-agents-manager/internal/pages/agentsmd"
-	projectpage "github.com/lizhian/viva-agents-manager/internal/pages/projects"
-	"github.com/lizhian/viva-agents-manager/internal/pages/skills"
-	"github.com/lizhian/viva-agents-manager/internal/projects"
+	"github.com/lizhian/vam/internal/domain"
+	"github.com/lizhian/vam/internal/kit"
+	"github.com/lizhian/vam/internal/pages"
+	"github.com/lizhian/vam/internal/pages/agentsmd"
+	projectpage "github.com/lizhian/vam/internal/pages/projects"
+	"github.com/lizhian/vam/internal/pages/skills"
+	"github.com/lizhian/vam/internal/projects"
 )
 
 // The content column's narrowest width, with and without a page column beside
@@ -34,6 +34,7 @@ type Shell struct {
 	current       int
 	projectsDirty atomic.Bool
 	projectPage   *projectpage.Page
+	startupErr    error
 
 	split      ui.SplitterState
 	natural    float32
@@ -54,12 +55,22 @@ type Shell struct {
 // New builds the window around the store that holds what it manages.
 func New(store domain.Store) *Shell { return NewWithOptions(store, agentsmd.Options{}) }
 
+// NewStartupError opens a minimal window explaining why startup stopped before
+// any local stores are opened or modified.
+func NewStartupError(err error) *Shell {
+	s := &Shell{startupErr: err}
+	_, s.trailing = app.TitlebarInsets()
+	s.view = ui.NewPage(ui.PageConfig{Tree: &s.tree, Theme: &s.paintTheme})
+	return s
+}
+
 // NewWithOptions injects instruction storage.
 func NewWithOptions(store domain.Store, options agentsmd.Options) *Shell {
 	config, _ := projects.DefaultConfig(options.Storage)
 	// Injected instruction storage also isolates project state in tests.
 	if options.Storage.Root != "" {
 		config.Root = options.Storage.Root + "-projects"
+		config.LegacySkills = ""
 		config.Codex = ""
 		config.Pi = ""
 	}
@@ -98,7 +109,7 @@ func NewWithProjectOptions(store domain.Store, options agentsmd.Options, config 
 // same application without opening anything.
 func (s *Shell) Config() app.Config {
 	config := app.Config{
-		Tree: &s.tree, Title: "Viva Agents Manager",
+		Tree: &s.tree, Title: "vam",
 		Width: 1100, Height: 720, MinWidth: 720, MinHeight: 480,
 		// WindowCustomTitlebar keeps the traffic lights but drops the title bar:
 		// the page extends the full height behind them and declares where the
@@ -120,10 +131,12 @@ func (s *Shell) Config() app.Config {
 	// whichever one has focus.
 	fields := ui.Fields(s.fields()...)
 	config.TextInput = func(context app.TextInputContext) *app.TextInput {
-		if page, ok := s.page().(interface {
-			TextInput(app.TextInputContext) *app.TextInput
-		}); ok {
-			return page.TextInput(context)
+		if s.startupErr == nil && len(s.pages) > 0 {
+			if page, ok := s.page().(interface {
+				TextInput(app.TextInputContext) *app.TextInput
+			}); ok {
+				return page.TextInput(context)
+			}
 		}
 		return fields(context)
 	}
@@ -154,7 +167,15 @@ func (s *Shell) wake() {
 func (s *Shell) page() pages.Page { return s.pages[s.current] }
 
 func (s *Shell) paint(canvas *gfx.Canvas, size gfx.Size) {
-	if s.projectsDirty.Swap(false) {
+	if s.startupErr != nil {
+		theme := s.theme.Current()
+		bounds := gfx.Rect{Width: size.Width, Height: size.Height}
+		canvas.Fill(bounds, theme.Background)
+		s.paintTheme = theme
+		s.view.Draw(canvas, bounds, func(f ui.C) { s.declareStartupError(f) })
+		return
+	}
+	if s.projectsDirty.Swap(false) && s.projectPage != nil {
 		s.projectPage.Sync()
 	}
 	theme := s.theme.Current()
@@ -238,11 +259,25 @@ func (s *Shell) content(f ui.C, theme gfx.Theme) {
 	})
 }
 
+func (s *Shell) declareStartupError(f ui.C) {
+	ui.Column(f).Fill().Children(func() {
+		ui.Row(f).Height(kit.Titlebar).MovesWindow()
+		ui.Column(f).FillWidth().PadSides(24, 32, 24, 32).Gap(12).Children(func() {
+			ui.Text(f, "无法迁移数据目录").FontSize(20).Bold()
+			ui.Paragraph(f, s.startupErr.Error(), 6)
+			ui.Paragraph(f, "应用已停止读写本地技能库、指令片段与项目配置；请确认旧版应用已退出并手动处理冲突目录后重启 vam。", 4).Muted()
+		})
+	})
+}
+
 // onScroll routes the wheel to a list under the pointer before the page
 // handles its independently painted documents.
 func (s *Shell) onScroll(event gfx.ScrollEvent) gfx.EventResult {
 	if result := s.view.Wheel(event); result.Handled {
 		return result
+	}
+	if s.startupErr != nil || len(s.pages) == 0 {
+		return gfx.EventResult{}
 	}
 	return s.page().Scroll(event)
 }
@@ -252,11 +287,17 @@ func (s *Shell) onPointer(event gfx.PointerEvent) gfx.EventResult {
 	if result := s.view.Pointer(event); result.Handled {
 		return result
 	}
+	if s.startupErr != nil || len(s.pages) == 0 {
+		return gfx.EventResult{}
+	}
 	return s.page().Pointer(event)
 }
 
 // onShortcut gives a chord to the selected page.
 func (s *Shell) onShortcut(event gfx.KeyEvent) gfx.EventResult {
+	if s.startupErr != nil || len(s.pages) == 0 {
+		return gfx.EventResult{}
+	}
 	return s.page().Shortcut(event)
 }
 
@@ -264,6 +305,9 @@ func (s *Shell) onShortcut(event gfx.KeyEvent) gfx.EventResult {
 func (s *Shell) onKey(event gfx.KeyEvent) gfx.EventResult {
 	if result := s.view.Key(event); result.Handled {
 		return result
+	}
+	if s.startupErr != nil || len(s.pages) == 0 {
+		return gfx.EventResult{}
 	}
 	if page, ok := s.page().(interface {
 		Key(gfx.KeyEvent) gfx.EventResult

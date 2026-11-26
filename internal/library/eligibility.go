@@ -1,6 +1,6 @@
 package library
 
-import "github.com/lizhian/viva-agents-manager/internal/domain"
+import "github.com/lizhian/vam/internal/domain"
 
 // CanEnable checks authoritative expiration metadata, unlike the best-effort
 // display snapshot. Projects must fail closed when metadata cannot be read.

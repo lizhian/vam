@@ -1,4 +1,4 @@
-module github.com/lizhian/viva-agents-manager
+module github.com/lizhian/vam
 
 go 1.27.3
 

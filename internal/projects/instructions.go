@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/lizhian/viva-agents-manager/internal/instructions"
+	"github.com/lizhian/vam/internal/instructions"
 )
 
 var ErrTakeover = errors.New("需要确认接管项目 AGENTS.md")

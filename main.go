@@ -11,17 +11,24 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 
-	"github.com/lizhian/viva-agents-manager/internal/domain"
-	"github.com/lizhian/viva-agents-manager/internal/library"
-	"github.com/lizhian/viva-agents-manager/internal/shell"
-	"github.com/lizhian/viva-agents-manager/internal/skillinstall"
+	"github.com/lizhian/vam/internal/domain"
+	"github.com/lizhian/vam/internal/library"
+	"github.com/lizhian/vam/internal/shell"
+	"github.com/lizhian/vam/internal/skillinstall"
+	"github.com/lizhian/vam/internal/storage"
 )
 
 //go:embed assets/app-icon.png
 var appIconPNG []byte
 
 func main() {
-	window := shell.New(openStore())
+	var window *shell.Shell
+	if err := storage.MigrateDefault(); err != nil {
+		log.Printf("迁移数据目录失败: %v", err)
+		window = shell.NewStartupError(err)
+	} else {
+		window = shell.New(openStore())
+	}
 	config := window.Config()
 	icon, err := loadAppIcon()
 	if err != nil {

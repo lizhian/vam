@@ -6,7 +6,7 @@ import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-STEM = "viva-agents-manager"
+STEM = "vam"
 FORMATS = {
     "darwin": ("{stem}-{version}-darwin-{arch}.dmg", "{stem}-{version}-darwin-{arch}.zip"),
     "windows": ("{stem}-{version}-windows-{arch}-setup.exe", "{stem}-{version}-windows-{arch}.zip"),

@@ -7,10 +7,10 @@ import (
 	"testing"
 
 	"errors"
-	"github.com/lizhian/viva-agents-manager/internal/instructions"
-	"github.com/lizhian/viva-agents-manager/internal/library"
-	"github.com/lizhian/viva-agents-manager/internal/projects"
-	"github.com/lizhian/viva-agents-manager/internal/skillinstall"
+	"github.com/lizhian/vam/internal/instructions"
+	"github.com/lizhian/vam/internal/library"
+	"github.com/lizhian/vam/internal/projects"
+	"github.com/lizhian/vam/internal/skillinstall"
 )
 
 func put(t *testing.T, path, body string) {
@@ -449,3 +449,105 @@ not parsed conversation content
 		t.Fatal("read-only discovery created metadata")
 	}
 }
+
+func TestSyncRewritesLegacyProjectLinksAfterOfflineMigration(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "repo")
+	oldSkills := filepath.Join(root, "legacy", "skills")
+	newSkills := filepath.Join(root, "vam", "skills")
+	cfg := projects.Config{
+		Root:         filepath.Join(root, "vam", "projects"),
+		Skills:       newSkills,
+		LegacySkills: oldSkills,
+	}
+
+	put(t, filepath.Join(newSkills, "source", "review", "SKILL.md"), "# Review")
+	put(t, filepath.Join(newSkills, "source", "old", "SKILL.md"), "# Old")
+	put(t, filepath.Join(newSkills, "source", "conflict", "SKILL.md"), "# Conflict")
+
+	store, err := library.New(library.Config{
+		Root:       cfg.Skills,
+		Tmp:        filepath.Join(root, "tmp"),
+		DBPath:     filepath.Join(root, "index.db"),
+		EnabledDir: filepath.Join(root, "global"),
+		Installer:  skillinstall.Npx{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	// Seed metadata as it looked before data directory migration while the project was offline.
+	snap := map[string]any{
+		"version": 1,
+		"projects": map[string]any{
+			project: map[string]any{
+				"skills": []map[string]string{
+					{"Source": "source", "Name": "review"},
+					{"Source": "source", "Name": "old"},
+					{"Source": "source", "Name": "conflict"},
+				},
+				"managed": []map[string]string{
+					{"Source": "source", "Name": "review"},
+					{"Source": "source", "Name": "old"},
+					{"Source": "source", "Name": "conflict"},
+				},
+			},
+		},
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(cfg.Root, "projects.json"), string(raw))
+
+	if err := store.SetExpired("source", "old", true); err != nil {
+		t.Fatal(err)
+	}
+
+	m, err := projects.Open(cfg, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// First sync while project is still offline: must not create the project directory.
+	if res := m.Sync(); res[project] == nil {
+		t.Fatal("expected error syncing offline project")
+	}
+	if _, err := os.Lstat(project); !os.IsNotExist(err) {
+		t.Fatalf("offline sync created project directory: %v", err)
+	}
+
+	// Project comes back online with legacy symlinks and one conflicting file.
+	projSkills := filepath.Join(project, ".agents", "skills")
+	if err := os.MkdirAll(projSkills, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(oldSkills, "source", "review"), filepath.Join(projSkills, "vam@source@review")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(oldSkills, "source", "old"), filepath.Join(projSkills, "vam@source@old")); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(projSkills, "vam@source@conflict"), "mine")
+
+	res := m.Sync()
+	if res[project] == nil {
+		t.Fatal("expected conflict error for vam@source@conflict, got nil")
+	}
+
+	reviewLink := filepath.Join(projSkills, "vam@source@review")
+	gotTarget, err := os.Readlink(reviewLink)
+	if err != nil || gotTarget != filepath.Join(newSkills, "source", "review") {
+		t.Fatalf("review link = %q, %v; want %q", gotTarget, err, filepath.Join(newSkills, "source", "review"))
+	}
+	if data, err := os.ReadFile(filepath.Join(reviewLink, "SKILL.md")); err != nil || string(data) != "# Review" {
+		t.Fatalf("review content = %q, %v", data, err)
+	}
+	if _, err := os.Lstat(filepath.Join(projSkills, "vam@source@old")); !os.IsNotExist(err) {
+		t.Fatalf("expired legacy link was not removed: err=%v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(projSkills, "vam@source@conflict")); err != nil || string(data) != "mine" {
+		t.Fatalf("conflicting file altered: %q, %v", data, err)
+	}
+}
+

@@ -1,13 +1,23 @@
 package projects
 
 import (
-	"github.com/lizhian/viva-agents-manager/internal/instructions"
 	"os"
 	"path/filepath"
+
+	"github.com/lizhian/vam/internal/instructions"
+	"github.com/lizhian/vam/internal/storage"
 )
 
 func DefaultConfig(shared instructions.Config) (Config, error) {
 	home, err := os.UserHomeDir()
+	if err != nil {
+		return Config{}, err
+	}
+	dir, err := storage.Dir()
+	if err != nil {
+		return Config{}, err
+	}
+	legacyDir, err := storage.LegacyDir()
 	if err != nil {
 		return Config{}, err
 	}
@@ -25,5 +35,5 @@ func DefaultConfig(shared instructions.Config) (Config, error) {
 	if pi == "" {
 		pi = filepath.Join(home, ".pi", "agent")
 	}
-	return Config{Root: filepath.Join(home, ".viva-agents-manager", "projects"), Skills: filepath.Join(home, ".viva-agents-manager", "skills"), Codex: codex, Pi: pi, Instructions: shared}, nil
+	return Config{Root: filepath.Join(dir, "projects"), Skills: filepath.Join(dir, "skills"), LegacySkills: filepath.Join(legacyDir, "skills"), Codex: codex, Pi: pi, Instructions: shared}, nil
 }

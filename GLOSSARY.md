@@ -1,4 +1,4 @@
-# Viva Agents Manager
+# vam
 
 一台机器上的 agent 资产管理员：管理技能来源、安装与启用，以及组成 AGENTS.md 的指令片段。后续还会管理 MCP 服务器。
 
