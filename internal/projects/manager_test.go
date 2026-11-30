@@ -551,3 +551,86 @@ func TestSyncRewritesLegacyProjectLinksAfterOfflineMigration(t *testing.T) {
 	}
 }
 
+func TestSummaryAndViewSourceLabel(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "repo")
+	if err := os.Mkdir(project, 0700); err != nil {
+		t.Fatal(err)
+	}
+	shared := instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "global", "AGENTS.md")}
+	lib, err := instructions.Open(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lib.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	id := lib.Data.Add("Rule", "Rule body")
+	if err := lib.Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := ConfigWithRepo(root, shared)
+	put(t, filepath.Join(cfg.Skills, "owner@repo", "alpha", "SKILL.md"), "# Alpha")
+	put(t, filepath.Join(cfg.Skills, "local", "beta", "SKILL.md"), "# Beta")
+	store, err := library.New(library.Config{
+		Root:       cfg.Skills,
+		Tmp:        filepath.Join(root, "tmp"),
+		DBPath:     filepath.Join(root, "index.db"),
+		EnabledDir: filepath.Join(root, "global"),
+		Installer:  skillinstall.Npx{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	m, err := projects.Open(cfg, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Summary(project); got.Configured() || got != (projects.ProjectSummary{}) {
+		t.Fatalf("initial Summary = %+v, want zero", got)
+	}
+
+	if err := m.SetSkill(project, "owner@repo", "alpha", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Summary(project); !got.Configured() || got.Skills != 1 || got.Instructions {
+		t.Fatalf("after SetSkill Summary = %+v", got)
+	}
+
+	obs, err := m.Observe(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.TakeoverSnippet(project, obs, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Summary(project + string(filepath.Separator)); !got.Configured() || got.Skills != 1 || got.Snippets != 1 || !got.Instructions {
+		t.Fatalf("after TakeoverSnippet Summary = %+v", got)
+	}
+
+	v, err := m.View(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := map[string]string{}
+	for _, sk := range v.Skills {
+		labels[sk.Source] = sk.SourceLabel
+	}
+	if labels["owner@repo"] != "owner/repo" {
+		t.Fatalf("owner@repo SourceLabel = %q, want owner/repo", labels["owner@repo"])
+	}
+	if labels["local"] != "local" {
+		t.Fatalf("local SourceLabel = %q, want local", labels["local"])
+	}
+}
+
+func ConfigWithRepo(root string, shared instructions.Config) projects.Config {
+	return projects.Config{
+		Root:         filepath.Join(root, "data"),
+		Skills:       filepath.Join(root, "skills"),
+		Instructions: shared,
+	}
+}
