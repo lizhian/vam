@@ -87,7 +87,7 @@ func NewWithProjectOptions(store domain.Store, options agentsmd.Options, config 
 	changed := func() { s.projectsDirty.Store(true); s.invalidator.Invalidate() }
 	options.OnChange = changed
 	store = notifyingStore{Store: store, changed: changed}
-	s.projectPage = projectpage.New(&s.tree, s.tree.Sub(root, s.tree.Name("projects")), config, store)
+	s.projectPage = projectpage.New(&s.tree, s.tree.Sub(root, s.tree.Name("projects")), config, store, &s.invalidator)
 	options.Invalidator = &s.invalidator
 	options.TitlebarTrailing = s.trailing
 	s.pages = []pages.Page{

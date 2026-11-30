@@ -24,8 +24,19 @@ type Project struct {
 type SkillRef struct{ Source, Name string }
 type Skill struct {
 	SkillRef
+	SourceLabel               string
 	Enabled, Global, Selected bool
 }
+type ProjectSummary struct {
+	Skills       int
+	Snippets     int
+	Instructions bool
+}
+
+func (s ProjectSummary) Configured() bool {
+	return s.Skills > 0 || s.Instructions
+}
+
 type View struct {
 	Skills              []Skill
 	Snippets            []Snippet
@@ -158,6 +169,21 @@ func (m *Manager) sources() []domain.Source {
 	}
 	return m.library.Sources()
 }
+func (m *Manager) Summary(path string) ProjectSummary {
+	if m == nil {
+		return ProjectSummary{}
+	}
+	s := m.data.Projects[filepath.Clean(path)]
+	if s == nil {
+		return ProjectSummary{}
+	}
+	return ProjectSummary{
+		Skills:       len(s.Skills),
+		Snippets:     len(s.Snippets),
+		Instructions: s.Instructions,
+	}
+}
+
 func (m *Manager) View(path string) (View, error) {
 	var v View
 	selected := map[SkillRef]bool{}
@@ -167,12 +193,13 @@ func (m *Manager) View(path string) (View, error) {
 		}
 	}
 	for _, source := range m.sources() {
+		label := source.Label()
 		for _, s := range source.Skills {
 			if s.Expired {
 				continue
 			}
 			ref := SkillRef{source.Name, s.Name}
-			v.Skills = append(v.Skills, Skill{SkillRef: ref, Global: s.Enabled, Selected: selected[ref], Enabled: s.Enabled || (selected[ref] && m.linkEnabled(path, ref))})
+			v.Skills = append(v.Skills, Skill{SkillRef: ref, SourceLabel: label, Global: s.Enabled, Selected: selected[ref], Enabled: s.Enabled || (selected[ref] && m.linkEnabled(path, ref))})
 		}
 	}
 	if err := m.instructionView(path, &v); err != nil {

@@ -8,20 +8,64 @@ import (
 
 	"github.com/lizhian/vam/internal/domain"
 	"github.com/lizhian/vam/internal/instructions"
+	"github.com/lizhian/vam/internal/library"
 	"github.com/lizhian/vam/internal/pages/agentsmd"
 	"github.com/lizhian/vam/internal/projects"
+	"github.com/lizhian/vam/internal/skillinstall"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
 )
 
+func writeProjectSeed(t *testing.T, dir, file, content string) {
+	t.Helper()
+	full := filepath.Join(dir, file)
+	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedPiSession(t *testing.T, piDir, name, cwd string) {
+	t.Helper()
+	header, _ := json.Marshal(map[string]string{"type": "session", "cwd": cwd})
+	writeProjectSeed(t, piDir, filepath.Join("sessions", "x", name+".jsonl"), string(header))
+}
+
+func assertNoLayoutProblems(t *testing.T, session *headless.Session, context string) {
+	t.Helper()
+	for _, problem := range headless.CheckLayout(session.Snapshot()) {
+		t.Errorf("%s: %+v", context, problem)
+	}
+}
+
+func hasHitLabel(session *headless.Session, label string) bool {
+	for _, hit := range session.Snapshot().Hits {
+		if hit.Label == label {
+			return true
+		}
+	}
+	return false
+}
+
+func hasTextLabel(session *headless.Session, text string) bool {
+	for _, lbl := range session.Snapshot().Labels {
+		if lbl.Value == text {
+			return true
+		}
+	}
+	return false
+}
+
 func TestProjectsShowsGlobalDisabledAndHidesExpired(t *testing.T) {
 	root := t.TempDir()
+	t.Setenv("HOME", filepath.Join(root, "home"))
 	project := filepath.Join(root, "repo")
-	os.Mkdir(project, 0700)
+	os.Mkdir(project, 0o700)
 	cfg := projects.Config{Root: filepath.Join(root, "data"), Pi: filepath.Join(root, "pi")}
-	os.MkdirAll(filepath.Join(cfg.Pi, "sessions", "x"), 0700)
-	header, _ := json.Marshal(map[string]string{"type": "session", "cwd": project})
-	os.WriteFile(filepath.Join(cfg.Pi, "sessions", "x", "one.jsonl"), header, 0600)
+	seedPiSession(t, cfg.Pi, "one", project)
+
 	store := domain.NewMemory()
 	store.SetEnabled("开发", "code-review", true)
 	store.SetExpired("开发", "tdd", true)
@@ -33,9 +77,17 @@ func TestProjectsShowsGlobalDisabledAndHidesExpired(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close()
+
 	if err = session.ClickLabel("Projects"); err != nil {
 		t.Fatal(err)
 	}
+	if hasHitLabel(session, "项目技能 开发/code-review") {
+		t.Fatal("source with no project additions should start collapsed")
+	}
+	if err = session.ClickLabel("开发"); err != nil {
+		t.Fatal(err)
+	}
+
 	found := false
 	for _, hit := range session.Snapshot().Hits {
 		if hit.Label == "项目技能 开发/tdd" {
@@ -58,31 +110,30 @@ func TestProjectsShowsGlobalDisabledAndHidesExpired(t *testing.T) {
 	}
 	for _, width := range []int{1100, 720} {
 		session.Resize(width, 720)
-		for _, problem := range headless.CheckLayout(session.Snapshot()) {
-			t.Errorf("width=%d: %+v", width, problem)
-		}
+		assertNoLayoutProblems(t, session, "width="+string(rune('0'+width/100)))
 	}
 }
 
 func TestProjectsNavigationAndExplicitTakeover(t *testing.T) {
 	root := t.TempDir()
+	t.Setenv("HOME", filepath.Join(root, "home"))
 	project := filepath.Join(root, "repo")
-	os.Mkdir(project, 0700)
+	os.Mkdir(project, 0o700)
 	shared := instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "global", "AGENTS.md")}
 	lib, _ := instructions.Open(shared)
 	lib.Initialize()
 	id := lib.Data.Add("Local", "Project instruction")
 	lib.Save()
 	cfg := projects.Config{Root: filepath.Join(root, "data"), Pi: filepath.Join(root, "pi"), Instructions: shared}
-	os.MkdirAll(filepath.Join(cfg.Pi, "sessions", "x"), 0700)
-	header, _ := json.Marshal(map[string]string{"type": "session", "cwd": project})
-	os.WriteFile(filepath.Join(cfg.Pi, "sessions", "x", "one.jsonl"), header, 0600)
+	seedPiSession(t, cfg.Pi, "one", project)
+
 	window := NewWithProjectOptions(domain.NewMemory(), agentsmd.Options{Storage: shared}, cfg)
 	session, err := headless.Open(window.Config(), nil, headless.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer session.Close()
+
 	for _, label := range []string{"Projects", "选择项目 " + project, "项目指令", "项目片段 Local"} {
 		if err = session.ClickLabel(label); err != nil {
 			t.Fatal(err)
@@ -91,6 +142,7 @@ func TestProjectsNavigationAndExplicitTakeover(t *testing.T) {
 	if _, err = os.Stat(filepath.Join(project, "AGENTS.md")); !os.IsNotExist(err) {
 		t.Fatal("unconfirmed write")
 	}
+	assertNoLayoutProblems(t, session, "takeover-modal")
 	if err = session.ClickLabel("取消接管"); err != nil {
 		t.Fatal(err)
 	}
@@ -109,5 +161,299 @@ func TestProjectsNavigationAndExplicitTakeover(t *testing.T) {
 	track, _ := switchPrimitives(t, session.Driver(), "项目片段 Local")
 	if want := gfx.LightTheme().Success; track.Color != want {
 		t.Fatalf("project snippet switch track = %+v, want %+v", track.Color, want)
+	}
+	assertNoLayoutProblems(t, session, "takeover-done")
+}
+
+func TestProjectsLeftListFilterSearchAndSort(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	t.Setenv("HOME", home)
+
+	alpha := filepath.Join(home, "Documents", "alpha")
+	beta := filepath.Join(home, "Documents", "beta")
+	scratch := filepath.Join(home, ".t3", "scratch", "tmp-work")
+	wtConfigured := filepath.Join(home, ".codex", "worktrees", "wt-configured")
+	for _, dir := range []string{home, alpha, beta, scratch, wtConfigured} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	shared := instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "global", "AGENTS.md")}
+	lib, _ := instructions.Open(shared)
+	lib.Initialize()
+	snipID := lib.Data.Add("Rule", "Rule body")
+	lib.Save()
+
+	cfg := projects.Config{Root: filepath.Join(root, "data"), Pi: filepath.Join(root, "pi"), Instructions: shared}
+	seedPiSession(t, cfg.Pi, "1", home)
+	seedPiSession(t, cfg.Pi, "2", alpha)
+	seedPiSession(t, cfg.Pi, "3", beta)
+	seedPiSession(t, cfg.Pi, "4", scratch)
+	seedPiSession(t, cfg.Pi, "5", wtConfigured)
+
+	m, err := projects.Open(cfg, domain.NewMemory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs, err := m.Observe(wtConfigured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.TakeoverSnippet(wtConfigured, obs, snipID); err != nil {
+		t.Fatal(err)
+	}
+
+	window := NewWithProjectOptions(domain.NewMemory(), agentsmd.Options{Storage: shared}, cfg)
+	session, err := headless.Open(window.Config(), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	if err = session.ClickLabel("Projects"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Default 常用 hides dot-dir scratch and home, keeps configured worktree first.
+	if hasHitLabel(session, "选择项目 "+scratch) || hasHitLabel(session, "选择项目 "+home) {
+		t.Fatal("low-priority unconfigured projects should be hidden in 常用")
+	}
+	wtHit := hitBounds(t, session.Driver(), "选择项目 "+wtConfigured)
+	alphaHit := hitBounds(t, session.Driver(), "选择项目 "+alpha)
+	if wtHit.Y >= alphaHit.Y {
+		t.Fatalf("configured project Y=%v should be above alpha Y=%v", wtHit.Y, alphaHit.Y)
+	}
+
+	// Search matches across all discovered projects even in 常用.
+	if err = session.ClickLabel("搜索项目"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.Driver().Type("tmp-work"); err != nil {
+		t.Fatal(err)
+	}
+	if !hasHitLabel(session, "选择项目 "+scratch) {
+		t.Fatal("search did not match low-priority scratch project")
+	}
+
+	// Clear search and test 已配置 / 全部.
+	clickLabel(t, session.Driver(), "搜索项目")
+	for range len("tmp-work") {
+		if err = session.Driver().Key(gfx.KeyBackspace, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = session.ClickLabel("项目筛选 已配置"); err != nil {
+		t.Fatal(err)
+	}
+	if !hasHitLabel(session, "选择项目 "+wtConfigured) || hasHitLabel(session, "选择项目 "+alpha) {
+		t.Fatal("已配置 filter did not narrow to configured project only")
+	}
+	if err = session.ClickLabel("项目筛选 全部"); err != nil {
+		t.Fatal(err)
+	}
+	if !hasHitLabel(session, "选择项目 "+scratch) || !hasHitLabel(session, "选择项目 "+home) {
+		t.Fatal("全部 filter should show all discovered projects")
+	}
+	assertNoLayoutProblems(t, session, "left-filter-all")
+}
+
+func TestProjectsSkillsGroupingFilterAndPreview(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	project := filepath.Join(root, "repo")
+	os.Mkdir(project, 0o700)
+
+	skillsDir := filepath.Join(root, "skills")
+	writeProjectSeed(t, skillsDir, filepath.Join("alpha@one", "s-one", "SKILL.md"), "---\nname: Skill One\ndescription: First test skill.\n---\n\n# Heading One\n\nBody of skill one.\n")
+	writeProjectSeed(t, skillsDir, filepath.Join("alpha@one", "s-two", "SKILL.md"), "---\nname: Skill Two\ndescription: Second test skill.\n---\n\n# Heading Two\n\nBody of skill two.\n")
+	writeProjectSeed(t, skillsDir, filepath.Join("beta@two", "b-skill", "SKILL.md"), "# Beta Skill\n\nBeta body.\n")
+
+	store, err := library.New(library.Config{
+		Root:       skillsDir,
+		Tmp:        filepath.Join(root, "tmp"),
+		DBPath:     filepath.Join(root, "index.db"),
+		EnabledDir: filepath.Join(root, "global"),
+		Installer:  skillinstall.Npx{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	shared := instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "global", "AGENTS.md")}
+	cfg := projects.Config{Root: filepath.Join(root, "data"), Skills: skillsDir, Pi: filepath.Join(root, "pi"), Instructions: shared}
+	seedPiSession(t, cfg.Pi, "one", project)
+
+	window := NewWithProjectOptions(store, agentsmd.Options{Storage: shared}, cfg)
+	session, err := headless.Open(window.Config(), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	if err = session.ClickLabel("Projects"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Both source groups start collapsed.
+	if hasHitLabel(session, "项目技能 alpha@one/s-one") {
+		t.Fatal("s-one visible before expanding alpha/one")
+	}
+	if err = session.ClickLabel("全部展开"); err != nil {
+		t.Fatal(err)
+	}
+	if !hasHitLabel(session, "项目技能 alpha@one/s-one") || !hasHitLabel(session, "项目技能 beta@two/b-skill") {
+		t.Fatal("全部展开 did not reveal skills")
+	}
+	if err = session.ClickLabel("全部收起"); err != nil {
+		t.Fatal(err)
+	}
+	if hasHitLabel(session, "项目技能 alpha@one/s-one") {
+		t.Fatal("全部收起 did not collapse skills")
+	}
+
+	// Expand alpha/one and enable s-one.
+	if err = session.ClickLabel("alpha/one"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.ClickLabel("项目技能 alpha@one/s-one"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.ClickLabel("状态筛选 项目追加"); err != nil {
+		t.Fatal(err)
+	}
+	if !hasHitLabel(session, "项目技能 alpha@one/s-one") || hasHitLabel(session, "项目技能 alpha@one/s-two") {
+		t.Fatal("项目追加 filter did not narrow to s-one only")
+	}
+	if err = session.ClickLabel("状态筛选 全部"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Open bottom markdown preview, switch skill, then close preview.
+	if err = session.ClickLabel("查看技能 alpha/one/s-one"); err != nil {
+		t.Fatal(err)
+	}
+	if !hasHitLabel(session, "关闭预览") || !hasTextLabel(session, "Body of skill one.") {
+		t.Fatal("markdown preview did not open for s-one")
+	}
+	assertNoLayoutProblems(t, session, "skills-preview-open")
+	session.Resize(720, 720)
+	assertNoLayoutProblems(t, session, "skills-preview-720")
+	session.Resize(1100, 720)
+
+	if err = session.ClickLabel("查看技能 alpha/one/s-two"); err != nil {
+		t.Fatal(err)
+	}
+	if !hasTextLabel(session, "Body of skill two.") || hasTextLabel(session, "Body of skill one.") {
+		t.Fatal("markdown preview did not switch to s-two")
+	}
+	if err = session.ClickLabel("关闭预览"); err != nil {
+		t.Fatal(err)
+	}
+	if hasHitLabel(session, "关闭预览") || hasTextLabel(session, "Body of skill two.") {
+		t.Fatal("preview did not close")
+	}
+	if err = session.ClickLabel("打开项目目录"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.Rest(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProjectsInstructionsStatusRetainedAndLayout(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	project := filepath.Join(root, "repo")
+	writeProjectSeed(t, project, "AGENTS.md", "# Existing Rule\n")
+
+	shared := instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "global", "AGENTS.md")}
+	lib, _ := instructions.Open(shared)
+	lib.Initialize()
+	snipID := lib.Data.Add("Shared", "# Shared Body")
+	lib.Save()
+
+	cfg := projects.Config{Root: filepath.Join(root, "data"), Pi: filepath.Join(root, "pi"), Instructions: shared}
+	seedPiSession(t, cfg.Pi, "one", project)
+
+	m, err := projects.Open(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs, err := m.Observe(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.TakeoverSnippet(project, obs, snipID); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate external modification after takeover.
+	writeProjectSeed(t, project, "AGENTS.md", "# Edited Externally\n")
+
+	window := NewWithProjectOptions(domain.NewMemory(), agentsmd.Options{Storage: shared}, cfg)
+	session, err := headless.Open(window.Config(), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	if err = session.ClickLabel("Projects"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.ClickLabel("项目指令"); err != nil {
+		t.Fatal(err)
+	}
+	if !hasHitLabel(session, "处理项目外部修改") || !hasHitLabel(session, "重试项目更新") {
+		t.Fatal("expected external edit & retry banners when paused")
+	}
+	for _, width := range []int{1100, 720} {
+		session.Resize(width, 720)
+		assertNoLayoutProblems(t, session, "paused-width")
+	}
+
+	// Resolve keeping external content, then preview retained item and check dark theme layout.
+	if err = session.ClickLabel("处理项目外部修改"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.ClickLabel("保留外部内容后重新生成"); err != nil {
+		t.Fatal(err)
+	}
+	if hasHitLabel(session, "处理项目外部修改") || hasHitLabel(session, "重试项目更新") {
+		t.Fatal("banners should disappear after resolving external edit")
+	}
+	if !hasTextLabel(session, "本项目保留内容") {
+		t.Fatal("retained section missing after resolution")
+	}
+
+	// Click first retained item to open markdown preview, then check 720 & 1100 in light and dark themes.
+	var retainedLabel string
+	for _, hit := range session.Snapshot().Hits {
+		if len(hit.Label) > len("查看保留内容 ") && hit.Label[:len("查看保留内容 ")] == "查看保留内容 " {
+			retainedLabel = hit.Label
+			break
+		}
+	}
+	if retainedLabel == "" {
+		t.Fatal("missing retained row hit")
+	}
+	if err = session.ClickLabel(retainedLabel); err != nil {
+		t.Fatal(err)
+	}
+	if !hasHitLabel(session, "关闭预览") {
+		t.Fatal("preview did not open for retained item")
+	}
+
+	for _, themeAction := range []string{"light", "dark"} {
+		if themeAction == "dark" {
+			if err = session.ClickLabel(window.nav.Theme.Label()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, width := range []int{1100, 720} {
+			session.Resize(width, 720)
+			assertNoLayoutProblems(t, session, themeAction)
+		}
 	}
 }
