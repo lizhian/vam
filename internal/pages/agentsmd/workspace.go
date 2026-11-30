@@ -39,12 +39,13 @@ func (v *editorView) declare(f ui.C, theme gfx.Theme) {
 	}
 	// The title and icon-only actions share the top bar, as in motty. The action
 	// group moves to its own line only when the title would have less than 120px.
-	ui.Flow(f).FillWidth().PadRight(v.p.opts.TitlebarTrailing).Gap(6).LineGap(4).MovesWindow().Children(func() {
+	_, trailing := f.TitlebarInsets()
+	ui.Flow(f).FillWidth().PadRight(trailing).Gap(6).LineGap(4).MovesWindow().Children(func() {
 		ui.Row(f).Basis(0).Grow(1).MinWidth(160).Height(24).Items(ui.Center).Gap(6).Children(func() {
 			if iconAction(f, theme, v.ids["library"], "显示 / 隐藏片段列表", noteIcons["PanelLeft"]) {
 				v.p.toggleLibrary()
 			}
-			ui.TextFieldID(f, v.ids["title"], &v.titleField, "片段名称", "无标题").Basis(0).Grow(1).FillWidth().Height(24).PadSides(0, 8, 0, 8).FontSize(12).Bold().Color(theme.Foreground).Background(theme.Background).Border(0, theme.Background).Shadow(gfx.ShadowNone)
+			ui.TextField(f, &v.titleField, "片段名称", "无标题", ui.WithID(v.ids["title"])).Basis(0).Grow(1).FillWidth().Height(24).PadSides(0, 8, 0, 8).FontSize(12).Bold().Color(theme.Foreground).Background(theme.Background).Border(0, theme.Background).Shadow(gfx.ShadowNone)
 		})
 		ui.Row(f).Height(24).Items(ui.Center).Gap(6).Shrink(0).Children(func() {
 			tagButton := ui.Row(f).Size(24, 24).Radius(6).Center().HitWith(v.ids["tags"], "管理标签", gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand}).Tooltip("管理标签").Hover(ui.Look{}.Background(theme.Hover)).Children(func() { ui.Icon(f, noteIcons["Tags"]).Size(16, 16).Color(theme.MutedForeground) })
@@ -102,7 +103,7 @@ func (v *editorView) declare(f ui.C, theme gfx.Theme) {
 	}
 	if v.findOpen {
 		ui.Row(f).FillWidth().Items(ui.Center).Gap(4).Children(func() {
-			ui.TextFieldID(f, v.ids["find"], &v.findField, "文内查找", "文内查找").Grow(1)
+			ui.TextField(f, &v.findField, "文内查找", "文内查找", ui.WithID(v.ids["find"])).Grow(1)
 			if ui.Button(f, "上一处").XSmall().Clicked() {
 				v.stepFind(false)
 			}

@@ -493,7 +493,7 @@ func (p *Page) clearSelections(keep *reader) {
 		if r == keep {
 			continue
 		}
-		r.selection = components.MarkdownSelection{}
+		r.selection = ui.TextRange{}
 		r.selecting = false
 	}
 }
@@ -504,7 +504,7 @@ func (r *reader) selectAt(point gfx.Point) bool {
 	if !ok {
 		return false
 	}
-	r.selection = components.MarkdownSelection{Anchor: offset, Focus: offset}
+	r.selection = ui.TextRange{Anchor: offset, Focus: offset}
 	r.selecting = true
 	return true
 }
@@ -593,7 +593,7 @@ type reader struct {
 	area   gfx.Rect
 	// selection is the text the reader has chosen, and selecting says a drag is
 	// still choosing it.
-	selection components.MarkdownSelection
+	selection ui.TextRange
 	selecting bool
 }
 
@@ -711,7 +711,7 @@ func (p *Page) Dialog(f ui.C, theme gfx.Theme) {
 	p.modal.Draw(f, kit.ModalSpec{Title: "安装 Skill 来源", Width: 480, Focus: p.ids.repo},
 		func() {
 			ui.Column(f).FillWidth().Gap(8).Children(func() {
-				ui.TextFieldID(f, p.ids.repo, &p.repo, "技能来源", "owner/repo 或 https://archify.si").FillWidth()
+				ui.TextField(f, &p.repo, "技能来源", "owner/repo 或 https://archify.si", ui.WithID(p.ids.repo)).FillWidth()
 				if p.installing {
 					ui.Text(f, progressLabel(p.progress)).FontSize(13).Muted()
 				} else {
@@ -753,7 +753,7 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 			p.buttons(f, theme)
 		})
 		ui.Column(f).PadSides(0, searchInset, searchInset, searchInset).Children(func() {
-			ui.TextFieldID(f, p.ids.search, &p.search, "搜索 Skills", "搜索来源或技能…").FillWidth()
+			ui.TextField(f, &p.search, "搜索 Skills", "搜索来源或技能…", ui.WithID(p.ids.search)).FillWidth()
 		})
 		p.treeView.Draw(f, theme, p.spec)
 		p.drawNotice(f, theme)
@@ -847,6 +847,7 @@ func (p *Page) filter() {
 	if query != p.query {
 		p.query = query
 		p.foldOverride = false
+		p.treeView.ResetScroll()
 	}
 }
 

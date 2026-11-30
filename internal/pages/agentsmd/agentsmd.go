@@ -18,10 +18,9 @@ import (
 )
 
 type Options struct {
-	OnChange         func()
-	TitlebarTrailing float32
-	Storage          instructions.Config
-	Invalidator      *app.Invalidator
+	OnChange    func()
+	Storage     instructions.Config
+	Invalidator *app.Invalidator
 }
 type draft struct {
 	title, body         *text.Editor
@@ -382,7 +381,7 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 	}
 	ui.Column(f).Width(width).Background(theme.Card).PadSides(8, 8, 12, 8).Gap(0).Children(func() {
 		ui.Row(f).FillWidth().Height(24).PadSides(0, 0, 0, 0).Gap(6).MovesWindow().Children(func() {
-			if ui.TextFieldID(f, p.ids["search"], &p.search, "搜索标题、正文和标签", "搜索片段…").Basis(0).Grow(1).FillWidth().Height(24).FontSize(12).Changed() {
+			if ui.TextField(f, &p.search, "搜索标题、正文和标签", "搜索片段…", ui.WithID(p.ids["search"])).Basis(0).Grow(1).FillWidth().Height(24).FontSize(12).Changed() {
 				p.query = p.search.Text()
 				p.visible = p.visibleRows()
 			}
@@ -481,7 +480,7 @@ func (p *Page) Dialog(f ui.C, theme gfx.Theme) {
 	p.modal.Draw(f, kit.ModalSpec{Title: title, Width: 480}, func() {
 		switch p.action {
 		case "create":
-			ui.TextFieldID(f, p.ids["name"], &p.name, "名称", "名称").FillWidth()
+			ui.TextField(f, &p.name, "名称", "名称", ui.WithID(p.ids["name"])).FillWidth()
 		case "resolve":
 			ui.Paragraph(f, "AGENTS.md 已被外部修改。选择如何处理后恢复自动生成。", 3)
 		case "close":

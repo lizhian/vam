@@ -44,7 +44,6 @@ type Shell struct {
 
 	divider     gfx.ID
 	pageDivider gfx.ID
-	trailing    float32
 
 	// invalidator wakes the window for work a page finished off the window
 	// thread. It owns no goroutine: an application that never installs anything
@@ -59,7 +58,6 @@ func New(store domain.Store) *Shell { return NewWithOptions(store, agentsmd.Opti
 // any local stores are opened or modified.
 func NewStartupError(err error) *Shell {
 	s := &Shell{startupErr: err}
-	_, s.trailing = app.TitlebarInsets()
 	s.view = ui.NewPage(ui.PageConfig{Tree: &s.tree, Theme: &s.paintTheme})
 	return s
 }
@@ -82,14 +80,12 @@ func NewWithProjectOptions(store domain.Store, options agentsmd.Options, config 
 	root := s.tree.Feature("shell")
 	s.divider = s.tree.ID(root, "divider")
 	s.pageDivider = s.tree.ID(root, "divider-page")
-	_, s.trailing = app.TitlebarInsets()
 
 	changed := func() { s.projectsDirty.Store(true); s.invalidator.Invalidate() }
 	options.OnChange = changed
 	store = notifyingStore{Store: store, changed: changed}
 	s.projectPage = projectpage.New(&s.tree, s.tree.Sub(root, s.tree.Name("projects")), config, store)
 	options.Invalidator = &s.invalidator
-	options.TitlebarTrailing = s.trailing
 	s.pages = []pages.Page{
 		skills.New(&s.tree, s.tree.Sub(root, s.tree.Name("skills")), store, &s.invalidator),
 		agentsmd.New(&s.tree, s.tree.Sub(root, s.tree.Name("agentsmd")), options),
@@ -247,7 +243,8 @@ func (s *Shell) content(f ui.C, theme gfx.Theme) {
 	// children's, and one long paragraph would make that wider than the window and
 	// shrink the navigation and the page's column to make room for it.
 	ui.Column(f).FillWidth().Grow(1).Children(func() {
-		ui.Column(f).FillWidth().PadRight(s.trailing).Children(func() { s.page().Header(f, theme) })
+		_, trailing := f.TitlebarInsets()
+		ui.Column(f).FillWidth().PadRight(trailing).Children(func() { s.page().Header(f, theme) })
 		s.page().Content(f, theme)
 	})
 }
@@ -266,7 +263,7 @@ func (s *Shell) declareStartupError(f ui.C) {
 // onScroll routes the wheel to a list under the pointer before the page
 // handles its independently painted documents.
 func (s *Shell) onScroll(event gfx.ScrollEvent) gfx.EventResult {
-	if result := s.view.Wheel(event); result.Handled {
+	if result := s.view.RouteWheel(event); result.Handled {
 		return result
 	}
 	if s.startupErr != nil || len(s.pages) == 0 {
