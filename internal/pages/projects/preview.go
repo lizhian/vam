@@ -5,6 +5,7 @@ import (
 
 	"github.com/lizhian/vam/internal/domain"
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/base"
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/markdown"
@@ -42,7 +43,7 @@ type previewReader struct {
 	width     float32
 	height    float32
 	area      gfx.Rect
-	selection components.MarkdownSelection
+	selection base.TextRange
 	selecting bool
 }
 
@@ -120,7 +121,7 @@ func (r *previewReader) handlePointer(event gfx.PointerEvent) gfx.EventResult {
 		if !ok {
 			return gfx.EventResult{}
 		}
-		r.selection = components.MarkdownSelection{Anchor: offset, Focus: offset}
+		r.selection = base.TextRange{Anchor: offset, Focus: offset}
 		r.selecting = true
 		return gfx.EventResult{Repaint: true}
 	case gfx.PointerMove:

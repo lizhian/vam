@@ -378,7 +378,7 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 			}
 		})
 		ui.Column(f).PadSides(0, paneInset, 8, paneInset).Children(func() {
-			ui.TextFieldID(f, p.ids.projectSearch, &p.projectSearch, "搜索项目", "搜索项目名称或路径…").FillWidth()
+			ui.TextField(f, &p.projectSearch, "搜索项目", "搜索项目名称或路径…", ui.WithID(p.ids.projectSearch)).FillWidth()
 		})
 		ui.Row(f).PadSides(0, paneInset, 8, paneInset).Gap(4).Items(ui.Center).Children(func() {
 			p.projectFilterButton(f, theme, p.ids.filterCommon, projectFilterCommon, "常用")
@@ -562,7 +562,7 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 		}
 		ui.Flow(f).FillWidth().Gap(6).LineGap(6).Children(func() {
 			ui.Row(f).Basis(0).Grow(1).MinWidth(160).Children(func() {
-				ui.TextFieldID(f, p.ids.itemSearch, &p.itemSearch, "搜索项目内容", placeholder).FillWidth()
+				ui.TextField(f, &p.itemSearch, "搜索项目内容", placeholder, ui.WithID(p.ids.itemSearch)).FillWidth()
 			})
 			ui.Row(f).Shrink(0).Gap(4).Items(ui.Center).Children(func() {
 				p.statusFilterButton(f, theme, p.ids.statusAll, statusFilterAll, "全部")
