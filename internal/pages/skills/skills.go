@@ -114,6 +114,8 @@ type Page struct {
 
 	sources            []domain.Source
 	branches           []kit.Branch
+	lowerLabels        []string
+	lowerSkills        [][]string
 	spec               kit.TreeSpec
 	search             ui.Field
 	repo               ui.Field
@@ -260,26 +262,32 @@ func (p *Page) reloadSources() {
 	p.sourceUpdates = make([]kit.IconButtonSpec, len(p.sources))
 	p.leafSwitchLabels = make([][]string, len(p.sources))
 	p.branches = make([]kit.Branch, len(p.sources))
+	p.lowerLabels = make([]string, len(p.sources))
+	p.lowerSkills = make([][]string, len(p.sources))
 	for i, source := range p.sources {
+		label := source.Label()
 		leaves[i] = p.tree.Sub(p.scope, p.tree.Name(source.Name))
 		leafScope := p.tree.Sub(branchSwitches, p.tree.Name(source.Name))
 		p.branchSwitchIDs[i] = p.tree.ID(branchSwitches, source.Name)
-		p.branchSwitchLabels[i] = "启用来源 " + source.Label()
+		p.branchSwitchLabels[i] = "启用来源 " + label
 		if source.Repo != "" {
 			scope := p.tree.Sub(branches, p.tree.Name(source.Name))
 			p.sourceUpdates[i] = kit.IconButtonSpec{
-				ID: p.tree.ID(scope, "update"), Label: "更新来源 " + source.Label(), Icon: icons.RefreshCw,
+				ID: p.tree.ID(scope, "update"), Label: "更新来源 " + label, Icon: icons.RefreshCw,
 			}
 		}
 		p.leafSwitchIDs[i] = make([]gfx.ID, len(source.Skills))
 		p.leafSwitchLabels[i] = make([]string, len(source.Skills))
+		p.lowerLabels[i] = strings.ToLower(label)
+		p.lowerSkills[i] = make([]string, len(source.Skills))
 		names := make([]string, len(source.Skills))
 		for j, skill := range source.Skills {
 			names[j] = skill.Name
+			p.lowerSkills[i][j] = strings.ToLower(skill.Name)
 			p.leafSwitchIDs[i][j] = p.tree.ID(leafScope, skill.Name)
-			p.leafSwitchLabels[i][j] = "启用技能 " + source.Label() + "/" + skill.Name
+			p.leafSwitchLabels[i][j] = "启用技能 " + label + "/" + skill.Name
 		}
-		p.branches[i] = kit.Branch{Name: source.Label(), Leaves: names}
+		p.branches[i] = kit.Branch{Name: label, Leaves: names}
 	}
 	p.treeView = kit.Tree{
 		ScrollID:      p.tree.ID(p.scope, "list-scroll"),
@@ -290,7 +298,7 @@ func (p *Page) reloadSources() {
 	p.spec.Branches = p.branches
 	// An empty library and a search that matched nothing are different states,
 	// and saying the wrong one sends the reader looking in the wrong place.
-	p.spec.Empty = "没有匹配的 skill"
+	p.spec.Empty = "没有匹配的来源或技能"
 	if len(p.sources) == 0 {
 		p.spec.Empty = "还没有安装任何技能来源"
 	}
@@ -745,7 +753,7 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 			p.buttons(f, theme)
 		})
 		ui.Column(f).PadSides(0, searchInset, searchInset, searchInset).Children(func() {
-			ui.TextFieldID(f, p.ids.search, &p.search, "搜索 Skills", "搜索 skills…").FillWidth()
+			ui.TextFieldID(f, p.ids.search, &p.search, "搜索 Skills", "搜索来源或技能…").FillWidth()
 		})
 		p.treeView.Draw(f, theme, p.spec)
 		p.drawNotice(f, theme)
@@ -842,12 +850,14 @@ func (p *Page) filter() {
 	}
 }
 
-// match reports whether a leaf survives the search.
+// match reports whether a leaf survives the search: either its source's display
+// label or its own name matches p.query using cached lowercase strings so paint
+// allocates nothing.
 func (p *Page) match(branch, leaf int) bool {
 	if p.query == "" {
 		return true
 	}
-	return p.sources[branch].Skills[leaf].Match(p.query)
+	return strings.Contains(p.lowerLabels[branch], p.query) || strings.Contains(p.lowerSkills[branch][leaf], p.query)
 }
 
 // branchOpen reports whether a branch's leaves are drawn: a search opens every

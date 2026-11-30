@@ -1263,3 +1263,149 @@ func TestSkillSwitchRightMarginAlignsWithSearchAndIsClickable(t *testing.T) {
 		t.Fatalf("clicking right margin did not toggle skill: %v", err)
 	}
 }
+
+type searchFixtureStore struct{ *domain.Memory }
+
+func (searchFixtureStore) Sources() []domain.Source {
+	return []domain.Source{
+		{
+			Name: "DietrichGebert@ponytail",
+			Repo: "DietrichGebert/ponytail",
+			Skills: []domain.Skill{
+				{Name: "alpha"},
+				{Name: "ponytail-audit"},
+			},
+		},
+		{
+			Name: "mattpocock@skills",
+			Repo: "mattpocock/skills",
+			Skills: []domain.Skill{
+				{Name: "tdd"},
+				{Name: "ponytail-helper"},
+			},
+		},
+		{
+			Name: "archify.si",
+			Repo: "https://archify.si",
+			Skills: []domain.Skill{
+				{Name: "diagram"},
+			},
+		},
+		{
+			Name: "开发",
+			Skills: []domain.Skill{
+				{Name: "Convex Best Practices"},
+			},
+		},
+	}
+}
+
+func TestSearchMatchesSourceLabels(t *testing.T) {
+	searchFor := func(t *testing.T, query string) *app.Driver {
+		t.Helper()
+		_, driver := newWindowWith(t, searchFixtureStore{domain.NewMemory()})
+		if !drawn(t, driver, "搜索来源或技能…") {
+			t.Fatal("updated search placeholder is not drawn")
+		}
+		if query != "" {
+			clickLabel(t, driver, "搜索 Skills")
+			if err := driver.Type(query); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return driver
+	}
+	hasHit := func(driver *app.Driver, name string) bool {
+		for _, hit := range driver.Snapshot().Hits {
+			if hit.Label == name {
+				return true
+			}
+		}
+		return false
+	}
+	assertTree := func(t *testing.T, driver *app.Driver, wantShown, wantHidden []string) {
+		t.Helper()
+		for _, name := range wantShown {
+			if !hasHit(driver, name) {
+				t.Fatalf("%q is not shown in tree", name)
+			}
+		}
+		for _, name := range wantHidden {
+			if hasHit(driver, name) {
+				t.Fatalf("%q is unexpectedly shown in tree", name)
+			}
+		}
+	}
+
+	t.Run("case-insensitive repo owner reveals all its skills", func(t *testing.T) {
+		driver := searchFor(t, "DIETRICH")
+		assertTree(t, driver,
+			[]string{"DietrichGebert/ponytail", "alpha", "ponytail-audit"},
+			[]string{"mattpocock/skills", "tdd", "ponytail-helper", "https://archify.si", "diagram", "开发", "Convex Best Practices"},
+		)
+	})
+
+	t.Run("matching source label keeps all skills even when another source matches by skill", func(t *testing.T) {
+		driver := searchFor(t, "ponytail")
+		assertTree(t, driver,
+			[]string{"DietrichGebert/ponytail", "alpha", "ponytail-audit", "mattpocock/skills", "ponytail-helper"},
+			[]string{"tdd", "https://archify.si", "diagram", "开发", "Convex Best Practices"},
+		)
+	})
+
+	t.Run("url source label matches", func(t *testing.T) {
+		driver := searchFor(t, "archify.si")
+		assertTree(t, driver,
+			[]string{"https://archify.si", "diagram"},
+			[]string{"DietrichGebert/ponytail", "alpha", "mattpocock/skills", "tdd", "开发"},
+		)
+	})
+
+	t.Run("local source label and mixed-case skill name match", func(t *testing.T) {
+		driver := searchFor(t, "开发")
+		assertTree(t, driver,
+			[]string{"开发", "Convex Best Practices"},
+			[]string{"DietrichGebert/ponytail", "mattpocock/skills", "https://archify.si"},
+		)
+
+		driver = searchFor(t, "convex")
+		assertTree(t, driver,
+			[]string{"开发", "Convex Best Practices"},
+			[]string{"DietrichGebert/ponytail", "mattpocock/skills", "https://archify.si"},
+		)
+	})
+
+	t.Run("disk safe name does not match and shows empty message", func(t *testing.T) {
+		driver := searchFor(t, "dietrichgebert@ponytail")
+		if !drawn(t, driver, "没有匹配的来源或技能") {
+			t.Fatal("empty search message is not drawn")
+		}
+		assertTree(t, driver,
+			nil,
+			[]string{"DietrichGebert/ponytail", "alpha", "mattpocock/skills", "https://archify.si", "开发"},
+		)
+	})
+
+	t.Run("folding and clearing work during source search", func(t *testing.T) {
+		driver := searchFor(t, "DIETRICH")
+		assertTree(t, driver, []string{"alpha", "ponytail-audit"}, nil)
+
+		clickLabel(t, driver, "DietrichGebert/ponytail")
+		assertTree(t, driver, []string{"DietrichGebert/ponytail"}, []string{"alpha", "ponytail-audit"})
+
+		clickLabel(t, driver, "DietrichGebert/ponytail")
+		assertTree(t, driver, []string{"DietrichGebert/ponytail", "alpha", "ponytail-audit"}, nil)
+
+		clickLabel(t, driver, "搜索 Skills")
+		if _, err := driver.Shortcut('a'); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Key(gfx.KeyBackspace, 0); err != nil {
+			t.Fatal(err)
+		}
+		assertTree(t, driver,
+			[]string{"DietrichGebert/ponytail", "alpha", "mattpocock/skills", "tdd", "https://archify.si", "diagram", "开发", "Convex Best Practices"},
+			nil,
+		)
+	})
+}

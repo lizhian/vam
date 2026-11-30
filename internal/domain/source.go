@@ -39,10 +39,12 @@ func (s Source) Label() string {
 	return s.Name
 }
 
-// Match reports whether the source has a skill whose name contains query. Query
-// is expected lowercase, as the search box normalizes it; names are lowercase
-// too, so nothing is lowered per frame.
+// Match reports whether the source's display label or any of its skills matches
+// query (case-insensitive substring).
 func (s Source) Match(query string) bool {
+	if containsFold(s.Label(), query) {
+		return true
+	}
 	for _, skill := range s.Skills {
 		if skill.Match(query) {
 			return true
@@ -51,8 +53,12 @@ func (s Source) Match(query string) bool {
 	return false
 }
 
-// Match reports whether the skill's name contains query.
-func (s Skill) Match(query string) bool { return strings.Contains(s.Name, query) }
+// Match reports whether the skill's name contains query, ignoring case.
+func (s Skill) Match(query string) bool { return containsFold(s.Name, query) }
+
+func containsFold(text, query string) bool {
+	return strings.Contains(strings.ToLower(text), strings.ToLower(query))
+}
 
 // repoPattern is the shape of a repository the application accepts: one slash,
 // and characters GitHub allows on either side of it.
