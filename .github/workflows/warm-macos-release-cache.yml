@@ -1,0 +1,25 @@
+name: Warm macOS release cache
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  warm:
+    # Release tags can restore caches from the default branch.
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Compile Viva CLI and both macOS targets
+        shell: bash
+        run: |
+          viva_version=$(go list -m -f '{{.Version}}' github.com/vivaui/viva)
+          go install "github.com/vivaui/viva/cmd/viva@${viva_version}"
+          viva build --target darwin --arch amd64 -o "$RUNNER_TEMP/vam-amd64"
+          viva build --target darwin --arch arm64 -o "$RUNNER_TEMP/vam-arm64"
