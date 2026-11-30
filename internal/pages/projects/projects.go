@@ -162,9 +162,9 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 				}
 			})
 			if p.tab == "instructions" {
-				p.instructions(f, view)
+				p.instructions(f, theme, view)
 			} else {
-				p.skills(f, view)
+				p.skills(f, theme, view)
 			}
 			if p.detail != "" {
 				ui.Divider(f)
@@ -173,9 +173,17 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 		})
 	})
 }
-func (p *Page) skills(f ui.C, v model.View) {
+func projectSwitch(f ui.C, theme gfx.Theme, label string, enabled, global bool) bool {
+	toggle := kit.EnableSwitch(f, theme, kit.EnableSwitchSpec{
+		Label:    label,
+		State:    kit.EnableStateOf(enabled),
+		Disabled: global,
+	}).MarginSides(8, 12, 8, 12)
+	return !global && toggle.Clicked()
+}
+func (p *Page) skills(f ui.C, theme gfx.Theme, v model.View) {
 	for _, skill := range v.Skills {
-		ui.Row(f.Key(skill.Source + "/" + skill.Name)).FillWidth().Gap(8).Children(func() {
+		ui.Row(f.Key(skill.Source + "/" + skill.Name)).FillWidth().Gap(8).Items(ui.Center).Children(func() {
 			if ui.Button(f, skill.Name).Outline().Clicked() {
 				p.detail = p.skillDocument(skill)
 			}
@@ -183,9 +191,8 @@ func (p *Page) skills(f ui.C, v model.View) {
 			if skill.Global {
 				ui.Text(f, "全局").FontSize(11).Muted()
 			}
-			enabled := skill.Enabled
-			if ui.Switch(f, &enabled, "").Small().Label("项目技能 " + skill.Source + "/" + skill.Name).Disabled(skill.Global).Clicked() {
-				p.result(p.manager.SetSkill(p.selected, skill.Source, skill.Name, enabled))
+			if projectSwitch(f, theme, "项目技能 "+skill.Source+"/"+skill.Name, skill.Enabled, skill.Global) {
+				p.result(p.manager.SetSkill(p.selected, skill.Source, skill.Name, !skill.Enabled))
 				p.results = p.manager.Sync()
 			}
 		})
@@ -194,9 +201,9 @@ func (p *Page) skills(f ui.C, v model.View) {
 		ui.Text(f, "暂无可用技能（过期技能已隐藏）").Muted()
 	}
 }
-func (p *Page) instructions(f ui.C, v model.View) {
+func (p *Page) instructions(f ui.C, theme gfx.Theme, v model.View) {
 	for _, snippet := range v.Snippets {
-		ui.Row(f.Key(snippet.ID)).FillWidth().Gap(8).Children(func() {
+		ui.Row(f.Key(snippet.ID)).FillWidth().Gap(8).Items(ui.Center).Children(func() {
 			if ui.Button(f, snippet.Name).Outline().Clicked() {
 				p.detail = snippet.Body
 			}
@@ -204,9 +211,8 @@ func (p *Page) instructions(f ui.C, v model.View) {
 			if snippet.Global {
 				ui.Text(f, "全局").FontSize(11).Muted()
 			}
-			enabled := snippet.Enabled
-			if ui.Switch(f, &enabled, "").Small().Label("项目片段 " + snippet.Name).Disabled(snippet.Global).Clicked() {
-				err := p.manager.SetSnippet(p.selected, snippet.ID, enabled)
+			if projectSwitch(f, theme, "项目片段 "+snippet.Name, snippet.Enabled, snippet.Global) {
+				err := p.manager.SetSnippet(p.selected, snippet.ID, !snippet.Enabled)
 				if errors.Is(err, model.ErrTakeover) {
 					p.pending = snippet.ID
 					p.resolving = false

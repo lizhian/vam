@@ -32,7 +32,7 @@ type draft struct {
 }
 type row struct {
 	instructions.Entry
-	id, before, grip              gfx.ID
+	id, before, grip, toggle      gfx.ID
 	label, beforeLabel, dragLabel string
 }
 type Page struct {
@@ -159,7 +159,7 @@ func (p *Page) rebuild() {
 	for _, e := range p.store.Data.Entries() {
 		scope := p.tree.Sub(p.scope, p.tree.Name(e.ID))
 		label := "启用片段 " + e.Name
-		p.rows = append(p.rows, row{Entry: e, id: p.tree.ID(scope, "row"), before: p.tree.ID(scope, "before"), grip: p.tree.ID(scope, "grip"), dragLabel: "拖动排序 " + e.Name, label: label, beforeLabel: "移到 " + e.Name + " 之前"})
+		p.rows = append(p.rows, row{Entry: e, id: p.tree.ID(scope, "row"), before: p.tree.ID(scope, "before"), grip: p.tree.ID(scope, "grip"), toggle: p.tree.ID(scope, "toggle"), dragLabel: "拖动排序 " + e.Name, label: label, beforeLabel: "移到 " + e.Name + " 之前"})
 	}
 	p.visible = p.visibleRows()
 	p.upToDate = p.store.UpToDate()
@@ -443,10 +443,13 @@ func (p *Page) drawRow(f ui.C, theme gfx.Theme, r *row) {
 		}).Clicked() {
 			p.selectSnippet(r.ID)
 		}
-		before := r.Enabled
-		if ui.Switch(f, &r.Enabled, "").Small().Shrink(0).MarginRight(-12).Label(r.label).Clicked() {
+		if kit.EnableSwitch(f, theme, kit.EnableSwitchSpec{
+			ID:    r.toggle,
+			Label: r.label,
+			State: kit.EnableStateOf(r.Enabled),
+		}).MarginLeft(12).Clicked() {
 			if p.flush() {
-				p.store.Data.Enable(r.ID, !before)
+				p.store.Data.Enable(r.ID, !r.Enabled)
 				p.save(true)
 			}
 		}

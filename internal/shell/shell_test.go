@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
 
@@ -165,16 +166,50 @@ func clickLabel(t *testing.T, driver *app.Driver, label string) {
 	t.Fatalf("no hit region labelled %q", label)
 }
 
-// hitBounds is the rectangle of the first hit region with that label.
-func hitBounds(t *testing.T, driver *app.Driver, label string) gfx.Rect {
+// hitByLabel returns the first hit region with that accessible label.
+func hitByLabel(t *testing.T, driver *app.Driver, label string) gfx.Hit {
 	t.Helper()
 	for _, hit := range driver.Snapshot().Hits {
 		if hit.Label == label {
-			return hit.Bounds
+			return hit
 		}
 	}
 	t.Fatalf("no hit region labelled %q", label)
-	return gfx.Rect{}
+	return gfx.Hit{}
+}
+
+// hitBounds is the rectangle of the first hit region with that label.
+func hitBounds(t *testing.T, driver *app.Driver, label string) gfx.Rect {
+	t.Helper()
+	return hitByLabel(t, driver, label).Bounds
+}
+
+// switchPrimitives locates the painted track and thumb primitives inside a small switch's hit region.
+func switchPrimitives(t *testing.T, driver *app.Driver, label string) (track, thumb app.Primitive) {
+	t.Helper()
+	hit := hitByLabel(t, driver, label)
+	trackW, trackH := components.SwitchExtent(gfx.LightTheme(), true)
+	const thumbSize = float32(12)
+	contains := func(outer, inner gfx.Rect) bool {
+		return inner.X >= outer.X && inner.Y >= outer.Y &&
+			inner.X+inner.Width <= outer.X+outer.Width &&
+			inner.Y+inner.Height <= outer.Y+outer.Height
+	}
+	var hasTrack, hasThumb bool
+	for _, p := range driver.Snapshot().Primitives {
+		if p.Kind != app.RectanglePrimitive || !contains(hit.Bounds, p.Bounds) {
+			continue
+		}
+		if p.Bounds.Width == trackW && p.Bounds.Height == trackH {
+			track, hasTrack = p, true
+		} else if p.Bounds.Width == thumbSize && p.Bounds.Height == thumbSize {
+			thumb, hasThumb = p, true
+		}
+	}
+	if !hasTrack || !hasThumb {
+		t.Fatalf("missing switch primitives for %q (track=%v thumb=%v)", label, hasTrack, hasThumb)
+	}
+	return track, thumb
 }
 
 // horizontalBar is the divider that splits a column in two: the one labelled
@@ -801,21 +836,47 @@ func TestDraggingOverALinkDoesNotOpenIt(t *testing.T) {
 func TestSkillSwitchesManageLinksWithoutSelectingOrFolding(t *testing.T) {
 	window, driver, root := newLibraryWindow(t)
 	installStub(t, driver)
+	theme := gfx.LightTheme()
 	title := window.page().(interface{ Title() string }).Title()
 	enabledDir := filepath.Join(filepath.Dir(root), "enabled")
 	link := func(skill string) string { return filepath.Join(enabledDir, "vam@owner@repo@"+skill) }
+	tddSwitchID := hitByLabel(t, driver, "启用技能 owner/repo/tdd").ID
 	clickLabel(t, driver, "启用技能 owner/repo/tdd")
+	if err := driver.Advance(time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if gotID := hitByLabel(t, driver, "启用技能 owner/repo/tdd").ID; gotID != tddSwitchID {
+		t.Fatalf("tdd switch ID changed across reorder: %v -> %v", tddSwitchID, gotID)
+	}
 	if _, err := os.Stat(filepath.Join(link("tdd"), "SKILL.md")); err != nil {
 		t.Fatal(err)
 	}
-	if !drawn(t, driver, "部分") {
-		t.Fatal("source does not show partial state")
+	if drawn(t, driver, "部分") {
+		t.Fatal("partial source still shows text label")
+	}
+	partialHit := hitByLabel(t, driver, "启用来源 owner/repo")
+	if !partialHit.Mixed || partialHit.Checked {
+		t.Fatalf("partial source hit = %+v, want Mixed && !Checked", partialHit)
+	}
+	partialTrack, partialThumb := switchPrimitives(t, driver, "启用来源 owner/repo")
+	if partialTrack.Color != theme.Primary {
+		t.Fatalf("partial source track color = %+v, want Primary %+v", partialTrack.Color, theme.Primary)
+	}
+	if partialThumb.Bounds.X+partialThumb.Bounds.Width/2 <= partialTrack.Bounds.X+partialTrack.Bounds.Width/2 {
+		t.Fatalf("partial source thumb = %+v, want on right half of track %+v", partialThumb.Bounds, partialTrack.Bounds)
+	}
+	skillTrack, _ := switchPrimitives(t, driver, "启用技能 owner/repo/tdd")
+	if skillTrack.Color != theme.Success {
+		t.Fatalf("enabled skill track color = %+v, want Success %+v", skillTrack.Color, theme.Success)
 	}
 	if window.page().(interface{ Title() string }).Title() != title {
 		t.Fatal("switch selected a different skill")
 	}
 	hitBounds(t, driver, "启用技能 owner/repo/alpha")
 	clickLabel(t, driver, "启用来源 owner/repo")
+	if err := driver.Advance(time.Second); err != nil {
+		t.Fatal(err)
+	}
 	for _, skill := range []string{"alpha", "long", "tdd"} {
 		if _, err := os.Readlink(link(skill)); err != nil {
 			t.Fatal(err)
@@ -824,12 +885,34 @@ func TestSkillSwitchesManageLinksWithoutSelectingOrFolding(t *testing.T) {
 	if drawn(t, driver, "部分") {
 		t.Fatal("fully enabled source still shows partial state")
 	}
+	allHit := hitByLabel(t, driver, "启用来源 owner/repo")
+	if !allHit.Checked || allHit.Mixed {
+		t.Fatalf("fully enabled source hit = %+v, want Checked && !Mixed", allHit)
+	}
+	allTrack, _ := switchPrimitives(t, driver, "启用来源 owner/repo")
+	if allTrack.Color != theme.Success {
+		t.Fatalf("fully enabled source track color = %+v, want Success %+v", allTrack.Color, theme.Success)
+	}
 	hitBounds(t, driver, "启用技能 owner/repo/alpha")
 	clickLabel(t, driver, "启用来源 owner/repo")
+	if err := driver.Advance(time.Second); err != nil {
+		t.Fatal(err)
+	}
 	for _, skill := range []string{"alpha", "long", "tdd"} {
 		if _, err := os.Lstat(link(skill)); !os.IsNotExist(err) {
 			t.Fatalf("link remains: %s, %v", skill, err)
 		}
+	}
+	offHit := hitByLabel(t, driver, "启用来源 owner/repo")
+	if offHit.Checked || offHit.Mixed {
+		t.Fatalf("disabled source hit = %+v, want !Checked && !Mixed", offHit)
+	}
+	offTrack, offThumb := switchPrimitives(t, driver, "启用来源 owner/repo")
+	if offTrack.Color != theme.Input {
+		t.Fatalf("disabled source track color = %+v, want Input %+v", offTrack.Color, theme.Input)
+	}
+	if offThumb.Bounds.X+offThumb.Bounds.Width/2 >= offTrack.Bounds.X+offTrack.Bounds.Width/2 {
+		t.Fatalf("disabled source thumb = %+v, want on left half of track %+v", offThumb.Bounds, offTrack.Bounds)
 	}
 	if window.page().(interface{ Title() string }).Title() != title {
 		t.Fatal("source switch changed selection")
@@ -919,6 +1002,13 @@ func TestDetailToolbarExpirationDisablesListSwitch(t *testing.T) {
 	}
 	clickLabel(t, driver, "启用技能 owner/repo/alpha")
 	clickLabel(t, driver, "过期")
+	if err := driver.Advance(time.Second); err != nil {
+		t.Fatal(err)
+	}
+	expiryTrack, _ := switchPrimitives(t, driver, "过期")
+	if expiryTrack.Color != gfx.LightTheme().Danger {
+		t.Fatalf("expiry switch track color = %+v, want Danger %+v", expiryTrack.Color, gfx.LightTheme().Danger)
+	}
 	link := filepath.Join(filepath.Dir(root), "enabled", "vam@owner@repo@alpha")
 	if _, err := os.Lstat(link); !os.IsNotExist(err) {
 		t.Fatal("expired skill remains linked")
@@ -1127,4 +1217,3 @@ func TestStartupErrorWindowDisplaysConflictAndDoesNotTouchStorage(t *testing.T) 
 		}
 	}
 }
-

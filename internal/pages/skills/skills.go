@@ -123,12 +123,11 @@ type Page struct {
 	openingFolder      bool
 	folderDone         bool  // guarded by mu
 	folderErr          error // guarded by mu
-	sourceSwitchValues []bool
 	sourceUpdates      []kit.IconButtonSpec
 	branchSwitchLabels []string
 	leafSwitchLabels   [][]string
-	branchSwitches     gfx.Scope
-	leafSwitches       []gfx.Scope
+	branchSwitchIDs    []gfx.ID
+	leafSwitchIDs      [][]gfx.ID
 	chosen             choice
 	characterLabel     string
 	expirySlot         ui.Box
@@ -255,16 +254,17 @@ func (p *Page) reloadSources() {
 	branches := p.tree.Sub(p.scope, p.tree.Name("branches"))
 	branchHovers := p.tree.Sub(p.scope, p.tree.Name("branch-hovers"))
 	leaves := make([]gfx.Scope, len(p.sources))
-	p.branchSwitches = p.tree.Sub(p.scope, p.tree.Name("source-switches"))
-	p.leafSwitches = make([]gfx.Scope, len(p.sources))
+	branchSwitches := p.tree.Sub(p.scope, p.tree.Name("source-switches"))
+	p.branchSwitchIDs = make([]gfx.ID, len(p.sources))
+	p.leafSwitchIDs = make([][]gfx.ID, len(p.sources))
 	p.branchSwitchLabels = make([]string, len(p.sources))
-	p.sourceSwitchValues = make([]bool, len(p.sources))
 	p.sourceUpdates = make([]kit.IconButtonSpec, len(p.sources))
 	p.leafSwitchLabels = make([][]string, len(p.sources))
 	p.branches = make([]kit.Branch, len(p.sources))
 	for i, source := range p.sources {
 		leaves[i] = p.tree.Sub(p.scope, p.tree.Name(source.Name))
-		p.leafSwitches[i] = p.tree.Sub(p.branchSwitches, p.tree.Name(source.Name))
+		leafScope := p.tree.Sub(branchSwitches, p.tree.Name(source.Name))
+		p.branchSwitchIDs[i] = p.tree.ID(branchSwitches, source.Name)
 		p.branchSwitchLabels[i] = "启用来源 " + source.Label()
 		if source.Repo != "" {
 			scope := p.tree.Sub(branches, p.tree.Name(source.Name))
@@ -272,10 +272,12 @@ func (p *Page) reloadSources() {
 				ID: p.tree.ID(scope, "update"), Label: "更新来源 " + source.Label(), Icon: icons.RefreshCw,
 			}
 		}
+		p.leafSwitchIDs[i] = make([]gfx.ID, len(source.Skills))
 		p.leafSwitchLabels[i] = make([]string, len(source.Skills))
 		names := make([]string, len(source.Skills))
 		for j, skill := range source.Skills {
 			names[j] = skill.Name
+			p.leafSwitchIDs[i][j] = p.tree.ID(leafScope, skill.Name)
 			p.leafSwitchLabels[i][j] = "启用技能 " + source.Label() + "/" + skill.Name
 		}
 		p.branches[i] = kit.Branch{Name: source.Label(), Leaves: names}
@@ -1090,11 +1092,11 @@ func failureMessage(err error) string {
 
 // listSwitch reserves 2px before the track and clips Viva's wider hit region
 // so that the switch and the adjacent row label can be clicked independently.
-func listSwitch(f ui.C, theme gfx.Theme, value *bool, label string, disabled bool) ui.Box {
-	width, _ := components.SwitchExtent(theme, true)
+func listSwitch(f ui.C, theme gfx.Theme, spec kit.EnableSwitchSpec) ui.Box {
+	_, hitHeight := components.SwitchHitExtent(theme, true)
 	var toggle ui.Box
-	ui.Row(f).Shrink(0).PadLeft(2).Clip().Children(func() {
-		toggle = ui.Switch(f, value, "").Small().Width(width).Shrink(0).Label(label).Disabled(disabled)
+	ui.Row(f).Shrink(0).Height(hitHeight).Items(ui.Center).PadLeft(2).Clip().Children(func() {
+		toggle = kit.EnableSwitch(f, theme, spec)
 	})
 	return toggle
 }
@@ -1112,15 +1114,23 @@ func (p *Page) drawSourceActions(f ui.C, theme gfx.Theme, branch int, row gfx.St
 			enabled++
 		}
 	}
-	all := available > 0 && enabled == available
-	p.sourceSwitchValues[branch] = all
+	state := kit.EnableOff
+	switch {
+	case available > 0 && enabled == available:
+		state = kit.EnableAll
+	case enabled > 0:
+		state = kit.EnablePartial
+	}
 	update := p.sourceUpdates[branch]
 	update.Disabled = p.updating || p.installing
+	disabled := update.Disabled || available == 0
 	ui.Row(f).Shrink(0).Items(ui.Center).Children(func() {
-		if enabled > 0 && !all {
-			ui.Text(f, "部分").FontSize(10).Muted().Shrink(0)
-		}
-		toggle := listSwitch(f, theme, &p.sourceSwitchValues[branch], p.branchSwitchLabels[branch], update.Disabled || available == 0)
+		toggle := listSwitch(f, theme, kit.EnableSwitchSpec{
+			ID:       p.branchSwitchIDs[branch],
+			Label:    p.branchSwitchLabels[branch],
+			State:    state,
+			Disabled: disabled,
+		})
 		switchState, updateState := toggle.State(), f.Canvas().StateOf(update.ID)
 		if !update.ID.IsZero() && (row.Hovered || row.FocusVisible || switchState.Hovered ||
 			switchState.FocusVisible || updateState.Hovered || updateState.Pressed || updateState.FocusVisible) {
@@ -1132,8 +1142,9 @@ func (p *Page) drawSourceActions(f ui.C, theme gfx.Theme, branch int, row gfx.St
 				}
 			})
 		}
-		if toggle.Clicked() {
-			f.After(func() { p.setEnabled(source.Name, "", p.sourceSwitchValues[branch]) })
+		if !disabled && toggle.Clicked() {
+			enable := state != kit.EnableAll
+			f.After(func() { p.setEnabled(source.Name, "", enable) })
 		}
 	})
 }
@@ -1141,9 +1152,15 @@ func (p *Page) drawSourceActions(f ui.C, theme gfx.Theme, branch int, row gfx.St
 func (p *Page) drawSkillSwitch(f ui.C, theme gfx.Theme, branch, leaf int) {
 	source := p.sources[branch]
 	skill := source.Skills[leaf]
-	if listSwitch(f, theme, &p.sources[branch].Skills[leaf].Enabled, p.leafSwitchLabels[branch][leaf],
-		p.updating || p.installing || skill.Expired).Clicked() {
-		p.setEnabled(source.Name, skill.Name, p.sources[branch].Skills[leaf].Enabled)
+	disabled := p.updating || p.installing || skill.Expired
+	toggle := listSwitch(f, theme, kit.EnableSwitchSpec{
+		ID:       p.leafSwitchIDs[branch][leaf],
+		Label:    p.leafSwitchLabels[branch][leaf],
+		State:    kit.EnableStateOf(skill.Enabled),
+		Disabled: disabled,
+	})
+	if !disabled && toggle.Clicked() {
+		p.setEnabled(source.Name, skill.Name, !skill.Enabled)
 	}
 }
 

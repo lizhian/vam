@@ -10,6 +10,7 @@ import (
 
 	"github.com/lizhian/vam/internal/instructions"
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/ui"
@@ -73,6 +74,26 @@ func click(t *testing.T, d *app.Driver, label string) {
 	}
 	t.Fatalf("missing control %q", label)
 }
+func switchTrackColor(t *testing.T, d *app.Driver, label string) gfx.Color {
+	t.Helper()
+	trackW, trackH := components.SwitchExtent(gfx.LightTheme(), true)
+	for _, h := range d.Snapshot().Hits {
+		if h.Label != label {
+			continue
+		}
+		for _, p := range d.Snapshot().Primitives {
+			if p.Kind == app.RectanglePrimitive && p.Bounds.Width == trackW && p.Bounds.Height == trackH &&
+				p.Bounds.X >= h.Bounds.X && p.Bounds.Y >= h.Bounds.Y &&
+				p.Bounds.X+p.Bounds.Width <= h.Bounds.X+h.Bounds.Width &&
+				p.Bounds.Y+p.Bounds.Height <= h.Bounds.Y+h.Bounds.Height {
+				return p.Color
+			}
+		}
+		t.Fatalf("missing track primitive for %q", label)
+	}
+	t.Fatalf("missing control %q", label)
+	return gfx.Color{}
+}
 func TestPageEditsGeneratesAndSwitches(t *testing.T) {
 	p, config := testPage(t)
 	var canvas gfx.Canvas
@@ -81,6 +102,10 @@ func TestPageEditsGeneratesAndSwitches(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
+	theme := gfx.LightTheme()
+	if got := switchTrackColor(t, d, "启用片段 中文回复"); got != theme.Success {
+		t.Fatalf("enabled snippet track = %+v, want Success %+v", got, theme.Success)
+	}
 	click(t, d, "Markdown 源码")
 	if err := d.Type("\n新增指令"); err != nil {
 		t.Fatal(err)
@@ -93,6 +118,12 @@ func TestPageEditsGeneratesAndSwitches(t *testing.T) {
 		t.Fatal("editor did not regenerate")
 	}
 	click(t, d, "启用片段 中文回复")
+	if err := d.Advance(time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if got := switchTrackColor(t, d, "启用片段 中文回复"); got != theme.Input {
+		t.Fatalf("disabled snippet track = %+v, want Input %+v", got, theme.Input)
+	}
 	b, _ = os.ReadFile(p.store.Config.Target)
 	if len(b) != 0 {
 		t.Fatal("switch did not disable output")

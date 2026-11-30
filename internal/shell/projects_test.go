@@ -10,6 +10,7 @@ import (
 	"github.com/lizhian/vam/internal/instructions"
 	"github.com/lizhian/vam/internal/pages/agentsmd"
 	"github.com/lizhian/vam/internal/projects"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
 )
 
@@ -42,8 +43,13 @@ func TestProjectsShowsGlobalDisabledAndHidesExpired(t *testing.T) {
 		}
 		if hit.Label == "项目技能 开发/code-review" {
 			found = true
-			if !hit.Disabled {
-				t.Fatal("global toggle is interactive")
+			if !hit.Disabled || !hit.Checked {
+				t.Fatalf("global toggle hit = %+v, want Disabled && Checked", hit)
+			}
+			track, _ := switchPrimitives(t, session.Driver(), "项目技能 开发/code-review")
+			want := gfx.LightTheme().Success.WithAlpha(0.5)
+			if track.Color != want {
+				t.Fatalf("global skill switch track = %+v, want %+v", track.Color, want)
 			}
 		}
 	}
@@ -94,7 +100,14 @@ func TestProjectsNavigationAndExplicitTakeover(t *testing.T) {
 	if err = session.ClickLabel("确认接管"); err != nil {
 		t.Fatal(err)
 	}
+	if err = session.Rest(); err != nil {
+		t.Fatal(err)
+	}
 	if data, _ := os.ReadFile(filepath.Join(project, "AGENTS.md")); string(data) != "Project instruction\n" {
 		t.Fatalf("output %q, id %s", data, id)
+	}
+	track, _ := switchPrimitives(t, session.Driver(), "项目片段 Local")
+	if want := gfx.LightTheme().Success; track.Color != want {
+		t.Fatalf("project snippet switch track = %+v, want %+v", track.Color, want)
 	}
 }
