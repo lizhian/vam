@@ -37,66 +37,78 @@ type Tree struct {
 	BranchID      func(branch int) gfx.ID
 	BranchHoverID func(branch int) gfx.ID
 	LeafID        func(branch, leaf int) gfx.ID
+	resetScroll   bool
 }
+
+// ResetScroll moves the list back to the top on the next paint.
+func (t *Tree) ResetScroll() { t.resetScroll = true }
 
 // Draw paints the tree into a column that takes the remaining height.
 func (t *Tree) Draw(f ui.C, theme gfx.Theme, spec TreeSpec) {
-	ui.Scroll(f.Key("skill-list")).Grow(1).FillWidth().PadSides(4, 0, 12, 8).Gap(1).Children(func() {
+	scroll := ui.Scroll(f.Key("skill-list")).Grow(1).FillWidth().PadSides(0, 0, 12, 8).Gap(1)
+	if t.resetScroll {
+		t.resetScroll = false
+		scroll.ScrollState().ScrollTo(0)
+		scroll.N().Scroll = 0
+	}
+	scroll.Children(func() {
 		drawn := 0
 		for branch, node := range spec.Branches {
 			if !t.anyVisible(spec, branch) {
 				continue
 			}
 			drawn++
-			open := spec.Open(branch)
-			marker := "▶"
-			if open {
-				marker = "▼"
-			}
-			row := ui.Row(f).FillWidth().Items(ui.Center).
-				HitWith(t.BranchHoverID(branch), "", gfx.HitOptions{SkipFocus: true})
-			row.Children(func() {
-				label := ui.Row(f).Basis(0).Grow(1).PadSides(6, 0, 6, 8).Radius(6).Items(ui.Center).
-					Hover(ui.Look{}.Background(theme.Hover)).Hit(t.BranchID(branch), node.Name)
-				if label.Children(func() {
-					ui.Text(f, marker).FontSize(8).Muted().Width(14)
-					ui.Text(f, node.Name).FontSize(12).Bold().FillWidth().Ellipsis()
-				}).Clicked() {
-					spec.OnToggle(branch)
+			ui.Column(f).FillWidth().Gap(1).Children(func() {
+				open := spec.Open(branch)
+				marker := "▶"
+				if open {
+					marker = "▼"
 				}
-				if spec.BranchAction != nil {
-					state := label.State()
-					state.Hovered = state.Hovered || row.State().Hovered
-					spec.BranchAction(f, theme, branch, state)
-				}
-			})
-			if !open {
-				continue
-			}
-			for leaf, name := range node.Leaves {
-				if spec.Visible != nil && !spec.Visible(branch, leaf) {
-					continue
-				}
-				// The leaves are indented past their branch's marker.
-				ui.Row(f).FillWidth().Items(ui.Center).Children(func() {
-					item := ui.Row(f).Basis(0).Grow(1).PadSides(5, 0, 5, 30).Radius(6).
-						Hover(ui.Look{}.Background(theme.Hover)).Hit(t.LeafID(branch, leaf), name)
-					if spec.Chosen != nil && spec.Chosen(branch, leaf) {
-						item.Background(theme.Secondary)
-					}
-					if item.Children(func() {
-						label := ui.Text(f, name).FontSize(12).FillWidth().Ellipsis()
-						if spec.Expired != nil && spec.Expired(branch, leaf) {
-							label.Muted().Label(name).DrawOver(drawExpiredName)
-						}
+				row := ui.Row(f).Sticky().FillWidth().Background(theme.Card).Items(ui.Center).
+					HitWith(t.BranchHoverID(branch), "", gfx.HitOptions{SkipFocus: true})
+				row.Children(func() {
+					label := ui.Row(f).Basis(0).Grow(1).PadSides(6, 0, 6, 8).Radius(6).Items(ui.Center).
+						Hover(ui.Look{}.Background(theme.Hover)).Hit(t.BranchID(branch), node.Name)
+					if label.Children(func() {
+						ui.Text(f, marker).FontSize(8).Muted().Width(14)
+						ui.Text(f, node.Name).FontSize(12).Bold().FillWidth().Ellipsis()
 					}).Clicked() {
-						spec.OnChoose(branch, leaf)
+						spec.OnToggle(branch)
 					}
-					if spec.LeafAction != nil {
-						spec.LeafAction(f, theme, branch, leaf)
+					if spec.BranchAction != nil {
+						state := label.State()
+						state.Hovered = state.Hovered || row.State().Hovered
+						spec.BranchAction(f, theme, branch, state)
 					}
 				})
-			}
+				if !open {
+					return
+				}
+				for leaf, name := range node.Leaves {
+					if spec.Visible != nil && !spec.Visible(branch, leaf) {
+						continue
+					}
+					// The leaves are indented past their branch's marker.
+					ui.Row(f).FillWidth().Items(ui.Center).Children(func() {
+						item := ui.Row(f).Basis(0).Grow(1).PadSides(5, 0, 5, 30).Radius(6).
+							Hover(ui.Look{}.Background(theme.Hover)).Hit(t.LeafID(branch, leaf), name)
+						if spec.Chosen != nil && spec.Chosen(branch, leaf) {
+							item.Background(theme.Secondary)
+						}
+						if item.Children(func() {
+							label := ui.Text(f, name).FontSize(12).FillWidth().Ellipsis()
+							if spec.Expired != nil && spec.Expired(branch, leaf) {
+								label.Muted().Label(name).DrawOver(drawExpiredName)
+							}
+						}).Clicked() {
+							spec.OnChoose(branch, leaf)
+						}
+						if spec.LeafAction != nil {
+							spec.LeafAction(f, theme, branch, leaf)
+						}
+					})
+				}
+			})
 		}
 		if drawn == 0 && spec.Empty != "" {
 			ui.Text(f, spec.Empty).FontSize(12).Muted().Pad(8)

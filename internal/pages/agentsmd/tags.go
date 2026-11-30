@@ -12,13 +12,13 @@ type tagChoice struct{ tag, lower, selectedLabel string }
 // Like motty, one field filters existing tags and accepts comma-separated new
 // tags. The anchor popover stays open while tags are added or toggled.
 func (p *Page) drawTagsPopover(f ui.C, anchor ui.Box, width float32) {
-	ui.PopoverWith(f, anchor, ui.PopoverSpec{Width: width, Align: ui.Start, ConsumeOutsidePress: true, InitialFocusID: p.ids["tag-query"]}, &p.tagsOpen, func() {
+	ui.Popover(f, anchor, &p.tagsOpen, ui.PopoverSpec{Width: width, Align: ui.Start, ConsumeOutsidePress: true, InitialFocusID: p.ids["tag-query"]}, func() {
 		n := p.store.Data.Snippet(p.target)
 		if n == nil {
 			return
 		}
 		ui.Row(f).FillWidth().Gap(6).Items(ui.Center).Children(func() {
-			input := ui.TextFieldID(f, p.ids["tag-query"], &p.tagQuery, "搜索或添加", "搜索或添加").Basis(0).Grow(1).Height(30)
+			input := ui.TextField(f, &p.tagQuery, "搜索或添加", "搜索或添加", ui.WithID(p.ids["tag-query"])).Basis(0).Grow(1).Height(30)
 			if input.Changed() {
 				p.tagWords = tagWords(p.tagQuery.Text())
 			}

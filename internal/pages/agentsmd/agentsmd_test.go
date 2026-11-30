@@ -55,7 +55,7 @@ func testPageTheme(t testing.TB, theme gfx.Theme) (*Page, app.Config) {
 		return p.Pointer(e)
 	}
 	config.OnScroll = func(e gfx.ScrollEvent) gfx.EventResult {
-		if r := page.Wheel(e); r.Handled {
+		if r := page.RouteWheel(e); r.Handled {
 			return r
 		}
 		return p.Scroll(e)

@@ -39,7 +39,7 @@ type editorView struct {
 	previewArea           components.ScrollArea
 	previewDrag           bool
 	previewGrab           float32
-	selection             components.MarkdownSelection
+	selection             ui.TextRange
 	selecting             bool
 	find                  find.Session
 	findOpen              bool
@@ -75,7 +75,7 @@ func newEditor(p *Page, scope gfx.Scope) *editorView {
 func (v *editorView) bind() {
 	v.code = components.CodeEditor{}
 	v.ready = false
-	v.selection = components.MarkdownSelection{}
+	v.selection = ui.TextRange{}
 	v.images.clear()
 	if d := v.p.buffer(v.selected); d != nil {
 		v.titleField.Bind(d.title)
@@ -156,7 +156,7 @@ func (v *editorView) paintPreview(c *gfx.Canvas, theme gfx.Theme, source string)
 			if v.images.source != source {
 				v.images.clear()
 			}
-			v.selection = components.MarkdownSelection{}
+			v.selection = ui.TextRange{}
 		}
 		v.doc.Parse(source)
 		v.height = v.rendered.Layout(c, components.MarkdownStyle{Size: 13, LineHeight: 19, CodeInset: 28, Image: v.images.lookup}, &v.doc, width)
@@ -256,7 +256,7 @@ func (v *editorView) pointer(e gfx.PointerEvent) gfx.EventResult {
 	point := gfx.Point{X: e.X, Y: e.Y}
 	if e.Kind == gfx.PointerDown && contains(v.preview, e.X, e.Y) {
 		if offset, ok := v.rendered.OffsetAt(point); ok {
-			v.selection = components.MarkdownSelection{Anchor: offset, Focus: offset}
+			v.selection = ui.TextRange{Anchor: offset, Focus: offset}
 			v.selecting = true
 		}
 	}

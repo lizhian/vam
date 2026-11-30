@@ -997,7 +997,8 @@ func TestDetailToolbarExpirationDisablesListSwitch(t *testing.T) {
 		t.Fatal("missing full-file character count")
 	}
 	header := hitBounds(t, driver, "过期")
-	if header.X+header.Width > driver.Frame().Width-window.trailing {
+	_, trailing := window.view.View.Frame.Surface.TitlebarInsets()
+	if header.X+header.Width > driver.Frame().Width-trailing {
 		t.Fatal("expiration switch overlaps native window controls")
 	}
 	clickLabel(t, driver, "启用技能 owner/repo/alpha")
@@ -1408,4 +1409,160 @@ func TestSearchMatchesSourceLabels(t *testing.T) {
 			nil,
 		)
 	})
+}
+
+type stickyFixtureStore struct {
+	*domain.Memory
+	sources []domain.Source
+}
+
+func newStickyFixtureStore() *stickyFixtureStore {
+	makeSkills := func(prefix string, n int) []domain.Skill {
+		skills := make([]domain.Skill, n)
+		for i := range skills {
+			skills[i] = domain.Skill{Name: fmt.Sprintf("%s-%02d", prefix, i)}
+		}
+		return skills
+	}
+	return &stickyFixtureStore{
+		Memory: domain.NewMemory(),
+		sources: []domain.Source{
+			{Name: "alpha@repo", Repo: "alpha/repo", Skills: makeSkills("alpha", 30)},
+			{Name: "beta@repo", Repo: "beta/repo", Skills: makeSkills("beta", 30)},
+			{Name: "gamma@repo", Repo: "gamma/repo", Skills: makeSkills("gamma", 10)},
+		},
+	}
+}
+
+func (s *stickyFixtureStore) Sources() []domain.Source { return s.sources }
+
+func (s *stickyFixtureStore) Document(source, skill, file string) (domain.Document, error) {
+	return domain.Document{Name: skill, Body: "# " + skill + "\n\nDetail body for " + skill + "\n"}, nil
+}
+
+func (s *stickyFixtureStore) SetEnabled(source, skill string, enabled bool) error {
+	for i := range s.sources {
+		if s.sources[i].Name != source {
+			continue
+		}
+		for j := range s.sources[i].Skills {
+			if skill == "" || s.sources[i].Skills[j].Name == skill {
+				s.sources[i].Skills[j].Enabled = enabled
+			}
+		}
+		return nil
+	}
+	return domain.ErrNoSkills
+}
+
+func TestSkillsSourceHeadersStickWhileScrolling(t *testing.T) {
+	_, driver := newWindowWith(t, newStickyFixtureStore())
+
+	findHit := func(label string) (gfx.Hit, bool) {
+		for _, hit := range driver.Snapshot().Hits {
+			if hit.Label == label && hit.Bounds.Height > 0 {
+				return hit, true
+			}
+		}
+		return gfx.Hit{}, false
+	}
+
+	alpha := hitBounds(t, driver, "alpha/repo")
+	top := alpha.Y
+	scrollX, scrollY := alpha.X+20, alpha.Y+60
+
+	// 1. Scrolling inside alpha/repo holds its header at the top of the list.
+	if err := driver.Scroll(gfx.ScrollEvent{X: scrollX, Y: scrollY, DeltaY: 160, Precise: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := findHit("alpha-00"); ok {
+		t.Fatal("alpha-00 is still hit-testable after scrolling past it")
+	}
+	held := hitBounds(t, driver, "alpha/repo")
+	if held.Y != top {
+		t.Fatalf("after scrolling inside alpha/repo, header Y = %v, want held at %v", held.Y, top)
+	}
+
+	// 2. Controls inside the held header (hover update button and source switch) keep working.
+	if err := driver.Move(held.X+held.Width/2, held.Y+held.Height/2); err != nil {
+		t.Fatal(err)
+	}
+	updateHit, ok := findHit("更新来源 alpha/repo")
+	if !ok {
+		t.Fatal("hovering held source header did not reveal source update button")
+	}
+	if updateHit.Bounds.Y < top || updateHit.Bounds.Y+updateHit.Bounds.Height > held.Y+held.Height {
+		t.Fatalf("source update button %+v is outside held header %+v", updateHit.Bounds, held)
+	}
+	clickLabel(t, driver, "启用来源 alpha/repo")
+	labelBounds(t, driver, "30/70")
+	clickLabel(t, driver, "启用来源 alpha/repo")
+	labelBounds(t, driver, "0/70")
+
+	// 3. Clicking the held header collapses the source without triggering a skill underneath,
+	// and hands the top slot to the next source.
+	if !drawn(t, driver, "Detail body for alpha-00") {
+		t.Fatal("initial skill detail is not drawn before clicking held header")
+	}
+	clickLabel(t, driver, "alpha/repo")
+	if !drawn(t, driver, "Detail body for alpha-00") {
+		t.Fatal("clicking held header penetrated to a skill underneath")
+	}
+	if drawn(t, driver, "alpha-10") {
+		t.Fatal("alpha/repo skills are still drawn after collapsing held header")
+	}
+	if got, ok := findHit("alpha/repo"); ok {
+		t.Fatalf("collapsed held header alpha/repo is still shown at %+v", got.Bounds)
+	}
+	if beta, ok := findHit("beta/repo"); !ok || beta.Bounds.Y != top {
+		t.Fatalf("after collapsing alpha/repo, beta/repo hit = (%+v, %v), want held at %v", beta.Bounds, ok, top)
+	}
+
+	// 4. Re-expanding and scrolling continuously pushes alpha/repo away cleanly without overlapping beta/repo.
+	if err := driver.Scroll(gfx.ScrollEvent{X: scrollX, Y: scrollY, DeltaY: -5000, Precise: true}); err != nil {
+		t.Fatal(err)
+	}
+	clickLabel(t, driver, "alpha/repo")
+	if got := hitBounds(t, driver, "alpha/repo").Y; got != top {
+		t.Fatalf("re-expanded alpha/repo header at %v, want %v", got, top)
+	}
+	reachedBeta := false
+	for range 50 {
+		if err := driver.Scroll(gfx.ScrollEvent{X: scrollX, Y: scrollY, DeltaY: 30, Precise: true}); err != nil {
+			t.Fatal(err)
+		}
+		alphaHit, hasAlpha := findHit("alpha/repo")
+		betaHit, hasBeta := findHit("beta/repo")
+		if hasAlpha && hasBeta && alphaHit.Bounds.Y+alphaHit.Bounds.Height > betaHit.Bounds.Y {
+			t.Fatalf("headers overlapped during push: alpha=%+v beta=%+v", alphaHit.Bounds, betaHit.Bounds)
+		}
+		if hasBeta && betaHit.Bounds.Y == top {
+			reachedBeta = true
+			if hasAlpha {
+				t.Fatalf("alpha/repo %+v remained visible once beta/repo reached top %v", alphaHit.Bounds, top)
+			}
+			break
+		}
+	}
+	if !reachedBeta {
+		t.Fatal("scrolling never pushed beta/repo header to top")
+	}
+
+	// 5. Search results that overflow the list keep sticky headers working.
+	clickLabel(t, driver, "搜索 Skills")
+	if err := driver.Type("alpha"); err != nil {
+		t.Fatal(err)
+	}
+	if got := hitBounds(t, driver, "alpha/repo").Y; got != top {
+		t.Fatalf("search result header alpha/repo at %v, want %v", got, top)
+	}
+	if err := driver.Scroll(gfx.ScrollEvent{X: scrollX, Y: scrollY, DeltaY: 120, Precise: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := findHit("alpha-00"); ok {
+		t.Fatal("search results did not scroll past alpha-00")
+	}
+	if got := hitBounds(t, driver, "alpha/repo").Y; got != top {
+		t.Fatalf("during filtered scroll, alpha/repo header at %v, want held at %v", got, top)
+	}
 }
