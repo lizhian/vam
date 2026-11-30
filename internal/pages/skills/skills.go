@@ -205,8 +205,7 @@ func New(tree *gfx.Tree, scope gfx.Scope, store domain.Store, invalidator *app.I
 	p.preview.links = tree.Sub(scope, tree.Name("preview-links"))
 	p.modal = kit.NewModal(tree, scope, "install")
 	p.removeModal = kit.NewModal(tree, scope, "remove")
-	// The centered 1px divider leaves 2px between its left edge and the list.
-	p.pane = pages.Pane{Split: &p.split, Min: paneMin, SplitterWidth: 5, Draw: p.drawPane}
+	p.pane = pages.Pane{Split: &p.split, Min: paneMin, Draw: p.drawPane}
 	// The callbacks are made once: they read the page, so they follow a reload
 	// without being rebuilt.
 	p.spec = kit.TreeSpec{
@@ -1090,12 +1089,12 @@ func failureMessage(err error) string {
 	}
 }
 
-// listSwitch reserves 2px before the track and clips Viva's wider hit region
-// so that the switch and the adjacent row label can be clicked independently.
+// listSwitch reserves 2px before the track and searchInset after it, clipping
+// Viva's hit region so row clicks stay independent while the right margin stays clickable.
 func listSwitch(f ui.C, theme gfx.Theme, spec kit.EnableSwitchSpec) ui.Box {
 	_, hitHeight := components.SwitchHitExtent(theme, true)
 	var toggle ui.Box
-	ui.Row(f).Shrink(0).Height(hitHeight).Items(ui.Center).PadLeft(2).Clip().Children(func() {
+	ui.Row(f).Shrink(0).Height(hitHeight).Items(ui.Center).PadSides(0, searchInset, 0, 2).Clip().Children(func() {
 		toggle = kit.EnableSwitch(f, theme, spec)
 	})
 	return toggle

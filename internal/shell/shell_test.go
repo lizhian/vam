@@ -1217,3 +1217,49 @@ func TestStartupErrorWindowDisplaysConflictAndDoesNotTouchStorage(t *testing.T) 
 		}
 	}
 }
+
+func TestSkillSwitchRightMarginAlignsWithSearchAndIsClickable(t *testing.T) {
+	window, driver, root := newLibraryWindow(t)
+	installStub(t, driver)
+
+	search := hitBounds(t, driver, "搜索 Skills")
+	searchRight := search.X + search.Width
+	pane := window.page().Pane()
+	paneRight := window.split.Pos + kit.SplitterWidth + pane.Split.Pos
+
+	var tddTrack app.Primitive
+	for _, item := range []struct{ row, toggle string }{
+		{"owner/repo", "启用来源 owner/repo"},
+		{"tdd", "启用技能 owner/repo/tdd"},
+	} {
+		track, _ := switchPrimitives(t, driver, item.toggle)
+		trackRight := track.Bounds.X + track.Bounds.Width
+		if trackRight != searchRight || trackRight >= paneRight {
+			t.Fatalf("%s trackRight = %v, want searchRight (%v) and < paneRight (%v)", item.toggle, trackRight, searchRight, paneRight)
+		}
+		rowHit := hitBounds(t, driver, item.row)
+		hit := hitBounds(t, driver, item.toggle)
+		if hit.X < rowHit.X+rowHit.Width {
+			t.Fatalf("%s hit left (%v) overlaps row label right (%v)", item.toggle, hit.X, rowHit.X+rowHit.Width)
+		}
+		if hit.X+hit.Width > paneRight {
+			t.Fatalf("%s hit right (%v) extends past paneRight (%v)", item.toggle, hit.X+hit.Width, paneRight)
+		}
+		tddTrack = track
+	}
+
+	splitBefore := pane.Split.Pos
+	trackRight := tddTrack.Bounds.X + tddTrack.Bounds.Width
+	clickX := (trackRight + paneRight) / 2
+	clickY := tddTrack.Bounds.Y + tddTrack.Bounds.Height/2
+	if err := driver.Click(clickX, clickY); err != nil {
+		t.Fatal(err)
+	}
+	if pane.Split.Pos != splitBefore {
+		t.Fatalf("clicking right margin moved splitter: %v -> %v", splitBefore, pane.Split.Pos)
+	}
+	link := filepath.Join(filepath.Dir(root), "enabled", "vam@owner@repo@tdd")
+	if _, err := os.Readlink(link); err != nil {
+		t.Fatalf("clicking right margin did not toggle skill: %v", err)
+	}
+}
