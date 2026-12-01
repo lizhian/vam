@@ -305,3 +305,91 @@ func TestSnippetFilterPreservesOrder(t *testing.T) {
 		t.Fatal("retained enabled filter mismatch")
 	}
 }
+
+func TestTempConversationDirTreeGroupingSortingAndVisibility(t *testing.T) {
+	home := filepath.Join(string(filepath.Separator), "Users", "alice")
+	dotTemp := filepath.Join(home, ".t3", "temp-conv")
+	childA := filepath.Join(dotTemp, "chat-a")
+	childB := filepath.Join(dotTemp, "sub", "chat-b")
+	normal := filepath.Join(home, "Documents", "alpha")
+	emptyGroup := filepath.Join(home, "Documents", "EmptyTemp")
+
+	t1 := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	t2 := t1.Add(10 * time.Minute)
+	t3 := t1.Add(20 * time.Minute)
+
+	raw := []model.Project{
+		{Path: normal, Tools: []string{"Codex"}, LastActive: t2},
+		{Path: dotTemp, TempDirName: "codex临时对话"},
+		{Path: childA, Tools: []string{"Codex"}, TempDirParent: dotTemp, TempDirRel: "chat-a", LastActive: t1},
+		{Path: childB, Tools: []string{"Pi"}, TempDirParent: dotTemp, TempDirRel: "sub/chat-b", MainRepo: "/ignored", Branch: "ignored-branch", LastActive: t3},
+		{Path: emptyGroup, TempDirName: "空组"},
+	}
+	summaries := map[string]model.ProjectSummary{
+		childA: {Skills: 1},
+	}
+	nodes := buildProjectTree(raw, home, func(path string) model.ProjectSummary {
+		return summaries[path]
+	}, nil, nil)
+
+	// Subtree max recency (t3) elevates dotTemp above normal (t2), followed by zero-time emptyGroup;
+	// LowPriority is false for dotTemp even though it sits under ~/.t3.
+	if len(nodes) != 3 {
+		t.Fatalf("len(nodes) = %d, want 3", len(nodes))
+	}
+	if nodes[0].Path != dotTemp || nodes[1].Path != normal || nodes[2].Path != emptyGroup {
+		t.Fatalf("order = [%s, %s, %s]", nodes[0].Path, nodes[1].Path, nodes[2].Path)
+	}
+	groupNode := nodes[0]
+	if groupNode.Title != "codex临时对话" || groupNode.LowPriority || groupNode.ExpandLabel != "展开分组 "+dotTemp {
+		t.Fatalf("unexpected groupNode = %+v", groupNode)
+	}
+	if !groupNode.HasConfiguredChild || len(groupNode.Children) != 2 {
+		t.Fatalf("unexpected groupNode children = %+v", groupNode)
+	}
+	if groupNode.Children[0].Path != childB || groupNode.Children[0].Title != "sub/chat-b" {
+		t.Fatalf("child[0] = %+v", groupNode.Children[0])
+	}
+	if groupNode.Children[1].Path != childA || groupNode.Children[1].Title != "chat-a" {
+		t.Fatalf("child[1] = %+v", groupNode.Children[1])
+	}
+
+	var vis projectNodeVisibility
+	// 常用 keeps dotTemp and its children even under dot-dir ~/.t3.
+	computeNodeVisibility(groupNode, projectFilterCommon, "", &vis)
+	if !vis.show || vis.visibleChildren != 2 || vis.childCountLabel != "2" {
+		t.Fatalf("common visibility = %+v", vis)
+	}
+
+	// Default expansion: collapsed when unconfigured, open when child configured or matched in search.
+	p := &Page{nodes: nodes, visibleNodes: []projectNodeVisibility{vis, {}, {}}}
+	if !p.isProjectNodeOpen(groupNode, vis) {
+		t.Fatal("group with configured child should default open")
+	}
+	unconfigured := groupNode
+	unconfigured.HasConfiguredChild = false
+	if p.isProjectNodeOpen(unconfigured, vis) {
+		t.Fatal("unconfigured group should default collapsed")
+	}
+
+	// Search by group name shows parent + all children.
+	computeNodeVisibility(unconfigured, projectFilterCommon, "codex临时", &vis)
+	if !vis.show || !vis.parentMatch || vis.visibleChildren != 2 {
+		t.Fatalf("group name search visibility = %+v", vis)
+	}
+	// Search by child relative path auto-expands collapsed parent and narrows to matching child.
+	computeNodeVisibility(unconfigured, projectFilterCommon, "sub/chat-b", &vis)
+	p.projectQuery = "sub/chat-b"
+	if !vis.show || vis.parentMatch || !vis.childMatched || vis.visibleChildren != 1 || !vis.children[0] || vis.children[1] {
+		t.Fatalf("child rel search visibility = %+v", vis)
+	}
+	if !p.isProjectNodeOpen(unconfigured, vis) {
+		t.Fatal("child-matched search should auto-expand group")
+	}
+
+	// 已配置 filter retains parent context and only configured childA (index 1).
+	computeNodeVisibility(groupNode, projectFilterConfigured, "", &vis)
+	if !vis.show || vis.parentMatch || !vis.childMatched || vis.visibleChildren != 1 || vis.children[0] || !vis.children[1] {
+		t.Fatalf("configured filter visibility = %+v", vis)
+	}
+}

@@ -193,3 +193,121 @@ func TestDiscoverRecencyLegacySQLiteSchemas(t *testing.T) {
 		}
 	})
 }
+
+func TestDiscoverTemporaryConversationDirsGroupingAndPriority(t *testing.T) {
+	root := t.TempDir()
+	outer := filepath.Join(root, "Docs")
+	codexRoot := filepath.Join(outer, "Codex")
+	emptyRoot := filepath.Join(root, "EmptyTemp")
+	missingRoot := filepath.Join(root, "MissingTemp")
+
+	directChild := filepath.Join(codexRoot, "chat-a")
+	nestedChild := filepath.Join(codexRoot, "sub", "chat-b")
+	outerChild := filepath.Join(outer, "other-chat")
+
+	// A worktree inside codexRoot whose mainRepo is outside, plus a worktree outside whose mainRepo is directChild.
+	mainOutside := filepath.Join(root, "main-outside")
+	wtInsideCodex := filepath.Join(codexRoot, "wt-inside")
+	wtOutsideChained := filepath.Join(root, "wt-outside-chained")
+
+	for _, d := range []string{outer, codexRoot, emptyRoot, directChild, nestedChild, outerChild} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(t, filepath.Join(mainOutside, ".git", "config"), "[core]\n\tbare = false\n")
+	put(t, filepath.Join(mainOutside, ".git", "worktrees", "wt1", "commondir"), "../..\n")
+	put(t, filepath.Join(mainOutside, ".git", "worktrees", "wt1", "HEAD"), "ref: refs/heads/feat/inside\n")
+	put(t, filepath.Join(wtInsideCodex, ".git"), "gitdir: "+filepath.Join(mainOutside, ".git", "worktrees", "wt1")+"\n")
+
+	put(t, filepath.Join(directChild, ".git", "config"), "[core]\n\tbare = false\n")
+	put(t, filepath.Join(directChild, ".git", "worktrees", "wt2", "commondir"), "../..\n")
+	put(t, filepath.Join(directChild, ".git", "worktrees", "wt2", "HEAD"), "ref: refs/heads/feat/chained\n")
+	put(t, filepath.Join(wtOutsideChained, ".git"), "gitdir: "+filepath.Join(directChild, ".git", "worktrees", "wt2")+"\n")
+
+	t1 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	t2 := t1.Add(10 * time.Minute)
+	cfg := projects.Config{
+		Root:  filepath.Join(root, "data"),
+		Codex: filepath.Join(root, "codex"),
+		Pi:    filepath.Join(root, "pi"),
+	}
+	seedCodexJSONL(t, cfg.Codex, filepath.Join("sessions", "root.jsonl"), codexRoot, t1)
+	seedPiWithTime(t, cfg.Pi, "direct", directChild, t2)
+	seedPiWithTime(t, cfg.Pi, "nested", nestedChild, t1)
+	seedPiWithTime(t, cfg.Pi, "outer", outerChild, t1)
+	seedPiWithTime(t, cfg.Pi, "wt-in", wtInsideCodex, t1)
+	seedPiWithTime(t, cfg.Pi, "wt-out", wtOutsideChained, t1)
+
+	m, err := projects.Open(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range []projects.TempConversationDir{
+		{Name: "文档临时区", Path: outer},
+		{Name: "codex临时对话", Path: codexRoot},
+		{Name: "空临时组", Path: emptyRoot},
+		{Name: "缺失目录", Path: missingRoot},
+	} {
+		if err := m.SaveTempConversationDir("", rule); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	list, err := m.Discover()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Nonexistent rule is hidden.
+	if _, ok := findDiscovered(t, list, missingRoot); ok {
+		t.Fatal("missing temp dir should be hidden")
+	}
+
+	// Empty existing rule appears as selectable parent with zero LastActive & empty Tools.
+	emptyProj, ok := findDiscovered(t, list, emptyRoot)
+	if !ok || emptyProj.TempDirName != "空临时组" || emptyProj.TempDirParent != "" || len(emptyProj.Tools) != 0 || !emptyProj.LastActive.IsZero() {
+		t.Fatalf("empty temp dir = %+v (ok=%v)", emptyProj, ok)
+	}
+
+	// codexRoot appeared in Codex sessions and stays a top-level parent with merged tools/recency (not grouped under outer).
+	codexProj, ok := findDiscovered(t, list, codexRoot)
+	if !ok || codexProj.TempDirName != "codex临时对话" || codexProj.TempDirParent != "" || len(codexProj.Tools) != 1 || codexProj.Tools[0] != "Codex" || !codexProj.LastActive.Equal(t1) {
+		t.Fatalf("codexRoot = %+v (ok=%v)", codexProj, ok)
+	}
+	count := 0
+	for _, item := range list {
+		if item.Path == codexRoot {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("codexRoot duplicated %d times", count)
+	}
+
+	// Longest prefix wins: directChild and nestedChild belong to codexRoot; outerChild belongs to outer.
+	dc, ok := findDiscovered(t, list, directChild)
+	if !ok || dc.TempDirParent != codexRoot || dc.TempDirRel != "chat-a" {
+		t.Fatalf("directChild = %+v (ok=%v)", dc, ok)
+	}
+	nc, ok := findDiscovered(t, list, nestedChild)
+	if !ok || nc.TempDirParent != codexRoot || nc.TempDirRel != "sub/chat-b" {
+		t.Fatalf("nestedChild = %+v (ok=%v)", nc, ok)
+	}
+	oc, ok := findDiscovered(t, list, outerChild)
+	if !ok || oc.TempDirParent != outer || oc.TempDirRel != "other-chat" {
+		t.Fatalf("outerChild = %+v (ok=%v)", oc, ok)
+	}
+
+	// Explicit temp dir overrides Git worktree grouping.
+	wtIn, ok := findDiscovered(t, list, wtInsideCodex)
+	if !ok || wtIn.TempDirParent != codexRoot || wtIn.TempDirRel != "wt-inside" || wtIn.MainRepo != "" || wtIn.Branch != "" {
+		t.Fatalf("wtInsideCodex = %+v (ok=%v)", wtIn, ok)
+	}
+
+	// Worktree outside temp dir whose mainRepo is a temp dir child must not nest 3 levels.
+	wtOut, ok := findDiscovered(t, list, wtOutsideChained)
+	if !ok || wtOut.MainRepo != "" || wtOut.TempDirParent != "" {
+		t.Fatalf("wtOutsideChained = %+v (ok=%v)", wtOut, ok)
+	}
+}

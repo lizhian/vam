@@ -164,7 +164,18 @@ func projectBadge(summary model.ProjectSummary) string {
 func buildProjectItem(proj model.Project, home string, summaryOf func(string) model.ProjectSummary, idOf func(string) gfx.ID) projectItem {
 	dirTitle := projectTitle(proj.Path, home)
 	title := dirTitle
-	if proj.MainRepo != "" && proj.Branch != "" {
+	lowPriority := isLowPriorityPath(proj.Path, home)
+	switch {
+	case proj.TempDirName != "":
+		title = proj.TempDirName
+		lowPriority = false
+	case proj.TempDirParent != "":
+		if proj.TempDirRel != "" {
+			title = proj.TempDirRel
+		} else if rel, err := filepath.Rel(proj.TempDirParent, proj.Path); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			title = filepath.ToSlash(rel)
+		}
+	case proj.MainRepo != "" && proj.Branch != "":
 		title = proj.Branch
 	}
 	shortPath := shortenPath(proj.Path, home)
@@ -184,7 +195,7 @@ func buildProjectItem(proj model.Project, home string, summaryOf func(string) mo
 		ToolsLabel:  tools,
 		SelectLabel: "选择项目 " + proj.Path,
 		Summary:     summary,
-		LowPriority: isLowPriorityPath(proj.Path, home),
+		LowPriority: lowPriority,
 		Badge:       projectBadge(summary),
 		SearchBlob:  strings.ToLower(title + "\n" + dirTitle + "\n" + shortPath + "\n" + proj.Path + "\n" + tools),
 		ID:          id,
@@ -196,33 +207,49 @@ func makeProjectNode(proj model.Project, home string, summaryOf func(string) mod
 	if toggleIDOf != nil {
 		toggleID = toggleIDOf(proj.Path)
 	}
+	expandPrefix := "展开工作树 "
+	collapsePrefix := "收起工作树 "
+	if proj.TempDirName != "" {
+		expandPrefix = "展开分组 "
+		collapsePrefix = "收起分组 "
+	}
 	return projectNode{
 		projectItem:   buildProjectItem(proj, home, summaryOf, idOf),
 		ToggleID:      toggleID,
-		ExpandLabel:   "展开工作树 " + proj.Path,
-		CollapseLabel: "收起工作树 " + proj.Path,
+		ExpandLabel:   expandPrefix + proj.Path,
+		CollapseLabel: collapsePrefix + proj.Path,
 	}
+}
+
+func projectParent(proj model.Project) string {
+	if proj.TempDirParent != "" {
+		return proj.TempDirParent
+	}
+	return proj.MainRepo
 }
 
 func buildProjectTree(list []model.Project, home string, summaryOf func(string) model.ProjectSummary, idOf, toggleIDOf func(string) gfx.ID) []projectNode {
 	nodes := make([]projectNode, 0, len(list))
 	byPath := make(map[string]int, len(list))
 	for _, proj := range list {
-		if proj.MainRepo != "" {
+		if projectParent(proj) != "" {
 			continue
 		}
 		byPath[proj.Path] = len(nodes)
 		nodes = append(nodes, makeProjectNode(proj, home, summaryOf, idOf, toggleIDOf))
 	}
 	for _, proj := range list {
-		if proj.MainRepo == "" {
+		parent := projectParent(proj)
+		if parent == "" {
 			continue
 		}
-		if parentIdx, ok := byPath[proj.MainRepo]; ok && proj.MainRepo != proj.Path {
+		if parentIdx, ok := byPath[parent]; ok && parent != proj.Path {
 			nodes[parentIdx].Children = append(nodes[parentIdx].Children, buildProjectItem(proj, home, summaryOf, idOf))
 			continue
 		}
 		orphan := proj
+		orphan.TempDirParent = ""
+		orphan.TempDirRel = ""
 		orphan.MainRepo = ""
 		byPath[orphan.Path] = len(nodes)
 		nodes = append(nodes, makeProjectNode(orphan, home, summaryOf, idOf, toggleIDOf))

@@ -27,13 +27,18 @@ type IconButtonSpec struct {
 	// and the press, keeping the label: a control that cannot be used yet is
 	// still announced.
 	Disabled bool
+	// Active marks an icon button representing an open mode or active view.
+	Active bool
 }
 
 // IconButton draws one and reports a click on it. Viva's buttons carry text and
 // no icon, so an icon button is a row that is its own hit target.
 func IconButton(f ui.C, theme gfx.Theme, spec IconButtonSpec) bool {
 	row := ui.Row(f).Size(IconButtonSide, IconButtonSide).Radius(iconButtonRadius).Center().
-		HitWith(spec.ID, spec.Label, gfx.HitOptions{Cursor: gfx.PointerCursorHand, Disabled: spec.Disabled})
+		HitWith(spec.ID, spec.Label, gfx.HitOptions{Cursor: gfx.PointerCursorHand, Disabled: spec.Disabled, Selected: spec.Active})
+	if spec.Active && !spec.Disabled {
+		row = row.Background(theme.Secondary)
+	}
 	if !spec.Disabled {
 		row = row.Hover(ui.Look{}.Background(theme.Hover))
 	}
@@ -46,6 +51,9 @@ func IconButton(f ui.C, theme gfx.Theme, spec IconButtonSpec) bool {
 // tint is the glyph's colour: the muted foreground, at half strength when the
 // button cannot be used, which is how Viva dims a disabled control.
 func (spec IconButtonSpec) tint(theme gfx.Theme) gfx.Color {
+	if spec.Active && !spec.Disabled {
+		return theme.Foreground
+	}
 	color := theme.MutedForeground
 	if spec.Disabled {
 		color.Alpha *= 0.5

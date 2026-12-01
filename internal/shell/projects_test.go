@@ -673,3 +673,254 @@ func TestProjectsWorktreeTreeGroupingAndLayout(t *testing.T) {
 	}
 	assertNoLayoutProblems(t, session, "tree-configured-filter")
 }
+
+func TestProjectsSettingsAndTempConversationDirGrouping(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	t.Setenv("HOME", home)
+
+	codexRoot := filepath.Join(home, "Documents", "Codex")
+	chatA := filepath.Join(codexRoot, "chat-a")
+	chatB := filepath.Join(codexRoot, "sub", "chat-b")
+	missingRoot := filepath.Join(home, "Documents", "MissingTemp")
+	otherRepo := filepath.Join(home, "Documents", "other-repo")
+	for _, d := range []string{codexRoot, chatA, chatB, otherRepo} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	skillsDir := filepath.Join(root, "skills")
+	writeProjectSeed(t, skillsDir, filepath.Join("alpha@one", "s-one", "SKILL.md"), "# Skill One\n\nBody.\n")
+	store, err := library.New(library.Config{
+		Root:       skillsDir,
+		Tmp:        filepath.Join(root, "tmp"),
+		DBPath:     filepath.Join(root, "index.db"),
+		EnabledDir: filepath.Join(root, "global"),
+		Installer:  skillinstall.Npx{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	shared := instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "global", "AGENTS.md")}
+	cfg := projects.Config{Root: filepath.Join(root, "data"), Skills: skillsDir, Pi: filepath.Join(root, "pi"), Instructions: shared}
+	t1 := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	t2 := t1.Add(5 * time.Minute)
+	t3 := t1.Add(10 * time.Minute)
+	seedPiSession(t, cfg.Pi, "other", otherRepo)
+	seedPiSession(t, cfg.Pi, "chat-a", chatA)
+	seedPiSession(t, cfg.Pi, "chat-b", chatB)
+	setPiSessionTime(t, cfg.Pi, "other", t2)
+	setPiSessionTime(t, cfg.Pi, "chat-a", t3)
+	setPiSessionTime(t, cfg.Pi, "chat-b", t1)
+
+	window := NewWithProjectOptions(store, agentsmd.Options{Storage: shared}, cfg)
+	session, err := headless.Open(window.Config(), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	if err = session.ClickLabel("Projects"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Open settings via left pane settings button; verify active highlight and back exit.
+	if err = session.ClickLabel("项目设置"); err != nil {
+		t.Fatal(err)
+	}
+	if !hasTextLabel(session, "Projects 设置") {
+		t.Fatal("settings view did not open")
+	}
+	if !hitByLabel(t, session.Driver(), "项目设置").Selected {
+		t.Fatal("settings icon button should report Selected when open")
+	}
+	if err = session.ClickLabel("返回"); err != nil {
+		t.Fatal(err)
+	}
+	if hasTextLabel(session, "Projects 设置") || hitByLabel(t, session.Driver(), "项目设置").Selected {
+		t.Fatal("settings view should close after clicking 返回")
+	}
+
+	// Re-open settings; clicking the already-selected project card in the left list also exits settings.
+	if err = session.ClickLabel("项目设置"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.ClickLabel("选择项目 " + chatA); err != nil {
+		t.Fatal(err)
+	}
+	if hasTextLabel(session, "Projects 设置") {
+		t.Fatal("clicking selected project card should exit settings view")
+	}
+
+	// Open settings again, pick directory via native picker mock, verify auto-filled group name, customize and add.
+	if err = session.ClickLabel("项目设置"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.Driver().QueueOpenDirectory(codexRoot, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.ClickLabel("选择目录"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.Rest(); err != nil {
+		t.Fatal(err)
+	}
+	if !hasTextLabel(session, "~/Documents/Codex") || !hasTextLabel(session, "Codex") {
+		t.Fatalf("expected picked path and auto-filled group name; texts=%v", session.Texts())
+	}
+
+	// Replace auto-filled "Codex" with "codex临时对话" and add.
+	if err = session.ClickLabel("组名"); err != nil {
+		t.Fatal(err)
+	}
+	for range len("Codex") {
+		if err = session.Driver().Key(gfx.KeyBackspace, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = session.Driver().Type("codex临时对话"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.ClickLabel("添加"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Left list immediately groups chat-a and sub/chat-b under codex临时对话; missing directory can be added with notice.
+	if !hasHitLabel(session, "选择项目 "+codexRoot) || !hasHitLabel(session, "展开分组 "+codexRoot) {
+		t.Fatal("configured temp conversation group parent missing in left list")
+	}
+	if hasHitLabel(session, "选择项目 "+chatA) || hasHitLabel(session, "选择项目 "+chatB) {
+		t.Fatal("grouped children should start collapsed")
+	}
+
+	if err = session.ClickLabel("组名"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.Driver().Type("未建目录"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.ClickLabel("目录路径"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.Driver().Type(missingRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.ClickLabel("添加"); err != nil {
+		t.Fatal(err)
+	}
+	if !hasTextLabel(session, "目录不存在") {
+		t.Fatal("expected 目录不存在 badge for missing configured directory")
+	}
+	if hasHitLabel(session, "选择项目 "+missingRoot) {
+		t.Fatal("missing directory should remain hidden in projects list")
+	}
+
+	// Layout checks in Settings view at 1100 and 720 across light & dark themes.
+	for _, themeAction := range []string{"light", "dark"} {
+		if themeAction == "dark" {
+			if err = session.ClickLabel(window.nav.Theme.Label()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, width := range []int{1100, 720} {
+			session.Resize(width, 720)
+			assertNoLayoutProblems(t, session, "settings-"+themeAction)
+		}
+	}
+	if err = session.ClickLabel(window.nav.Theme.Label()); err != nil {
+		t.Fatal(err)
+	}
+	session.Resize(1100, 720)
+
+	// Expand group, select parent to see group name in right header and configure a skill on the root.
+	if err = session.ClickLabel("展开分组 " + codexRoot); err != nil {
+		t.Fatal(err)
+	}
+	if !hasHitLabel(session, "选择项目 "+chatA) || !hasHitLabel(session, "选择项目 "+chatB) {
+		t.Fatal("expanding temp dir group should show children")
+	}
+	if !hasTextLabel(session, "chat-a") || !hasTextLabel(session, "sub/chat-b") {
+		t.Fatal("expected relative path child labels")
+	}
+	if err = session.ClickLabel("选择项目 " + codexRoot); err != nil {
+		t.Fatal(err)
+	}
+	if hasTextLabel(session, "Projects 设置") {
+		t.Fatal("selecting temp dir parent should exit settings view")
+	}
+	if !hasTextLabel(session, "codex临时对话") {
+		t.Fatal("right header should show temp group name")
+	}
+	if err = session.ClickLabel("alpha/one"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.ClickLabel("项目技能 alpha@one/s-one"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(codexRoot, ".agents", "skills", "vam@alpha@one@s-one", "SKILL.md")); err != nil {
+		t.Fatalf("root skill symlink missing: %v", err)
+	}
+
+	// Select child chat-a and configure skill on it too, then verify layout at 1100 & 720.
+	if err = session.ClickLabel("选择项目 " + chatA); err != nil {
+		t.Fatal(err)
+	}
+	if !hasTextLabel(session, "chat-a") {
+		t.Fatal("right header should show selected child title")
+	}
+	if err = session.ClickLabel("alpha/one"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.ClickLabel("项目技能 alpha@one/s-one"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(chatA, ".agents", "skills", "vam@alpha@one@s-one", "SKILL.md")); err != nil {
+		t.Fatalf("child skill symlink missing: %v", err)
+	}
+	for _, width := range []int{1100, 720} {
+		session.Resize(width, 720)
+		assertNoLayoutProblems(t, session, "grouped-projects")
+	}
+	session.Resize(1100, 720)
+
+	// Edit existing rule in settings and verify updated title in list, then delete rule and verify existing skills stay intact.
+	if err = session.ClickLabel("项目设置"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.ClickLabel("编辑临时对话目录 codex临时对话"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.ClickLabel("组名"); err != nil {
+		t.Fatal(err)
+	}
+	for range len("codex临时对话") {
+		if err = session.Driver().Key(gfx.KeyBackspace, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = session.Driver().Type("Codex 会话"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.ClickLabel("保存修改"); err != nil {
+		t.Fatal(err)
+	}
+	if !hasTextLabel(session, "Codex 会话") {
+		t.Fatal("updated group name not shown")
+	}
+
+	if err = session.ClickLabel("删除临时对话目录 Codex 会话"); err != nil {
+		t.Fatal(err)
+	}
+	if !hasHitLabel(session, "选择项目 "+chatA) || !hasHitLabel(session, "选择项目 "+chatB) {
+		t.Fatal("deleting rule should restore ungrouped projects in left list")
+	}
+	if _, err := os.Stat(filepath.Join(chatA, ".agents", "skills", "vam@alpha@one@s-one", "SKILL.md")); err != nil {
+		t.Fatalf("child skill symlink should persist after rule deletion: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(codexRoot, ".agents", "skills", "vam@alpha@one@s-one", "SKILL.md")); err != nil {
+		t.Fatalf("root skill symlink should persist after rule deletion: %v", err)
+	}
+}

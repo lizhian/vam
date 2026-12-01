@@ -20,6 +20,7 @@ func TestTheWindowIconsCompiled(t *testing.T) {
 		"refresh-cw":       RefreshCw,
 		"x":                X,
 		"folder-open":      FolderOpen,
+		"settings":         Settings,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if icon.ViewBox != 24 {

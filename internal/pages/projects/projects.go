@@ -29,6 +29,7 @@ const (
 )
 
 type pageIDs struct {
+	settings        gfx.ID
 	refreshPane     gfx.ID
 	projectSearch   gfx.ID
 	filterCommon    gfx.ID
@@ -43,6 +44,8 @@ type pageIDs struct {
 	statusAll       gfx.ID
 	statusEnabled   gfx.ID
 	statusAdded     gfx.ID
+	settingsName    gfx.ID
+	settingsPath    gfx.ID
 }
 
 type Page struct {
@@ -62,6 +65,8 @@ type Page struct {
 	snippetRowScope    gfx.Scope
 	snippetSwitchScope gfx.Scope
 	retainedScope      gfx.Scope
+	tempEditScope      gfx.Scope
+	tempDeleteScope    gfx.Scope
 
 	loadErr, errorText, discoveryErr string
 	viewErr                          error
@@ -106,11 +111,18 @@ type Page struct {
 	observation instructions.Observation
 	resolving   bool
 
-	entered       bool
-	openingFolder bool
-	mu            sync.Mutex
-	folderDone    bool
-	folderErr     error
+	entered         bool
+	settingsOpen    bool
+	settingsEditing string
+	settingsName    ui.Field
+	settingsPath    ui.Field
+	settingsErr     string
+	tempDirs        []model.TempConversationDir
+	tempDirExists   map[string]bool
+	openingFolder   bool
+	mu              sync.Mutex
+	folderDone      bool
+	folderErr       error
 }
 
 func New(tree *gfx.Tree, scope gfx.Scope, config model.Config, library domain.Store, invalidator *app.Invalidator) *Page {
@@ -125,6 +137,7 @@ func New(tree *gfx.Tree, scope gfx.Scope, config model.Config, library domain.St
 		results:     map[string]error{},
 		modal:       kit.NewModal(tree, scope, "project-confirm"),
 		ids: pageIDs{
+			settings:        tree.ID(scope, "settings"),
 			refreshPane:     tree.ID(scope, "refresh-pane"),
 			projectSearch:   tree.ID(scope, "project-search"),
 			filterCommon:    tree.ID(scope, "filter-common"),
@@ -139,6 +152,8 @@ func New(tree *gfx.Tree, scope gfx.Scope, config model.Config, library domain.St
 			statusAll:       tree.ID(scope, "status-all"),
 			statusEnabled:   tree.ID(scope, "status-enabled"),
 			statusAdded:     tree.ID(scope, "status-added"),
+			settingsName:    tree.ID(scope, "settings-name"),
+			settingsPath:    tree.ID(scope, "settings-path"),
 		},
 		projListScope:      tree.Sub(scope, tree.Name("proj-list")),
 		projToggleScope:    tree.Sub(scope, tree.Name("proj-toggles")),
@@ -148,6 +163,8 @@ func New(tree *gfx.Tree, scope gfx.Scope, config model.Config, library domain.St
 		snippetRowScope:    tree.Sub(scope, tree.Name("snippet-rows")),
 		snippetSwitchScope: tree.Sub(scope, tree.Name("snippet-switches")),
 		retainedScope:      tree.Sub(scope, tree.Name("retained-rows")),
+		tempEditScope:      tree.Sub(scope, tree.Name("temp-dir-edit")),
+		tempDeleteScope:    tree.Sub(scope, tree.Name("temp-dir-delete")),
 	}
 	p.preview.links = tree.Sub(scope, tree.Name("preview-links"))
 	if err != nil {
@@ -160,13 +177,20 @@ func New(tree *gfx.Tree, scope gfx.Scope, config model.Config, library domain.St
 	return p
 }
 
-func (p *Page) Name() string        { return "Projects" }
-func (p *Page) Pane() *pages.Pane   { return &p.pane }
-func (p *Page) Fields() []*ui.Field { return []*ui.Field{&p.projectSearch, &p.itemSearch} }
+func (p *Page) Name() string      { return "Projects" }
+func (p *Page) Pane() *pages.Pane { return &p.pane }
+func (p *Page) Fields() []*ui.Field {
+	return []*ui.Field{&p.projectSearch, &p.itemSearch, &p.settingsName, &p.settingsPath}
+}
 
 func (p *Page) Enter() {
 	p.entered = true
 	p.refresh()
+}
+
+func (p *Page) BeforeLeave() bool {
+	p.closeSettings()
+	return true
 }
 
 func (p *Page) Sync() {
@@ -287,6 +311,9 @@ func (p *Page) refreshSummaries() {
 }
 
 func (p *Page) selectProject(path string) {
+	if p.settingsOpen {
+		p.closeSettings()
+	}
 	if p.selected == path {
 		return
 	}
@@ -442,12 +469,23 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 		ui.Row(f).Height(kit.Titlebar).PadSides(0, paneInset, 0, paneInset).Items(ui.Center).Gap(6).MovesWindow().Children(func() {
 			ui.Text(f, p.projectCountLabel).FontSize(11).Muted().Basis(0).Grow(1).Ellipsis()
 			if kit.IconButton(f, theme, kit.IconButtonSpec{
+				ID:     p.ids.settings,
+				Label:  "项目设置",
+				Icon:   icons.Settings,
+				Active: p.settingsOpen,
+			}) {
+				p.toggleSettings()
+			}
+			if kit.IconButton(f, theme, kit.IconButtonSpec{
 				ID:    p.ids.refreshPane,
 				Label: "刷新项目",
 				Icon:  icons.RefreshCw,
 			}) {
 				p.refresh()
 				p.Sync()
+				if p.settingsOpen {
+					p.reloadTempDirs()
+				}
 			}
 		})
 		ui.Column(f).PadSides(0, paneInset, 8, paneInset).Children(func() {
@@ -517,7 +555,7 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 }
 
 func (p *Page) drawProjectCard(f ui.C, theme gfx.Theme, item projectItem, countLabel string, inRow, compact bool) {
-	selected := item.Path == p.selected
+	selected := !p.settingsOpen && item.Path == p.selected
 	card := ui.Column(f)
 	if inRow {
 		card = card.Basis(0).Grow(1)
@@ -594,6 +632,10 @@ func (p *Page) projectFilterButton(f ui.C, theme gfx.Theme, id gfx.ID, kind proj
 }
 
 func (p *Page) Header(f ui.C, theme gfx.Theme) {
+	if p.settingsOpen {
+		p.drawSettingsHeader(f, theme)
+		return
+	}
 	ui.Column(f).Height(32).Shrink(0).FillWidth().Children(func() {
 		ui.Row(f).Basis(0).Grow(1).FillWidth().PadSides(0, 8, 0, 16).Gap(8).Items(ui.Center).MovesWindow().Children(func() {
 			if p.selected == "" {
@@ -634,6 +676,10 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 	p.bodyBox = ui.Box{}
 	if !p.entered {
 		p.Enter()
+	}
+	if p.settingsOpen {
+		p.drawSettingsContent(f, theme)
+		return
 	}
 	p.filterItems()
 
@@ -1156,6 +1202,9 @@ func (p *Page) resolve() {
 }
 
 func (p *Page) Overlay(canvas *gfx.Canvas, theme gfx.Theme) {
+	if p.settingsOpen {
+		return
+	}
 	if !p.preview.open && p.bodyBox.Valid() {
 		p.bodyHeight = p.bodyBox.Rect().Height
 	}
@@ -1163,14 +1212,23 @@ func (p *Page) Overlay(canvas *gfx.Canvas, theme gfx.Theme) {
 }
 
 func (p *Page) Scroll(event gfx.ScrollEvent) gfx.EventResult {
+	if p.settingsOpen {
+		return gfx.EventResult{}
+	}
 	return p.preview.handleScroll(event)
 }
 
 func (p *Page) Pointer(event gfx.PointerEvent) gfx.EventResult {
+	if p.settingsOpen {
+		return gfx.EventResult{}
+	}
 	return p.preview.handlePointer(event)
 }
 
 func (p *Page) Shortcut(event gfx.KeyEvent) gfx.EventResult {
+	if p.settingsOpen {
+		return gfx.EventResult{}
+	}
 	return p.preview.handleShortcut(event)
 }
 

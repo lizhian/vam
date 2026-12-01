@@ -19,11 +19,14 @@ type Config struct {
 	Instructions                          instructions.Config
 }
 type Project struct {
-	Path       string
-	Tools      []string
-	MainRepo   string
-	Branch     string
-	LastActive time.Time
+	Path          string
+	Tools         []string
+	MainRepo      string
+	Branch        string
+	TempDirName   string
+	TempDirParent string
+	TempDirRel    string
+	LastActive    time.Time
 }
 type SkillRef struct{ Source, Name string }
 type Skill struct {
@@ -59,8 +62,9 @@ type selection struct {
 	Managed      []SkillRef                `json:"managed,omitempty"`
 }
 type snapshot struct {
-	Version  int                   `json:"version"`
-	Projects map[string]*selection `json:"projects"`
+	Version              int                   `json:"version"`
+	Projects             map[string]*selection `json:"projects"`
+	TempConversationDirs []TempConversationDir `json:"tempConversationDirs,omitempty"`
 }
 type SkillLibrary interface{ Sources() []domain.Source }
 
@@ -103,6 +107,9 @@ func Open(config Config, library SkillLibrary) (*Manager, error) {
 				return nil, errors.New("无效技能记录")
 			}
 		}
+	}
+	if err := validateTempConversationDirs(m.data.TempConversationDirs); err != nil {
+		return nil, err
 	}
 	return m, nil
 }

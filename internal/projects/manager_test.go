@@ -634,3 +634,173 @@ func ConfigWithRepo(root string, shared instructions.Config) projects.Config {
 		Instructions: shared,
 	}
 }
+
+func TestTempConversationDirsCRUDValidationAndCompatibility(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	t.Setenv("HOME", home)
+	codexDir := filepath.Join(home, "Documents", "Codex")
+	realAlt := filepath.Join(root, "real-alt")
+	linkAlt := filepath.Join(root, "link-alt")
+	missingDir := filepath.Join(home, "Documents", "MissingTemp")
+	for _, d := range []string{codexDir, realAlt} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(realAlt, linkAlt); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := projects.Config{Root: filepath.Join(root, "data"), Skills: filepath.Join(root, "skills")}
+	// Existing v1 projects.json without tempConversationDirs loads cleanly.
+	put(t, filepath.Join(cfg.Root, "projects.json"), `{"version":1,"projects":{}}`)
+
+	m, err := projects.Open(cfg, nil)
+	if err != nil {
+		t.Fatalf("Open legacy v1 config: %v", err)
+	}
+	if got := m.TempConversationDirs(); len(got) != 0 {
+		t.Fatalf("initial TempConversationDirs = %+v, want empty", got)
+	}
+
+	// Validation rejections.
+	for _, bad := range []projects.TempConversationDir{
+		{Name: "   ", Path: codexDir},
+		{Name: "empty-path", Path: "   "},
+		{Name: "rel-path", Path: "Documents/Codex"},
+		{Name: "tilde-user", Path: "~other/Codex"},
+	} {
+		if err := m.SaveTempConversationDir("", bad); err == nil {
+			t.Fatalf("expected error for invalid temp dir %+v", bad)
+		}
+	}
+
+	// Add with ~/ expansion & trailing slash, plus nonexistent directory (allowed).
+	if err := m.SaveTempConversationDir("", projects.TempConversationDir{Name: " codex临时对话 ", Path: "~/Documents/Codex/"}); err != nil {
+		t.Fatalf("SaveTempConversationDir ~/ failed: %v", err)
+	}
+	if err := m.SaveTempConversationDir("", projects.TempConversationDir{Name: "缺省目录", Path: missingDir}); err != nil {
+		t.Fatalf("SaveTempConversationDir missing dir failed: %v", err)
+	}
+	if err := m.SaveTempConversationDir("", projects.TempConversationDir{Name: "alt", Path: realAlt}); err != nil {
+		t.Fatalf("SaveTempConversationDir realAlt failed: %v", err)
+	}
+	// Duplicate detection across clean & symlink paths.
+	if err := m.SaveTempConversationDir("", projects.TempConversationDir{Name: "dup1", Path: codexDir}); err == nil {
+		t.Fatal("expected duplicate error for codexDir")
+	}
+	if err := m.SaveTempConversationDir("", projects.TempConversationDir{Name: "dup2", Path: linkAlt}); err == nil {
+		t.Fatal("expected duplicate error for symlink alias linkAlt")
+	}
+
+	// Update existing entry and verify error when editing unknown path.
+	if err := m.SaveTempConversationDir(filepath.Join(root, "unknown"), projects.TempConversationDir{Name: "x", Path: codexDir}); err == nil {
+		t.Fatal("expected error editing nonexistent rule")
+	}
+	if err := m.SaveTempConversationDir(codexDir, projects.TempConversationDir{Name: "Codex 重命名", Path: "~/Documents/Codex"}); err != nil {
+		t.Fatalf("edit temp dir failed: %v", err)
+	}
+
+	// Reopen and verify persistence.
+	reopened, err := projects.Open(cfg, nil)
+	if err != nil {
+		t.Fatalf("reopen failed: %v", err)
+	}
+	got := reopened.TempConversationDirs()
+	want := []projects.TempConversationDir{
+		{Name: "Codex 重命名", Path: codexDir},
+		{Name: "缺省目录", Path: missingDir},
+		{Name: "alt", Path: realAlt},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+
+	// Corrupt tempConversationDirs records rejected on Open.
+	for _, corrupt := range []string{
+		`{"version":1,"projects":{},"tempConversationDirs":[{"name":"","path":"` + filepath.ToSlash(codexDir) + `"}]}`,
+		`{"version":1,"projects":{},"tempConversationDirs":[{"name":"rel","path":"relative/dir"}]}`,
+		`{"version":1,"projects":{},"tempConversationDirs":[{"name":"a","path":"` + filepath.ToSlash(realAlt) + `"},{"name":"b","path":"` + filepath.ToSlash(linkAlt) + `"}]}`,
+	} {
+		badCfg := projects.Config{Root: t.TempDir()}
+		put(t, filepath.Join(badCfg.Root, "projects.json"), corrupt)
+		if _, err := projects.Open(badCfg, nil); err == nil {
+			t.Fatalf("expected Open error for corrupt config %s", corrupt)
+		}
+	}
+}
+
+func TestDeleteTempConversationDirPreservesProjectState(t *testing.T) {
+	root := t.TempDir()
+	codexDir := filepath.Join(root, "Codex")
+	childDir := filepath.Join(codexDir, "chat-1")
+	if err := os.MkdirAll(childDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	shared := instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "global", "AGENTS.md")}
+	lib, err := instructions.Open(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lib.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	snipID := lib.Data.Add("Rule", "Keep me")
+	if err := lib.Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := ConfigWithRepo(root, shared)
+	put(t, filepath.Join(cfg.Skills, "src", "sk", "SKILL.md"), "# Skill")
+	store, err := library.New(library.Config{
+		Root:       cfg.Skills,
+		Tmp:        filepath.Join(root, "tmp"),
+		DBPath:     filepath.Join(root, "index.db"),
+		EnabledDir: filepath.Join(root, "global"),
+		Installer:  skillinstall.Npx{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	m, err := projects.Open(cfg, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SaveTempConversationDir("", projects.TempConversationDir{Name: "codex临时对话", Path: codexDir}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetSkill(childDir, "src", "sk", true); err != nil {
+		t.Fatal(err)
+	}
+	obs, err := m.Observe(childDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.TakeoverSnippet(childDir, obs, snipID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.DeleteTempConversationDir(codexDir); err != nil {
+		t.Fatalf("DeleteTempConversationDir failed: %v", err)
+	}
+	if dirs := m.TempConversationDirs(); len(dirs) != 0 {
+		t.Fatalf("TempConversationDirs after delete = %+v, want empty", dirs)
+	}
+	if sum := m.Summary(childDir); sum.Skills != 1 || !sum.Instructions {
+		t.Fatalf("childDir Summary after delete = %+v", sum)
+	}
+	if _, err := os.Stat(filepath.Join(childDir, ".agents", "skills", "vam@src@sk", "SKILL.md")); err != nil {
+		t.Fatalf("childDir skill symlink lost after deleting rule: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(childDir, "AGENTS.md")); err != nil || string(data) != "Keep me\n" {
+		t.Fatalf("childDir AGENTS.md = %q, %v", data, err)
+	}
+}
