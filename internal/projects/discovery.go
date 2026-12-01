@@ -221,8 +221,58 @@ func (m *Manager) Discover() ([]Project, error) {
 		}
 	}
 
+	type activeTempDir struct {
+		canon string
+		path  string
+	}
+	var activeTempDirs []activeTempDir
+	tempRootName := map[string]string{}
+	for _, td := range m.data.TempConversationDirs {
+		info, err := os.Stat(td.Path)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		canon := canonicalPath(td.Path)
+		parentPath, exists := canonToPath[canon]
+		if !exists {
+			parentPath = filepath.Clean(td.Path)
+			canonToPath[canon] = parentPath
+			found[parentPath] = map[string]bool{}
+		}
+		if _, alreadyTemp := tempRootName[parentPath]; alreadyTemp {
+			continue
+		}
+		tempRootName[parentPath] = td.Name
+		activeTempDirs = append(activeTempDirs, activeTempDir{canon: canon, path: parentPath})
+	}
+
+	tempParent := map[string]string{}
+	tempRel := map[string]string{}
+	for _, path := range discoveredPaths {
+		if tempRootName[path] != "" {
+			continue
+		}
+		pathCanon := canonicalPath(path)
+		bestLen := -1
+		var bestParent, bestRel string
+		for _, td := range activeTempDirs {
+			if rel, ok := isSubpath(td.canon, pathCanon); ok && len(td.canon) > bestLen {
+				bestLen = len(td.canon)
+				bestParent = td.path
+				bestRel = rel
+			}
+		}
+		if bestParent != "" {
+			tempParent[path] = bestParent
+			tempRel[path] = bestRel
+		}
+	}
+
 	wtMeta := map[string]worktreeInfo{}
 	for _, path := range discoveredPaths {
+		if tempRootName[path] != "" || tempParent[path] != "" {
+			continue
+		}
 		wt, ok := resolveWorktree(path)
 		if !ok {
 			continue
@@ -240,7 +290,7 @@ func (m *Manager) Discover() ([]Project, error) {
 	}
 	var chained []string
 	for path, wt := range wtMeta {
-		if _, ok := wtMeta[wt.MainRepo]; ok {
+		if _, ok := wtMeta[wt.MainRepo]; ok || tempParent[wt.MainRepo] != "" {
 			chained = append(chained, path)
 		}
 	}
@@ -260,10 +310,13 @@ func (m *Manager) Discover() ([]Project, error) {
 			lastActive = piTS
 		}
 		p := Project{
-			Path:       path,
-			MainRepo:   wt.MainRepo,
-			Branch:     wt.Branch,
-			LastActive: lastActive,
+			Path:          path,
+			MainRepo:      wt.MainRepo,
+			Branch:        wt.Branch,
+			TempDirName:   tempRootName[path],
+			TempDirParent: tempParent[path],
+			TempDirRel:    tempRel[path],
+			LastActive:    lastActive,
 		}
 		for tool := range tools {
 			p.Tools = append(p.Tools, tool)
@@ -273,4 +326,12 @@ func (m *Manager) Discover() ([]Project, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, errors.Join(failures...)
+}
+
+func isSubpath(parentCanon, childCanon string) (string, bool) {
+	rel, err := filepath.Rel(parentCanon, childCanon)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
 }
