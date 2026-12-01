@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lizhian/vam/internal/instructions"
 	model "github.com/lizhian/vam/internal/projects"
@@ -39,11 +40,31 @@ type projectItem struct {
 	Title       string
 	ShortPath   string
 	ToolsLabel  string
+	SelectLabel string
 	Summary     model.ProjectSummary
 	LowPriority bool
 	Badge       string
 	SearchBlob  string
 	ID          gfx.ID
+}
+
+type projectNode struct {
+	projectItem
+	Children           []projectItem
+	ToggleID           gfx.ID
+	ExpandLabel        string
+	CollapseLabel      string
+	HasConfiguredChild bool
+	SubtreeLastActive  time.Time
+}
+
+type projectNodeVisibility struct {
+	show            bool
+	parentMatch     bool
+	childMatched    bool
+	visibleChildren int
+	childCountLabel string
+	children        []bool
 }
 
 type skillItem struct {
@@ -140,46 +161,125 @@ func projectBadge(summary model.ProjectSummary) string {
 	return ""
 }
 
-func buildProjectItems(list []model.Project, home string, summaryOf func(string) model.ProjectSummary, idOf func(string) gfx.ID) []projectItem {
-	items := make([]projectItem, 0, len(list))
-	for _, proj := range list {
-		title := projectTitle(proj.Path, home)
-		shortPath := shortenPath(proj.Path, home)
-		tools := strings.Join(proj.Tools, " · ")
-		summary := summaryOf(proj.Path)
-		var id gfx.ID
-		if idOf != nil {
-			id = idOf(proj.Path)
-		}
-		items = append(items, projectItem{
-			Project:     proj,
-			Title:       title,
-			ShortPath:   shortPath,
-			ToolsLabel:  tools,
-			Summary:     summary,
-			LowPriority: isLowPriorityPath(proj.Path, home),
-			Badge:       projectBadge(summary),
-			SearchBlob:  strings.ToLower(title + "\n" + shortPath + "\n" + proj.Path + "\n" + tools),
-			ID:          id,
-		})
+func buildProjectItem(proj model.Project, home string, summaryOf func(string) model.ProjectSummary, idOf func(string) gfx.ID) projectItem {
+	dirTitle := projectTitle(proj.Path, home)
+	title := dirTitle
+	if proj.MainRepo != "" && proj.Branch != "" {
+		title = proj.Branch
 	}
-	sortProjectItems(items)
-	return items
+	shortPath := shortenPath(proj.Path, home)
+	tools := strings.Join(proj.Tools, " · ")
+	var summary model.ProjectSummary
+	if summaryOf != nil {
+		summary = summaryOf(proj.Path)
+	}
+	var id gfx.ID
+	if idOf != nil {
+		id = idOf(proj.Path)
+	}
+	return projectItem{
+		Project:     proj,
+		Title:       title,
+		ShortPath:   shortPath,
+		ToolsLabel:  tools,
+		SelectLabel: "选择项目 " + proj.Path,
+		Summary:     summary,
+		LowPriority: isLowPriorityPath(proj.Path, home),
+		Badge:       projectBadge(summary),
+		SearchBlob:  strings.ToLower(title + "\n" + dirTitle + "\n" + shortPath + "\n" + proj.Path + "\n" + tools),
+		ID:          id,
+	}
 }
 
-func sortProjectItems(items []projectItem) {
-	slices.SortFunc(items, func(a, b projectItem) int {
-		if a.Summary.Configured() != b.Summary.Configured() {
-			if a.Summary.Configured() {
-				return -1
-			}
-			return 1
+func makeProjectNode(proj model.Project, home string, summaryOf func(string) model.ProjectSummary, idOf, toggleIDOf func(string) gfx.ID) projectNode {
+	var toggleID gfx.ID
+	if toggleIDOf != nil {
+		toggleID = toggleIDOf(proj.Path)
+	}
+	return projectNode{
+		projectItem:   buildProjectItem(proj, home, summaryOf, idOf),
+		ToggleID:      toggleID,
+		ExpandLabel:   "展开工作树 " + proj.Path,
+		CollapseLabel: "收起工作树 " + proj.Path,
+	}
+}
+
+func buildProjectTree(list []model.Project, home string, summaryOf func(string) model.ProjectSummary, idOf, toggleIDOf func(string) gfx.ID) []projectNode {
+	nodes := make([]projectNode, 0, len(list))
+	byPath := make(map[string]int, len(list))
+	for _, proj := range list {
+		if proj.MainRepo != "" {
+			continue
 		}
+		byPath[proj.Path] = len(nodes)
+		nodes = append(nodes, makeProjectNode(proj, home, summaryOf, idOf, toggleIDOf))
+	}
+	for _, proj := range list {
+		if proj.MainRepo == "" {
+			continue
+		}
+		if parentIdx, ok := byPath[proj.MainRepo]; ok && proj.MainRepo != proj.Path {
+			nodes[parentIdx].Children = append(nodes[parentIdx].Children, buildProjectItem(proj, home, summaryOf, idOf))
+			continue
+		}
+		orphan := proj
+		orphan.MainRepo = ""
+		byPath[orphan.Path] = len(nodes)
+		nodes = append(nodes, makeProjectNode(orphan, home, summaryOf, idOf, toggleIDOf))
+	}
+	refreshProjectTreeFlags(nodes)
+	sortProjectTree(nodes)
+	return nodes
+}
+
+func refreshProjectTreeFlags(nodes []projectNode) {
+	for i := range nodes {
+		hasChild := false
+		latest := nodes[i].LastActive
+		for _, child := range nodes[i].Children {
+			if child.Summary.Configured() {
+				hasChild = true
+			}
+			if child.LastActive.After(latest) {
+				latest = child.LastActive
+			}
+		}
+		nodes[i].HasConfiguredChild = hasChild
+		nodes[i].SubtreeLastActive = latest
+	}
+}
+
+func compareRecencyDesc(a, b time.Time) int {
+	if a.Equal(b) {
+		return 0
+	}
+	if a.IsZero() {
+		return 1
+	}
+	if b.IsZero() {
+		return -1
+	}
+	if a.After(b) {
+		return -1
+	}
+	return 1
+}
+
+func sortProjectTree(nodes []projectNode) {
+	for i := range nodes {
+		if len(nodes[i].Children) > 1 {
+			slices.SortFunc(nodes[i].Children, compareProjectChildren)
+		}
+	}
+	slices.SortFunc(nodes, func(a, b projectNode) int {
 		if a.LowPriority != b.LowPriority {
 			if !a.LowPriority {
 				return -1
 			}
 			return 1
+		}
+		if cmp := compareRecencyDesc(a.SubtreeLastActive, b.SubtreeLastActive); cmp != 0 {
+			return cmp
 		}
 		if cmp := strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)); cmp != 0 {
 			return cmp
@@ -188,17 +288,88 @@ func sortProjectItems(items []projectItem) {
 	})
 }
 
-func projectVisible(item projectItem, filter projectFilter, query string) bool {
-	if query != "" {
-		return strings.Contains(item.SearchBlob, query)
+func compareProjectChildren(a, b projectItem) int {
+	if cmp := compareRecencyDesc(a.LastActive, b.LastActive); cmp != 0 {
+		return cmp
 	}
-	switch filter {
-	case projectFilterConfigured:
-		return item.Summary.Configured()
-	case projectFilterCommon:
-		return !item.LowPriority || item.Summary.Configured()
+	if cmp := strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)); cmp != 0 {
+		return cmp
+	}
+	return strings.Compare(a.Path, b.Path)
+}
+
+func computeNodeVisibility(node projectNode, filter projectFilter, query string, dst *projectNodeVisibility) {
+	n := len(node.Children)
+	if cap(dst.children) < n {
+		dst.children = make([]bool, n)
+	} else {
+		dst.children = dst.children[:n]
+	}
+	*dst = projectNodeVisibility{children: dst.children}
+
+	switch {
+	case query != "":
+		dst.parentMatch = strings.Contains(node.SearchBlob, query)
+		anyChildMatch := false
+		for j, child := range node.Children {
+			match := strings.Contains(child.SearchBlob, query)
+			if match {
+				anyChildMatch = true
+			}
+			if dst.parentMatch {
+				dst.children[j] = true
+			} else {
+				dst.children[j] = match
+			}
+			if dst.children[j] {
+				dst.visibleChildren++
+			}
+		}
+		dst.childMatched = anyChildMatch
+		dst.show = dst.parentMatch || dst.visibleChildren > 0
+	case filter == projectFilterConfigured:
+		dst.parentMatch = node.Summary.Configured()
+		for j, child := range node.Children {
+			if child.Summary.Configured() {
+				dst.children[j] = true
+				dst.visibleChildren++
+			} else {
+				dst.children[j] = false
+			}
+		}
+		dst.childMatched = dst.visibleChildren > 0
+		dst.show = dst.parentMatch || dst.visibleChildren > 0
+	case filter == projectFilterCommon:
+		if !node.LowPriority {
+			dst.parentMatch = true
+			dst.show = true
+			for j := range node.Children {
+				dst.children[j] = true
+			}
+			dst.visibleChildren = n
+		} else {
+			dst.parentMatch = node.Summary.Configured()
+			for j, child := range node.Children {
+				if !child.LowPriority || child.Summary.Configured() {
+					dst.children[j] = true
+					dst.visibleChildren++
+				} else {
+					dst.children[j] = false
+				}
+			}
+			dst.show = dst.parentMatch || dst.visibleChildren > 0
+		}
 	default:
-		return true
+		dst.parentMatch = true
+		dst.show = true
+		for j := range node.Children {
+			dst.children[j] = true
+		}
+		dst.visibleChildren = n
+	}
+
+	if dst.visibleChildren > 0 {
+		dst.childCountLabel = fmt.Sprintf("%d", dst.visibleChildren)
 	}
 }
 

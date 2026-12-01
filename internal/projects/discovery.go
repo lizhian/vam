@@ -11,26 +11,108 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
 
+func recordTime(dst map[string]time.Time, path string, ts time.Time) {
+	if !ts.IsZero() && ts.After(dst[path]) {
+		dst[path] = ts
+	}
+}
+
+func discoverCodexSQLite(db *sql.DB, add func(string, string) (string, bool), times map[string]time.Time) error {
+	rows, err := db.Query("PRAGMA table_info(threads)")
+	if err != nil {
+		return err
+	}
+	cols := map[string]bool{}
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, colType string
+		var dflt sql.NullString
+		if err = rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		cols[strings.ToLower(name)] = true
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+
+	var exprs []string
+	if cols["recency_at_ms"] {
+		exprs = append(exprs, "NULLIF(recency_at_ms, 0)")
+	}
+	if cols["recency_at"] {
+		exprs = append(exprs, "NULLIF(recency_at, 0) * 1000")
+	}
+	if cols["updated_at_ms"] {
+		exprs = append(exprs, "NULLIF(updated_at_ms, 0)")
+	}
+	if cols["updated_at"] {
+		exprs = append(exprs, "NULLIF(updated_at, 0) * 1000")
+	}
+
+	if len(exprs) > 0 {
+		q := "SELECT cwd, MAX(COALESCE(" + strings.Join(exprs, ", ") + ", 0)) FROM threads GROUP BY cwd"
+		rows, err = db.Query(q)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var cwd string
+			var ms sql.NullInt64
+			if err = rows.Scan(&cwd, &ms); err != nil {
+				return err
+			}
+			if clean, ok := add(cwd, "Codex"); ok && ms.Valid && ms.Int64 > 0 {
+				recordTime(times, clean, time.UnixMilli(ms.Int64))
+			}
+		}
+		return rows.Err()
+	}
+
+	rows, err = db.Query("SELECT DISTINCT cwd FROM threads")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cwd string
+		if err = rows.Scan(&cwd); err != nil {
+			return err
+		}
+		add(cwd, "Codex")
+	}
+	return rows.Err()
+}
+
 // Discover reads tool metadata only. It never initializes a project.
 func (m *Manager) Discover() ([]Project, error) {
 	found := map[string]map[string]bool{}
-	add := func(path, tool string) {
+	codexSQLiteTime := map[string]time.Time{}
+	codexJSONLTime := map[string]time.Time{}
+	piTime := map[string]time.Time{}
+	add := func(path, tool string) (string, bool) {
 		if !filepath.IsAbs(path) {
-			return
+			return "", false
 		}
 		path = filepath.Clean(path)
 		info, err := os.Stat(path)
 		if err != nil || !info.IsDir() {
-			return
+			return "", false
 		}
 		if found[path] == nil {
 			found[path] = map[string]bool{}
 		}
 		found[path][tool] = true
+		return path, true
 	}
 	var failures []error
 	var state struct {
@@ -56,21 +138,7 @@ func (m *Manager) Discover() ([]Project, error) {
 		if _, err := os.Stat(dbPath); err == nil {
 			db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbPath)+"?mode=ro")
 			if err == nil {
-				var rows *sql.Rows
-				rows, err = db.Query("SELECT DISTINCT cwd FROM threads")
-				if err == nil {
-					for rows.Next() {
-						var cwd string
-						if err = rows.Scan(&cwd); err != nil {
-							break
-						}
-						add(cwd, "Codex")
-					}
-					if err == nil {
-						err = rows.Err()
-					}
-					rows.Close()
-				}
+				err = discoverCodexSQLite(db, add, codexSQLiteTime)
 				db.Close()
 			}
 			if err != nil {
@@ -112,7 +180,16 @@ func (m *Manager) Discover() ([]Project, error) {
 				if h.Cwd == "" {
 					h.Cwd = h.Payload.Cwd
 				}
-				add(h.Cwd, tool)
+				if clean, ok := add(h.Cwd, tool); ok {
+					if info, statErr := f.Stat(); statErr == nil {
+						switch tool {
+						case "Codex":
+							recordTime(codexJSONLTime, clean, info.ModTime())
+						case "Pi":
+							recordTime(piTime, clean, info.ModTime())
+						}
+					}
+				}
 			}
 			if err := scanner.Err(); err != nil {
 				failures = append(failures, err)
@@ -130,9 +207,64 @@ func (m *Manager) Discover() ([]Project, error) {
 	if m.config.Pi != "" {
 		scan(filepath.Join(m.config.Pi, "sessions"), "Pi")
 	}
+	discoveredPaths := make([]string, 0, len(found))
+	for path := range found {
+		discoveredPaths = append(discoveredPaths, path)
+	}
+	sort.Strings(discoveredPaths)
+
+	canonToPath := make(map[string]string, len(discoveredPaths))
+	for _, path := range discoveredPaths {
+		canon := canonicalPath(path)
+		if _, exists := canonToPath[canon]; !exists {
+			canonToPath[canon] = path
+		}
+	}
+
+	wtMeta := map[string]worktreeInfo{}
+	for _, path := range discoveredPaths {
+		wt, ok := resolveWorktree(path)
+		if !ok {
+			continue
+		}
+		mainCanon := canonicalPath(wt.MainRepo)
+		parentPath, exists := canonToPath[mainCanon]
+		if !exists {
+			parentPath = filepath.Clean(wt.MainRepo)
+			canonToPath[mainCanon] = parentPath
+			found[parentPath] = map[string]bool{}
+		}
+		if parentPath != path {
+			wtMeta[path] = worktreeInfo{MainRepo: parentPath, Branch: wt.Branch}
+		}
+	}
+	var chained []string
+	for path, wt := range wtMeta {
+		if _, ok := wtMeta[wt.MainRepo]; ok {
+			chained = append(chained, path)
+		}
+	}
+	for _, path := range chained {
+		delete(wtMeta, path)
+	}
+
 	var out []Project
 	for path, tools := range found {
-		p := Project{Path: path}
+		wt := wtMeta[path]
+		codexTS := codexSQLiteTime[path]
+		if codexTS.IsZero() {
+			codexTS = codexJSONLTime[path]
+		}
+		lastActive := codexTS
+		if piTS := piTime[path]; piTS.After(lastActive) {
+			lastActive = piTS
+		}
+		p := Project{
+			Path:       path,
+			MainRepo:   wt.MainRepo,
+			Branch:     wt.Branch,
+			LastActive: lastActive,
+		}
 		for tool := range tools {
 			p.Tools = append(p.Tools, tool)
 		}

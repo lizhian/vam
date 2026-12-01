@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/lizhian/vam/internal/domain"
 	"github.com/lizhian/vam/internal/instructions"
@@ -18,8 +19,11 @@ type Config struct {
 	Instructions                          instructions.Config
 }
 type Project struct {
-	Path  string
-	Tools []string
+	Path       string
+	Tools      []string
+	MainRepo   string
+	Branch     string
+	LastActive time.Time
 }
 type SkillRef struct{ Source, Name string }
 type Skill struct {

@@ -3,6 +3,7 @@ package projects
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lizhian/vam/internal/instructions"
 	model "github.com/lizhian/vam/internal/projects"
@@ -53,34 +54,37 @@ func TestBuildSortAndFilterProjects(t *testing.T) {
 	summaries := map[string]model.ProjectSummary{
 		wtConfigured: {Skills: 1},
 	}
-	items := buildProjectItems(raw, home, func(path string) model.ProjectSummary {
+	nodes := buildProjectTree(raw, home, func(path string) model.ProjectSummary {
 		return summaries[path]
-	}, func(string) gfx.ID { return gfx.ID{} })
+	}, func(string) gfx.ID { return gfx.ID{} }, func(string) gfx.ID { return gfx.ID{} })
 
-	wantOrder := []string{wtConfigured, alpha, zeta, root, scratch, home}
-	if len(items) != len(wantOrder) {
-		t.Fatalf("len(items) = %d, want %d", len(items), len(wantOrder))
+	wantOrder := []string{alpha, zeta, root, scratch, wtConfigured, home}
+	if len(nodes) != len(wantOrder) {
+		t.Fatalf("len(nodes) = %d, want %d", len(nodes), len(wantOrder))
 	}
 	for i, want := range wantOrder {
-		if items[i].Path != want {
-			t.Errorf("items[%d].Path = %q, want %q", i, items[i].Path, want)
+		if nodes[i].Path != want {
+			t.Errorf("nodes[%d].Path = %q, want %q", i, nodes[i].Path, want)
 		}
 	}
 
 	var common []string
-	for _, item := range items {
-		if projectVisible(item, projectFilterCommon, "") {
-			common = append(common, item.Path)
+	var vis projectNodeVisibility
+	for _, node := range nodes {
+		computeNodeVisibility(node, projectFilterCommon, "", &vis)
+		if vis.show {
+			common = append(common, node.Path)
 		}
 	}
-	if len(common) != 3 || common[0] != wtConfigured || common[1] != alpha || common[2] != zeta {
+	if len(common) != 3 || common[0] != alpha || common[1] != zeta || common[2] != wtConfigured {
 		t.Fatalf("common filter = %v", common)
 	}
 
 	var configured []string
-	for _, item := range items {
-		if projectVisible(item, projectFilterConfigured, "") {
-			configured = append(configured, item.Path)
+	for _, node := range nodes {
+		computeNodeVisibility(node, projectFilterConfigured, "", &vis)
+		if vis.show {
+			configured = append(configured, node.Path)
 		}
 	}
 	if len(configured) != 1 || configured[0] != wtConfigured {
@@ -88,13 +92,144 @@ func TestBuildSortAndFilterProjects(t *testing.T) {
 	}
 
 	var searched []string
-	for _, item := range items {
-		if projectVisible(item, projectFilterCommon, "s1") {
-			searched = append(searched, item.Path)
+	for _, node := range nodes {
+		computeNodeVisibility(node, projectFilterCommon, "s1", &vis)
+		if vis.show {
+			searched = append(searched, node.Path)
 		}
 	}
 	if len(searched) != 1 || searched[0] != scratch {
 		t.Fatalf("search across all = %v, want [%s]", searched, scratch)
+	}
+}
+
+func TestWorktreeTreeGroupingVisibilitySortingAndCount(t *testing.T) {
+	home := filepath.Join(string(filepath.Separator), "Users", "alice")
+	alpha := filepath.Join(home, "Documents", "alpha")
+	zeta := filepath.Join(home, "Documents", "zeta")
+	wtZetaBranch := filepath.Join(home, ".t3", "worktrees", "zeta", "hash-1")
+	wtZetaDetached := filepath.Join(home, ".t3", "worktrees", "zeta", "hash-detached")
+	scratch := filepath.Join(home, ".t3", "scratch", "tmp-scratch")
+	orphanWt := filepath.Join(home, "Documents", "orphan-wt")
+
+	t1 := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	t2 := t1.Add(10 * time.Minute)
+	t3 := t1.Add(20 * time.Minute)
+
+	raw := []model.Project{
+		{Path: alpha, Tools: []string{"Codex"}, LastActive: t1},
+		{Path: zeta, Tools: []string{"Codex"}},
+		{Path: wtZetaBranch, Tools: []string{"Pi"}, MainRepo: zeta, Branch: "feat/tree-ui", LastActive: t2},
+		{Path: wtZetaDetached, Tools: []string{"Codex"}, MainRepo: zeta, Branch: "", LastActive: t3},
+		{Path: scratch, Tools: []string{"Pi"}, LastActive: t3},
+		{Path: orphanWt, Tools: []string{"Pi"}, MainRepo: filepath.Join(home, "missing"), Branch: "lost"},
+	}
+	summaries := map[string]model.ProjectSummary{
+		alpha:        {Skills: 1},
+		wtZetaBranch: {Skills: 1},
+	}
+	nodes := buildProjectTree(raw, home, func(path string) model.ProjectSummary {
+		return summaries[path]
+	}, nil, nil)
+
+	// Recency elevates unconfigured zeta (subtree max t3) above configured older alpha (t1),
+	// followed by zero-time orphanWt, and low-priority scratch last despite t3.
+	wantTop := []string{zeta, alpha, orphanWt, scratch}
+	if len(nodes) != len(wantTop) {
+		t.Fatalf("len(nodes) = %d, want %d", len(nodes), len(wantTop))
+	}
+	for i, want := range wantTop {
+		if nodes[i].Path != want {
+			t.Fatalf("nodes[%d].Path = %q, want %q", i, nodes[i].Path, want)
+		}
+	}
+	// Degraded orphan falls back to directory title rather than branch.
+	if nodes[2].Title != "orphan-wt" {
+		t.Fatalf("orphan Title = %q, want orphan-wt", nodes[2].Title)
+	}
+
+	zetaNode := nodes[0]
+	if !zetaNode.HasConfiguredChild || !zetaNode.SubtreeLastActive.Equal(t3) || zetaNode.Badge != "" {
+		t.Fatalf("unexpected zeta flags/badge: %+v", zetaNode)
+	}
+	if len(zetaNode.Children) != 2 {
+		t.Fatalf("len(zeta.Children) = %d, want 2", len(zetaNode.Children))
+	}
+	// Children sort by LastActive desc: newer unconfigured wtZetaDetached (t3) before older configured wtZetaBranch (t2).
+	if zetaNode.Children[0].Path != wtZetaDetached || zetaNode.Children[0].Title != "hash-detached" {
+		t.Fatalf("child[0] = %+v", zetaNode.Children[0])
+	}
+	if zetaNode.Children[1].Path != wtZetaBranch || zetaNode.Children[1].Title != "feat/tree-ui" {
+		t.Fatalf("child[1] = %+v", zetaNode.Children[1])
+	}
+
+	// 常用 keeps non-low-priority zeta and its hidden-dir worktrees, while hiding scratch.
+	var vis projectNodeVisibility
+	commonVisibleTotal := 0
+	for _, node := range nodes {
+		computeNodeVisibility(node, projectFilterCommon, "", &vis)
+		if node.Path == scratch && vis.show {
+			t.Fatal("scratch should stay hidden in 常用")
+		}
+		if node.Path == zeta {
+			if !vis.show || vis.visibleChildren != 2 || vis.childCountLabel != "2" {
+				t.Fatalf("zeta common visibility = %+v", vis)
+			}
+		}
+		if vis.show {
+			commonVisibleTotal += 1 + vis.visibleChildren
+		}
+	}
+	if commonVisibleTotal != 5 {
+		t.Fatalf("commonVisibleTotal = %d, want 5 (zeta + 2 children + alpha + orphanWt)", commonVisibleTotal)
+	}
+
+	// 已配置 retains unconfigured parent zeta with only configured child wtZetaBranch (index 1).
+	computeNodeVisibility(zetaNode, projectFilterConfigured, "", &vis)
+	if !vis.show || vis.parentMatch || !vis.childMatched || vis.visibleChildren != 1 || vis.childCountLabel != "1" {
+		t.Fatalf("zeta configured visibility = %+v", vis)
+	}
+	if vis.children[0] || !vis.children[1] {
+		t.Fatalf("zeta configured children = %v, want [false true]", vis.children)
+	}
+
+	// Search matching parent shows parent + all children; childMatched stays false if children don't match.
+	computeNodeVisibility(zetaNode, projectFilterCommon, "documents/zeta", &vis)
+	if !vis.show || !vis.parentMatch || vis.childMatched || vis.visibleChildren != 2 {
+		t.Fatalf("parent search visibility = %+v", vis)
+	}
+
+	// Search matching only child (by branch or dir basename) shows parent context and only matching child.
+	for _, q := range []string{"feat/tree-ui", "hash-1"} {
+		computeNodeVisibility(zetaNode, projectFilterCommon, q, &vis)
+		if !vis.show || vis.parentMatch || !vis.childMatched || vis.visibleChildren != 1 || vis.children[0] || !vis.children[1] {
+			t.Fatalf("child search %q visibility = %+v", q, vis)
+		}
+	}
+
+	// Expansion state defaults and filter override behavior.
+	p := &Page{
+		nodes: nodes,
+		visibleNodes: func() []projectNodeVisibility {
+			out := make([]projectNodeVisibility, len(nodes))
+			for i, n := range nodes {
+				computeNodeVisibility(n, projectFilterCommon, "", &out[i])
+			}
+			return out
+		}(),
+	}
+	if !p.isProjectNodeOpen(zetaNode, p.visibleNodes[0]) {
+		t.Fatal("parent with configured child should default open")
+	}
+	unconfiguredParent := zetaNode
+	unconfiguredParent.HasConfiguredChild = false
+	if p.isProjectNodeOpen(unconfiguredParent, p.visibleNodes[0]) {
+		t.Fatal("parent without configured child should default collapsed")
+	}
+	computeNodeVisibility(unconfiguredParent, projectFilterCommon, "feat/tree-ui", &vis)
+	p.projectQuery = "feat/tree-ui"
+	if !p.isProjectNodeOpen(unconfiguredParent, vis) {
+		t.Fatal("child-matched search should auto-expand collapsed parent")
 	}
 }
 
