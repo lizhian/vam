@@ -55,6 +55,7 @@ type Page struct {
 	ids         pageIDs
 
 	projListScope      gfx.Scope
+	projToggleScope    gfx.Scope
 	sourceScope        gfx.Scope
 	skillRowScope      gfx.Scope
 	skillSwitchScope   gfx.Scope
@@ -67,16 +68,19 @@ type Page struct {
 	view                             model.View
 	results                          map[string]error
 
-	items               []projectItem
-	visibleProjects     []bool
-	visibleProjectCount int
-	projectCountLabel   string
-	selected            string
-	selectedItem        projectItem
-	projectFilter       projectFilter
-	projectSearch       ui.Field
-	projectQuery        string
-	projectsDirty       bool
+	nodes                 []projectNode
+	visibleNodes          []projectNodeVisibility
+	totalProjectCount     int
+	visibleProjectCount   int
+	projectCountLabel     string
+	selected              string
+	selectedItem          projectItem
+	projectFilter         projectFilter
+	projectSearch         ui.Field
+	projectQuery          string
+	projectsDirty         bool
+	projectExpanded       map[string]bool
+	projectFilterExpanded map[string]bool
 
 	tab               tabKind
 	statusFilter      statusFilter
@@ -137,6 +141,7 @@ func New(tree *gfx.Tree, scope gfx.Scope, config model.Config, library domain.St
 			statusAdded:     tree.ID(scope, "status-added"),
 		},
 		projListScope:      tree.Sub(scope, tree.Name("proj-list")),
+		projToggleScope:    tree.Sub(scope, tree.Name("proj-toggles")),
 		sourceScope:        tree.Sub(scope, tree.Name("sources")),
 		skillRowScope:      tree.Sub(scope, tree.Name("skill-rows")),
 		skillSwitchScope:   tree.Sub(scope, tree.Name("skill-switches")),
@@ -196,54 +201,89 @@ func (p *Page) refresh() {
 	if err != nil {
 		p.discoveryErr = err.Error()
 	}
-	p.items = buildProjectItems(list, p.home, p.manager.Summary, func(path string) gfx.ID {
-		return p.tree.ID(p.projListScope, path)
-	})
+	p.nodes = buildProjectTree(
+		list,
+		p.home,
+		p.manager.Summary,
+		func(path string) gfx.ID { return p.tree.ID(p.projListScope, path) },
+		func(path string) gfx.ID { return p.tree.ID(p.projToggleScope, path) },
+	)
+	total := 0
+	for _, node := range p.nodes {
+		total += 1 + len(node.Children)
+	}
+	p.totalProjectCount = total
 	p.projectsDirty = true
 	p.recomputeVisibleProjects()
 
-	found := false
-	for _, item := range p.items {
-		if item.Path == p.selected {
-			found = true
-			p.selectedItem = item
-			break
-		}
-	}
-	if !found {
+	if item, ok := p.findProjectItem(p.selected); ok {
+		p.selectedItem = item
+	} else {
 		p.selectInitialProject()
 	}
 	p.reloadView()
 }
 
+func (p *Page) findProjectItem(path string) (projectItem, bool) {
+	for _, node := range p.nodes {
+		if node.Path == path {
+			return node.projectItem, true
+		}
+		for _, child := range node.Children {
+			if child.Path == path {
+				return child, true
+			}
+		}
+	}
+	return projectItem{}, false
+}
+
 func (p *Page) selectInitialProject() {
 	p.selected = ""
 	p.selectedItem = projectItem{}
-	for i, item := range p.items {
-		if i < len(p.visibleProjects) && p.visibleProjects[i] {
-			p.selected = item.Path
-			p.selectedItem = item
+	for i, node := range p.nodes {
+		if i >= len(p.visibleNodes) || !p.visibleNodes[i].show {
+			continue
+		}
+		vis := p.visibleNodes[i]
+		if vis.parentMatch {
+			p.selected = node.Path
+			p.selectedItem = node.projectItem
 			return
 		}
+		for j, child := range node.Children {
+			if j < len(vis.children) && vis.children[j] {
+				p.selected = child.Path
+				p.selectedItem = child
+				return
+			}
+		}
+		p.selected = node.Path
+		p.selectedItem = node.projectItem
+		return
 	}
 }
 
 func (p *Page) refreshSummaries() {
-	if p.manager == nil || len(p.items) == 0 {
+	if p.manager == nil || len(p.nodes) == 0 {
 		return
 	}
-	for i := range p.items {
-		p.items[i].Summary = p.manager.Summary(p.items[i].Path)
-		p.items[i].Badge = projectBadge(p.items[i].Summary)
-	}
-	sortProjectItems(p.items)
-	for _, item := range p.items {
-		if item.Path == p.selected {
-			p.selectedItem = item
-			break
+	for i := range p.nodes {
+		p.nodes[i].Summary = p.manager.Summary(p.nodes[i].Path)
+		p.nodes[i].Badge = projectBadge(p.nodes[i].Summary)
+		for j := range p.nodes[i].Children {
+			c := &p.nodes[i].Children[j]
+			c.Summary = p.manager.Summary(c.Path)
+			c.Badge = projectBadge(c.Summary)
 		}
 	}
+	refreshProjectTreeFlags(p.nodes)
+	sortProjectTree(p.nodes)
+	if item, ok := p.findProjectItem(p.selected); ok {
+		p.selectedItem = item
+	}
 	p.projectsDirty = true
+	p.recomputeVisibleProjects()
 }
 
 func (p *Page) selectProject(path string) {
@@ -251,12 +291,10 @@ func (p *Page) selectProject(path string) {
 		return
 	}
 	p.selected = path
-	p.selectedItem = projectItem{}
-	for _, item := range p.items {
-		if item.Path == path {
-			p.selectedItem = item
-			break
-		}
+	if item, ok := p.findProjectItem(path); ok {
+		p.selectedItem = item
+	} else {
+		p.selectedItem = projectItem{}
 	}
 	p.errorText = ""
 	p.expanded = nil
@@ -323,33 +361,68 @@ func (p *Page) result(err error) {
 
 func (p *Page) filterProjects() {
 	query := strings.ToLower(strings.TrimSpace(p.projectSearch.Text()))
-	if query != p.projectQuery || p.projectsDirty {
+	if query != p.projectQuery {
 		p.projectQuery = query
+		p.projectFilterExpanded = nil
+		p.recomputeVisibleProjects()
+	} else if p.projectsDirty {
 		p.recomputeVisibleProjects()
 	}
 }
 
 func (p *Page) recomputeVisibleProjects() {
 	p.projectsDirty = false
-	if cap(p.visibleProjects) < len(p.items) {
-		p.visibleProjects = make([]bool, len(p.items))
+	if cap(p.visibleNodes) < len(p.nodes) {
+		p.visibleNodes = make([]projectNodeVisibility, len(p.nodes))
 	} else {
-		p.visibleProjects = p.visibleProjects[:len(p.items)]
+		p.visibleNodes = p.visibleNodes[:len(p.nodes)]
 	}
 	visible := 0
-	for i, item := range p.items {
-		ok := projectVisible(item, p.projectFilter, p.projectQuery)
-		p.visibleProjects[i] = ok
-		if ok {
-			visible++
+	for i, node := range p.nodes {
+		computeNodeVisibility(node, p.projectFilter, p.projectQuery, &p.visibleNodes[i])
+		if p.visibleNodes[i].show {
+			visible += 1 + p.visibleNodes[i].visibleChildren
 		}
 	}
 	p.visibleProjectCount = visible
-	if visible == len(p.items) {
-		p.projectCountLabel = fmt.Sprintf("%d", len(p.items))
+	if visible == p.totalProjectCount {
+		p.projectCountLabel = fmt.Sprintf("%d", p.totalProjectCount)
 	} else {
-		p.projectCountLabel = fmt.Sprintf("%d/%d", visible, len(p.items))
+		p.projectCountLabel = fmt.Sprintf("%d/%d", visible, p.totalProjectCount)
 	}
+}
+
+func (p *Page) inProjectFilterMode() bool {
+	return p.projectQuery != "" || p.projectFilter == projectFilterConfigured
+}
+
+func (p *Page) isProjectNodeOpen(node projectNode, vis projectNodeVisibility) bool {
+	if p.inProjectFilterMode() {
+		if open, ok := p.projectFilterExpanded[node.Path]; ok {
+			return open
+		}
+		if vis.childMatched {
+			return true
+		}
+	}
+	if open, ok := p.projectExpanded[node.Path]; ok {
+		return open
+	}
+	return node.HasConfiguredChild
+}
+
+func (p *Page) toggleProjectNode(path string, open bool) {
+	if p.inProjectFilterMode() {
+		if p.projectFilterExpanded == nil {
+			p.projectFilterExpanded = map[string]bool{}
+		}
+		p.projectFilterExpanded[path] = !open
+		return
+	}
+	if p.projectExpanded == nil {
+		p.projectExpanded = map[string]bool{}
+	}
+	p.projectExpanded[path] = !open
 }
 
 func (p *Page) filterItems() {
@@ -386,42 +459,51 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 			p.projectFilterButton(f, theme, p.ids.filterAll, projectFilterAll, "全部")
 		})
 		ui.Scroll(f.Key("projects-list")).Grow(1).FillWidth().PadSides(2, 8, 12, 8).Gap(2).Children(func() {
-			for i, item := range p.items {
-				if !p.visibleProjects[i] {
+			for i, node := range p.nodes {
+				vis := p.visibleNodes[i]
+				if !vis.show {
 					continue
 				}
-				selected := item.Path == p.selected
-				card := ui.Column(f.Key(item.Path)).FillWidth().PadSides(6, 8, 6, 8).Radius(6).Gap(2).
-					Hover(ui.Look{}.Background(theme.Hover)).
-					HitWith(item.ID, "选择项目 "+item.Path, gfx.HitOptions{
-						Role:     gfx.RoleButton,
-						Cursor:   gfx.PointerCursorHand,
-						Selected: selected,
-					})
-				if selected {
-					card = card.Background(theme.Secondary)
+				if vis.visibleChildren == 0 {
+					p.drawProjectCard(f.Key(node.Path), theme, node.projectItem, "", false, false)
+					continue
 				}
-				if card.Children(func() {
-					ui.Row(f).FillWidth().Items(ui.Center).Gap(6).Children(func() {
-						title := ui.Text(f, item.Title).FontSize(12).Basis(0).Grow(1).Ellipsis()
-						if selected {
-							title.Bold()
-						}
-						if item.Badge != "" {
-							ui.Text(f, item.Badge).FontSize(10).Color(theme.Success).Shrink(0)
-						}
+				open := p.isProjectNodeOpen(node, vis)
+				marker := "▶"
+				toggleLabel := node.ExpandLabel
+				if open {
+					marker = "▼"
+					toggleLabel = node.CollapseLabel
+				}
+				ui.Row(f.Key(node.Path)).FillWidth().Items(ui.Center).Gap(2).Children(func() {
+					toggle := ui.Row(f).Width(18).Height(24).Radius(4).Center().Shrink(0).
+						Hover(ui.Look{}.Background(theme.Hover)).
+						HitWith(node.ToggleID, toggleLabel, gfx.HitOptions{
+							Role:       gfx.RoleButton,
+							Cursor:     gfx.PointerCursorHand,
+							Expandable: true,
+							Expanded:   open,
+						})
+					if toggle.Children(func() {
+						ui.Text(f, marker).FontSize(8).Muted()
+					}).Clicked() {
+						p.toggleProjectNode(node.Path, open)
+					}
+					p.drawProjectCard(f, theme, node.projectItem, vis.childCountLabel, true, false)
+				})
+				if !open {
+					continue
+				}
+				for j, child := range node.Children {
+					if !vis.children[j] {
+						continue
+					}
+					ui.Row(f.Key(child.Path)).FillWidth().PadSides(0, 0, 0, 20).Children(func() {
+						p.drawProjectCard(f, theme, child, "", true, true)
 					})
-					ui.Row(f).FillWidth().Items(ui.Center).Gap(6).Children(func() {
-						ui.Text(f, item.ShortPath).FontSize(10).Muted().Basis(0).Grow(1).Ellipsis()
-						if item.ToolsLabel != "" {
-							ui.Text(f, item.ToolsLabel).FontSize(10).Muted().Shrink(0)
-						}
-					})
-				}).Clicked() {
-					p.selectProject(item.Path)
 				}
 			}
-			if len(p.items) == 0 {
+			if len(p.nodes) == 0 {
 				ui.Paragraph(f, "未发现可用的本地项目。", 3).FontSize(12).Muted().Pad(8)
 			} else if p.visibleProjectCount == 0 {
 				msg := "没有匹配的项目。"
@@ -432,6 +514,53 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 			}
 		})
 	})
+}
+
+func (p *Page) drawProjectCard(f ui.C, theme gfx.Theme, item projectItem, countLabel string, inRow, compact bool) {
+	selected := item.Path == p.selected
+	card := ui.Column(f)
+	if inRow {
+		card = card.Basis(0).Grow(1)
+	} else {
+		card = card.FillWidth()
+	}
+	if compact {
+		card = card.PadSides(5, 8, 5, 8)
+	} else {
+		card = card.PadSides(6, 8, 6, 8)
+	}
+	card = card.Radius(6).Gap(2).
+		Hover(ui.Look{}.Background(theme.Hover)).
+		HitWith(item.ID, item.SelectLabel, gfx.HitOptions{
+			Role:     gfx.RoleButton,
+			Cursor:   gfx.PointerCursorHand,
+			Selected: selected,
+		})
+	if selected {
+		card = card.Background(theme.Secondary)
+	}
+	if card.Children(func() {
+		ui.Row(f).FillWidth().Items(ui.Center).Gap(6).Children(func() {
+			title := ui.Text(f, item.Title).FontSize(12).Basis(0).Grow(1).Ellipsis()
+			if selected {
+				title.Bold()
+			}
+			if countLabel != "" {
+				ui.Text(f, countLabel).FontSize(10).Muted().Shrink(0)
+			}
+			if item.Badge != "" {
+				ui.Text(f, item.Badge).FontSize(10).Color(theme.Success).Shrink(0)
+			}
+		})
+		ui.Row(f).FillWidth().Items(ui.Center).Gap(6).Children(func() {
+			ui.Text(f, item.ShortPath).FontSize(10).Muted().Basis(0).Grow(1).Ellipsis()
+			if item.ToolsLabel != "" {
+				ui.Text(f, item.ToolsLabel).FontSize(10).Muted().Shrink(0)
+			}
+		})
+	}).Clicked() {
+		p.selectProject(item.Path)
+	}
 }
 
 func (p *Page) projectFilterButton(f ui.C, theme gfx.Theme, id gfx.ID, kind projectFilter, label string) {
@@ -457,6 +586,7 @@ func (p *Page) projectFilterButton(f ui.C, theme gfx.Theme, id gfx.ID, kind proj
 	}).Clicked() {
 		if p.projectFilter != kind {
 			p.projectFilter = kind
+			p.projectFilterExpanded = nil
 			p.projectsDirty = true
 			p.recomputeVisibleProjects()
 		}

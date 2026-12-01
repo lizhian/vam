@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lizhian/vam/internal/domain"
 	"github.com/lizhian/vam/internal/instructions"
@@ -31,6 +32,14 @@ func seedPiSession(t *testing.T, piDir, name, cwd string) {
 	t.Helper()
 	header, _ := json.Marshal(map[string]string{"type": "session", "cwd": cwd})
 	writeProjectSeed(t, piDir, filepath.Join("sessions", "x", name+".jsonl"), string(header))
+}
+
+func setPiSessionTime(t *testing.T, piDir, name string, ts time.Time) {
+	t.Helper()
+	full := filepath.Join(piDir, "sessions", "x", name+".jsonl")
+	if err := os.Chtimes(full, ts, ts); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func assertNoLayoutProblems(t *testing.T, session *headless.Session, context string) {
@@ -187,11 +196,19 @@ func TestProjectsLeftListFilterSearchAndSort(t *testing.T) {
 	lib.Save()
 
 	cfg := projects.Config{Root: filepath.Join(root, "data"), Pi: filepath.Join(root, "pi"), Instructions: shared}
+	t1 := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	t2 := t1.Add(5 * time.Minute)
+	t3 := t1.Add(10 * time.Minute)
 	seedPiSession(t, cfg.Pi, "1", home)
 	seedPiSession(t, cfg.Pi, "2", alpha)
 	seedPiSession(t, cfg.Pi, "3", beta)
 	seedPiSession(t, cfg.Pi, "4", scratch)
 	seedPiSession(t, cfg.Pi, "5", wtConfigured)
+	setPiSessionTime(t, cfg.Pi, "1", t3)
+	setPiSessionTime(t, cfg.Pi, "2", t1)
+	setPiSessionTime(t, cfg.Pi, "3", t2)
+	setPiSessionTime(t, cfg.Pi, "4", t3)
+	setPiSessionTime(t, cfg.Pi, "5", t3)
 
 	m, err := projects.Open(cfg, domain.NewMemory())
 	if err != nil {
@@ -216,14 +233,18 @@ func TestProjectsLeftListFilterSearchAndSort(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Default 常用 hides dot-dir scratch and home, keeps configured worktree first.
+	// Default 常用 hides dot-dir scratch and home, keeps non-low-priority sorted by recency desc above configured low-priority wt.
 	if hasHitLabel(session, "选择项目 "+scratch) || hasHitLabel(session, "选择项目 "+home) {
 		t.Fatal("low-priority unconfigured projects should be hidden in 常用")
 	}
-	wtHit := hitBounds(t, session.Driver(), "选择项目 "+wtConfigured)
+	betaHit := hitBounds(t, session.Driver(), "选择项目 "+beta)
 	alphaHit := hitBounds(t, session.Driver(), "选择项目 "+alpha)
-	if wtHit.Y >= alphaHit.Y {
-		t.Fatalf("configured project Y=%v should be above alpha Y=%v", wtHit.Y, alphaHit.Y)
+	wtHit := hitBounds(t, session.Driver(), "选择项目 "+wtConfigured)
+	if betaHit.Y >= alphaHit.Y {
+		t.Fatalf("newer beta Y=%v should be above older alpha Y=%v", betaHit.Y, alphaHit.Y)
+	}
+	if alphaHit.Y >= wtHit.Y {
+		t.Fatalf("non-low-priority alpha Y=%v should be above low-priority configured wt Y=%v", alphaHit.Y, wtHit.Y)
 	}
 
 	// Search matches across all discovered projects even in 常用.
@@ -456,4 +477,199 @@ func TestProjectsInstructionsStatusRetainedAndLayout(t *testing.T) {
 			assertNoLayoutProblems(t, session, themeAction)
 		}
 	}
+}
+
+func seedShellWorktree(t *testing.T, mainRepo, wtDir, wtName, headContent string) {
+	t.Helper()
+	writeProjectSeed(t, mainRepo, filepath.Join(".git", "config"), "[core]\n\tbare = false\n")
+	writeProjectSeed(t, mainRepo, filepath.Join(".git", "worktrees", wtName, "commondir"), "../..\n")
+	writeProjectSeed(t, mainRepo, filepath.Join(".git", "worktrees", wtName, "HEAD"), headContent)
+	writeProjectSeed(t, wtDir, ".git", "gitdir: "+filepath.Join(mainRepo, ".git", "worktrees", wtName)+"\n")
+}
+
+func TestProjectsWorktreeTreeGroupingAndLayout(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	t.Setenv("HOME", home)
+
+	alpha := filepath.Join(home, "Documents", "alpha")
+	zeta := filepath.Join(home, "Documents", "zeta") // NOT seeded directly; must be synthesized.
+	wtBranch := filepath.Join(home, ".t3", "worktrees", "zeta", "t3-hash-1")
+	wtDetached := filepath.Join(home, ".t3", "worktrees", "zeta", "t3-hash-2")
+	if err := os.MkdirAll(alpha, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	seedShellWorktree(t, zeta, wtBranch, "wt-1", "ref: refs/heads/feat/worktree-tree\n")
+	seedShellWorktree(t, zeta, wtDetached, "wt-2", "0123456789abcdef0123456789abcdef01234567\n")
+
+	skillsDir := filepath.Join(root, "skills")
+	writeProjectSeed(t, skillsDir, filepath.Join("alpha@one", "s-one", "SKILL.md"), "# Skill One\n\nBody.\n")
+	store, err := library.New(library.Config{
+		Root:       skillsDir,
+		Tmp:        filepath.Join(root, "tmp"),
+		DBPath:     filepath.Join(root, "index.db"),
+		EnabledDir: filepath.Join(root, "global"),
+		Installer:  skillinstall.Npx{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	shared := instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "global", "AGENTS.md")}
+	cfg := projects.Config{Root: filepath.Join(root, "data"), Skills: skillsDir, Pi: filepath.Join(root, "pi"), Instructions: shared}
+	t1 := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	t2 := t1.Add(5 * time.Minute)
+	t3 := t1.Add(10 * time.Minute)
+	t4 := t1.Add(15 * time.Minute)
+	seedPiSession(t, cfg.Pi, "alpha", alpha)
+	seedPiSession(t, cfg.Pi, "wt-1", wtBranch)
+	seedPiSession(t, cfg.Pi, "wt-2", wtDetached)
+	setPiSessionTime(t, cfg.Pi, "alpha", t3)
+	setPiSessionTime(t, cfg.Pi, "wt-1", t2)
+	setPiSessionTime(t, cfg.Pi, "wt-2", t1)
+
+	window := NewWithProjectOptions(store, agentsmd.Options{Storage: shared}, cfg)
+	session, err := headless.Open(window.Config(), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	if err = session.ClickLabel("Projects"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Synthesized parent zeta is older than alpha (t2 < t3) and starts collapsed with count "2".
+	if !hasHitLabel(session, "选择项目 "+zeta) || !hasHitLabel(session, "展开工作树 "+zeta) {
+		t.Fatal("synthesized main repo parent or expand toggle missing")
+	}
+	if !hasTextLabel(session, "2") || !hasTextLabel(session, "4") {
+		t.Fatal("expected child count label 2 and total count label 4")
+	}
+	if hasHitLabel(session, "选择项目 "+wtBranch) {
+		t.Fatal("unconfigured worktrees should start collapsed")
+	}
+	if hitBounds(t, session.Driver(), "选择项目 "+alpha).Y >= hitBounds(t, session.Driver(), "选择项目 "+zeta).Y {
+		t.Fatal("newer alpha should appear above older zeta")
+	}
+	assertNoLayoutProblems(t, session, "tree-collapsed")
+
+	// Search matching only child auto-expands collapsed parent and hides non-matching sibling.
+	if err = session.ClickLabel("搜索项目"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.Driver().Type("worktree-tree"); err != nil {
+		t.Fatal(err)
+	}
+	if !hasHitLabel(session, "选择项目 "+wtBranch) || hasHitLabel(session, "选择项目 "+wtDetached) {
+		t.Fatal("child search should auto-expand parent and show only matching child")
+	}
+
+	// Select worktree child and enable a skill; writes only to wtBranch.
+	if err = session.ClickLabel("选择项目 " + wtBranch); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.ClickLabel("alpha/one"); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.ClickLabel("项目技能 alpha@one/s-one"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(wtBranch, ".agents", "skills", "vam@alpha@one@s-one", "SKILL.md")); err != nil {
+		t.Fatalf("worktree skill link missing: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(zeta, ".agents", "skills", "vam@alpha@one@s-one")); !os.IsNotExist(err) {
+		t.Fatal("configuring worktree must not modify main repo")
+	}
+
+	// Clear search: zeta stays expanded by default (HasConfiguredChild), while alpha (t3) remains above zeta (t2).
+	clickLabel(t, session.Driver(), "搜索项目")
+	for range len("worktree-tree") {
+		if err = session.Driver().Key(gfx.KeyBackspace, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !hasHitLabel(session, "收起工作树 "+zeta) || !hasHitLabel(session, "选择项目 "+wtBranch) || !hasHitLabel(session, "选择项目 "+wtDetached) {
+		t.Fatal("parent with configured child should stay expanded after clearing search")
+	}
+	if !hasTextLabel(session, "feat/worktree-tree") || !hasTextLabel(session, "t3-hash-2") {
+		t.Fatal("expected branch title and detached dir fallback")
+	}
+	if hitBounds(t, session.Driver(), "选择项目 "+alpha).Y >= hitBounds(t, session.Driver(), "选择项目 "+zeta).Y {
+		t.Fatal("newer unconfigured alpha should remain above older configured zeta")
+	}
+	if hitBounds(t, session.Driver(), "选择项目 "+wtBranch).Y >= hitBounds(t, session.Driver(), "选择项目 "+wtDetached).Y {
+		t.Fatal("newer worktree wtBranch (t2) should appear above older wtDetached (t1)")
+	}
+	if hitBounds(t, session.Driver(), "选择项目 "+wtBranch).X <= hitBounds(t, session.Driver(), "选择项目 "+alpha).X {
+		t.Fatal("child worktree card should be indented relative to standalone project card")
+	}
+
+	// Newer worktree session elevates synthesized parent zeta above alpha after refresh.
+	setPiSessionTime(t, cfg.Pi, "wt-1", t4)
+	if err = session.ClickLabel("刷新项目"); err != nil {
+		t.Fatal(err)
+	}
+	if hitBounds(t, session.Driver(), "选择项目 "+zeta).Y >= hitBounds(t, session.Driver(), "选择项目 "+alpha).Y {
+		t.Fatal("newer worktree recency should elevate parent zeta above alpha")
+	}
+
+	// Layout checks with expanded tree across widths & light/dark themes.
+	for _, themeAction := range []string{"light", "dark"} {
+		if themeAction == "dark" {
+			if err = session.ClickLabel(window.nav.Theme.Label()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, width := range []int{1100, 720} {
+			session.Resize(width, 720)
+			assertNoLayoutProblems(t, session, "tree-expanded-"+themeAction)
+		}
+	}
+	if err = session.ClickLabel(window.nav.Theme.Label()); err != nil {
+		t.Fatal(err)
+	}
+	session.Resize(1100, 720)
+
+	// Collapsing parent keeps selected worktree active on right; refresh preserves manual collapse.
+	if err = session.ClickLabel("收起工作树 " + zeta); err != nil {
+		t.Fatal(err)
+	}
+	if hasHitLabel(session, "选择项目 "+wtBranch) {
+		t.Fatal("worktree child should be hidden after collapsing parent")
+	}
+	if !hasTextLabel(session, "feat/worktree-tree") {
+		t.Fatal("right header should keep showing selected worktree title while parent collapsed")
+	}
+	if err = session.ClickLabel("刷新项目"); err != nil {
+		t.Fatal(err)
+	}
+	if hasHitLabel(session, "选择项目 "+wtBranch) {
+		t.Fatal("refresh reset manual collapse state")
+	}
+
+	// Clicking toggle chevron expands parent without changing current selection (wtBranch stays selected).
+	if err = session.ClickLabel("展开工作树 " + zeta); err != nil {
+		t.Fatal(err)
+	}
+	if !hasHitLabel(session, "选择项目 "+wtBranch) || !hasTextLabel(session, "feat/worktree-tree") {
+		t.Fatal("expanding parent should reveal child and keep selection")
+	}
+	// Clicking parent card selects zeta without collapsing children.
+	if err = session.ClickLabel("选择项目 " + zeta); err != nil {
+		t.Fatal(err)
+	}
+	if !hasHitLabel(session, "选择项目 "+wtBranch) {
+		t.Fatal("clicking parent card should not collapse children")
+	}
+
+	// 已配置 filter shows parent context + only configured child.
+	if err = session.ClickLabel("项目筛选 已配置"); err != nil {
+		t.Fatal(err)
+	}
+	if !hasHitLabel(session, "选择项目 "+zeta) || !hasHitLabel(session, "选择项目 "+wtBranch) || hasHitLabel(session, "选择项目 "+wtDetached) || hasHitLabel(session, "选择项目 "+alpha) {
+		t.Fatal("已配置 filter should show parent zeta context and only configured child wtBranch")
+	}
+	assertNoLayoutProblems(t, session, "tree-configured-filter")
 }
