@@ -324,6 +324,9 @@ func (p *Page) Pane() *pages.Pane { return &p.pane }
 // Fields are the page's text fields: the search box, and the dialog's source.
 func (p *Page) Fields() []*ui.Field { return []*ui.Field{&p.search, &p.repo} }
 
+// Busy reports whether a background install or update is currently running.
+func (p *Page) Busy() bool { return p.installing || p.updating }
+
 // Content paints what the chosen skill says about itself and reserves the room
 // the bodies take. The bodies are painted in Overlay: the markdown view draws to
 // the canvas, and its rectangle is only known once the page is laid out.

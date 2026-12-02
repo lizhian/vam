@@ -36,7 +36,15 @@ func main() {
 	}
 	config.Icon = icon
 	var canvas gfx.Canvas
-	if err := app.RunCanvas(config, &canvas); err != nil {
+	if err := app.RunApplication(func(application *app.Application) error {
+		nativeWindow, err := application.OpenWindow(config, &canvas)
+		if err != nil {
+			return err
+		}
+		application.OnQuitRequest(config.OnCloseRequest)
+		window.SetIdleLifecycle(application.PostAfter, nativeWindow.Close)
+		return nil
+	}); err != nil {
 		log.Fatal(err)
 	}
 }
