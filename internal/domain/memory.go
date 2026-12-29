@@ -68,7 +68,7 @@ func (m *Memory) Install(ctx context.Context, repo string, progress func(Progres
 
 // UpdateAll reports a successful update for each source that has a repository.
 // The memory store fetches nothing, so nothing about it changes.
-func (m *Memory) UpdateAll(ctx context.Context, progress func(UpdateProgress)) []UpdateResult {
+func (m *Memory) UpdateAll(ctx context.Context, progress func(UpdateProgress)) UpdateBatch {
 	var repos []string
 	for _, source := range m.Catalog().Sources {
 		if source.Repo != "" {
@@ -77,12 +77,15 @@ func (m *Memory) UpdateAll(ctx context.Context, progress func(UpdateProgress)) [
 	}
 	results := make([]UpdateResult, 0, len(repos))
 	for i, repo := range repos {
+		if ctx.Err() != nil {
+			break
+		}
 		if progress != nil {
 			progress(UpdateProgress{Source: repo, Done: i, Total: len(repos), Stage: ProgressPreparing})
 		}
 		results = append(results, UpdateResult{Source: repo})
 	}
-	return results
+	return UpdateBatch{Results: results}
 }
 
 // UpdateSource reports the same simulated update for a single remote source.

@@ -35,7 +35,7 @@ func TestExpiredSkillStaysDisabledAcrossUpdatesAndReopening(t *testing.T) {
 	if !skills[0].Enabled || skills[1].Enabled || !skills[1].Expired {
 		t.Fatalf("bulk state = %+v", skills)
 	}
-	results := l.UpdateAll(context.Background(), nil)
+	results := batchResults(t, l.UpdateAll(context.Background(), nil))
 	if results[0].Err != nil {
 		t.Fatal(results[0].Err)
 	}

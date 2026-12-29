@@ -100,7 +100,7 @@ func TestUpdateRetainsEnabledSkillsAndPrunesRemovedLinks(t *testing.T) {
 		{Name: "tdd", Files: map[string]string{"SKILL.md": "updated"}},
 		{Name: "new-skill", Files: map[string]string{"SKILL.md": "new"}},
 	}}
-	results := l.UpdateAll(context.Background(), nil)
+	results := batchResults(t, l.UpdateAll(context.Background(), nil))
 	if len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("update = %+v", results)
 	}

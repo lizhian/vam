@@ -165,7 +165,7 @@ func TestBatchUpdateKeepsIdentityFromBeforeTheFirstDownload(t *testing.T) {
 	}
 	current := filepath.Join(l.config.Root, "c@d")
 	marker := filepath.Join(current, "mine")
-	results := l.UpdateAll(t.Context(), func(p domain.UpdateProgress) {
+	results := batchResults(t, l.UpdateAll(t.Context(), func(p domain.UpdateProgress) {
 		if p.Source != "a/b" || p.Stage != domain.ProgressPreparing {
 			return
 		}
@@ -178,7 +178,7 @@ func TestBatchUpdateKeepsIdentityFromBeforeTheFirstDownload(t *testing.T) {
 		if err := os.WriteFile(marker, []byte("mine"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-	})
+	}))
 	if len(results) != 2 || results[0].Err != nil || results[1].Err == nil {
 		t.Errorf("batch ignored directory replacement: %+v", results)
 	}
@@ -354,7 +354,7 @@ func TestFailedLinkCleanupPrecedesAnotherMutation(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "batch":
-				if got := l.UpdateAll(t.Context(), nil); len(got) != 1 || got[0].Err != nil {
+				if got := batchResults(t, l.UpdateAll(t.Context(), nil)); len(got) != 1 || got[0].Err != nil {
 					t.Fatalf("retry: %+v", got)
 				}
 			}
@@ -401,7 +401,7 @@ func TestBatchRetriesPendingSourceWithoutBlockingHealthyUpdates(t *testing.T) {
 		t.Fatal("expected unfinished cleanup")
 	}
 	l.config.Installer = twoSkills()
-	got := l.UpdateAll(t.Context(), nil)
+	got := batchResults(t, l.UpdateAll(t.Context(), nil))
 	if len(got) != 2 || got[0].Source != "a/b" || got[0].Err == nil || got[1].Source != "c/d" || got[1].Err != nil {
 		t.Errorf("expected one blocked and one successful update: %+v", got)
 	}

@@ -76,7 +76,7 @@ type pendingUpdate struct {
 	started  bool
 	progress domain.UpdateProgress
 	done     bool
-	results  []domain.UpdateResult
+	batch    domain.UpdateBatch
 }
 
 // pending is what an install goroutine published for the window thread to apply.
@@ -958,13 +958,13 @@ func (p *Page) startUpdate(name string) {
 		report := func(progress domain.UpdateProgress) {
 			p.publishUpdate(pendingUpdate{started: true, progress: progress})
 		}
-		var results []domain.UpdateResult
+		var batch domain.UpdateBatch
 		if name == "" {
-			results = p.store.UpdateAll(ctx, report)
+			batch = p.store.UpdateAll(ctx, report)
 		} else {
-			results = []domain.UpdateResult{p.store.UpdateSource(ctx, name, report)}
+			batch.Results = []domain.UpdateResult{p.store.UpdateSource(ctx, name, report)}
 		}
-		p.publishUpdate(pendingUpdate{started: true, done: true, results: results})
+		p.publishUpdate(pendingUpdate{started: true, done: true, batch: batch})
 	}()
 }
 
@@ -1003,7 +1003,7 @@ func (p *Page) wakeUpdate() {
 	}
 	p.updating = false
 	p.updateCancel = nil
-	message, failed := updateResultLabel(result.results, p.updateCancelled)
+	message, failed := updateResultLabel(result.batch, p.updateCancelled)
 	p.notice = notice{text: message, failed: failed}
 	p.libraryChanged()
 	p.load()
@@ -1016,36 +1016,39 @@ func updateProgressLabel(progress domain.UpdateProgress) string {
 
 // updateResultLabel is what the status line says once the update is over, and
 // whether it is bad news.
-func updateResultLabel(results []domain.UpdateResult, cancelled bool) (string, bool) {
-	if len(results) == 0 {
+func updateResultLabel(batch domain.UpdateBatch, cancelled bool) (string, bool) {
+	if len(batch.Results) == 0 && batch.ScanErr == nil {
 		if cancelled {
 			return "已取消", false
 		}
 		return "没有可更新的来源", false
 	}
-	failed := 0
 	var first domain.UpdateResult
-	for _, result := range results {
-		if result.Err == nil {
-			continue
+	updated, failed := 0, 0
+	for _, result := range batch.Results {
+		switch {
+		case result.Err == nil:
+			updated++
+		case errors.Is(result.Err, context.Canceled):
+			cancelled = true
+		default:
+			if failed == 0 {
+				first = result
+			}
+			failed++
 		}
-		if failed == 0 {
-			first = result
-		}
-		failed++
 	}
-	switch {
-	case failed == 0:
-		return fmt.Sprintf("%d 个来源已更新", len(results)), false
-	case cancelled || errors.Is(first.Err, context.Canceled):
-		return fmt.Sprintf("已取消，%d 个来源已更新", len(results)-failed), false
-	default:
-		if first.Source == "" {
-			return fmt.Sprintf("%d 个来源已更新，读取技能库失败：%s", len(results)-failed, failureMessage(first.Err)), true
-		}
-		message := fmt.Sprintf("%s — %s", first.Source, failureMessage(first.Err))
-		return fmt.Sprintf("%d 个来源已更新，%d 个失败：%s", len(results)-failed, failed, message), true
+	message := fmt.Sprintf("%d 个来源已更新", updated)
+	if cancelled {
+		message = "已取消，" + message
 	}
+	if failed > 0 {
+		message += fmt.Sprintf("，%d 个失败：%s — %s", failed, first.Source, failureMessage(first.Err))
+	}
+	if batch.ScanErr != nil {
+		message += "，读取技能库失败：" + failureMessage(batch.ScanErr)
+	}
+	return message, failed > 0 || batch.ScanErr != nil
 }
 
 // Wake applies whatever the background work published.

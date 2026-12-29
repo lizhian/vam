@@ -12,16 +12,16 @@ import (
 // A source is replaced whole, so a skill the repository no longer has is gone
 // afterwards: what the library holds and what the repository holds are the same
 // thing. A source that fails keeps what it had, and the rest still update.
-func (l *Library) UpdateAll(ctx context.Context, progress func(domain.UpdateProgress)) []domain.UpdateResult {
+func (l *Library) UpdateAll(ctx context.Context, progress func(domain.UpdateProgress)) domain.UpdateBatch {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	if ctx.Err() != nil {
-		return nil
+		return domain.UpdateBatch{}
 	}
 	blocked, err := l.resumeSwaps("")
 	if err != nil {
-		return []domain.UpdateResult{{Err: err}}
+		return domain.UpdateBatch{ScanErr: err}
 	}
 	var sources []installedSource
 	err = l.walkSources(blocked, func(source installedSource) {
@@ -29,17 +29,14 @@ func (l *Library) UpdateAll(ctx context.Context, progress func(domain.UpdateProg
 			sources = append(sources, source)
 		}
 	})
-	results := make([]domain.UpdateResult, 0, len(sources))
-	if err != nil {
-		results = append(results, domain.UpdateResult{Err: err})
-	}
+	batch := domain.UpdateBatch{Results: make([]domain.UpdateResult, 0, len(sources)), ScanErr: err}
 	for i, source := range sources {
 		if ctx.Err() != nil {
-			return results
+			break
 		}
-		results = append(results, l.update(ctx, source, i, len(sources), progress))
+		batch.Results = append(batch.Results, l.update(ctx, source, i, len(sources), progress))
 	}
-	return results
+	return batch
 }
 
 // UpdateSource fetches and replaces one installed remote source.

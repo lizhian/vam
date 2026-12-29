@@ -63,7 +63,7 @@ func TestURLSourceLifecycle(t *testing.T) {
 				t.Fatalf("disk scan: %+v", scanned)
 			}
 			installer.err = errors.New("offline")
-			if results := reopened.UpdateAll(ctx, nil); len(results) != 1 || results[0].Err == nil {
+			if results := batchResults(t, reopened.UpdateAll(ctx, nil)); len(results) != 1 || results[0].Err == nil {
 				t.Fatalf("failed update: %+v", results)
 			}
 			if _, err := reopened.Document(name, "tdd", "SKILL.md"); err != nil {
@@ -71,7 +71,7 @@ func TestURLSourceLifecycle(t *testing.T) {
 			}
 			installer.err = nil
 			installer.skills = []fakeSkill{{Name: "tdd", Files: map[string]string{"SKILL.md": "# updated"}}}
-			if results := reopened.UpdateAll(ctx, nil); len(results) != 1 || results[0].Err != nil {
+			if results := batchResults(t, reopened.UpdateAll(ctx, nil)); len(results) != 1 || results[0].Err != nil {
 				t.Fatalf("update: %+v", results)
 			}
 			if installer.addresses[len(installer.addresses)-1] != address {
@@ -153,7 +153,7 @@ func TestLegacyURLNamesStayInstalled(t *testing.T) {
 					t.Fatalf("legacy duplicate = %v", err)
 				}
 			}
-			if results := reopened.UpdateAll(ctx, nil); len(results) != 1 || results[0].Err != nil {
+			if results := batchResults(t, reopened.UpdateAll(ctx, nil)); len(results) != 1 || results[0].Err != nil {
 				t.Fatalf("legacy update = %+v", results)
 			}
 			sources := reopened.Catalog().Sources

@@ -25,8 +25,14 @@ type UpdateProgress struct {
 	Stage Progress
 }
 
-// UpdateResult reports one source, or a library-wide scan error when Source
-// is empty. Errors after publication identify any pending cleanup.
+// UpdateBatch separates catalog-wide failures from the outcome of each
+// attempted source. A partial scan can still yield useful updates.
+type UpdateBatch struct {
+	Results []UpdateResult
+	ScanErr error
+}
+
+// UpdateResult reports one source, including any pending cleanup.
 type UpdateResult struct {
 	Source string
 	Err    error
@@ -64,7 +70,7 @@ type Store interface {
 	// longer has is gone afterwards. A source that fails keeps what it had and the
 	// rest still update. It blocks, so the caller runs it off the window thread and
 	// cancels it through ctx.
-	UpdateAll(ctx context.Context, progress func(UpdateProgress)) []UpdateResult
+	UpdateAll(ctx context.Context, progress func(UpdateProgress)) UpdateBatch
 	// UpdateSource updates one remote source by its installed directory name.
 	UpdateSource(ctx context.Context, name string, progress func(UpdateProgress)) UpdateResult
 	// SetEnabled enables one skill, or all skills of a source when skill is empty.

@@ -165,7 +165,7 @@ func TestUnreadableSourceCannotBeReplacedOrHideOtherSources(t *testing.T) {
 	if err := l.SetEnabled("c@d", "tdd", true); err != nil {
 		t.Fatalf("unrelated source blocked: %v", err)
 	}
-	results := l.UpdateAll(t.Context(), nil)
+	results := batchResults(t, l.UpdateAll(t.Context(), nil))
 	if len(results) != 2 || results[0].Source != "a/b" || results[0].Err == nil || results[1].Source != "c/d" || results[1].Err != nil {
 		t.Fatalf("batch must report the scan failure and update the readable source: %+v", results)
 	}
