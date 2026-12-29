@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -211,5 +212,40 @@ func TestStartupDoesNotReplaceMissingPopulatedRootWithEmptyIndex(t *testing.T) {
 	defer reopened.Close()
 	if got := reopened.Catalog(); got.Err != nil || len(got.Sources) != 1 || !got.Sources[0].Skills[1].Expired {
 		t.Fatalf("restored catalog: %+v", got)
+	}
+}
+
+func TestIndexPathIsAFilenameNotDriverOptions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("question mark is not valid in Windows filenames")
+	}
+	root := t.TempDir()
+	cfg := Config{Root: filepath.Join(root, "library"), Tmp: filepath.Join(root, "tmp"), DBPath: filepath.Join(root, "index?mode=memory"), Installer: twoSkills()}
+	l, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Install(t.Context(), "a/b", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetExpired("a@b", "tdd", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(cfg.DBPath); err != nil {
+		t.Error("ignored literal filename", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "index")); !os.IsNotExist(err) {
+		t.Fatal("created a database under a different path")
+	}
+	reopened, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if expired, err := reopened.expired("a@b", "tdd"); err != nil || !expired {
+		t.Error("lost authoritative expiration flag", err)
 	}
 }

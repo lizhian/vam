@@ -11,8 +11,6 @@ import (
 	"path/filepath"
 	"sync"
 
-	_ "modernc.org/sqlite" // registers the "sqlite" driver
-
 	"github.com/lizhian/vam/internal/domain"
 	"github.com/lizhian/vam/internal/storage"
 )

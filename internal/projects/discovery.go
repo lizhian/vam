@@ -13,8 +13,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
-
+	"github.com/lizhian/vam/internal/sqlitefile"
 	"github.com/lizhian/vam/internal/storage"
 )
 
@@ -149,7 +148,7 @@ func (m *Manager) Discover() ([]Project, error) {
 		// Current Codex installations keep all thread working directories, including archived threads.
 		dbPath := filepath.Join(m.config.Codex, "state_5.sqlite")
 		if _, err := os.Stat(dbPath); err == nil {
-			db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbPath)+"?mode=ro")
+			db, err := sqlitefile.OpenReadOnly(dbPath)
 			if err == nil {
 				err = discoverCodexSQLite(db, add, codexSQLiteTime)
 				db.Close()

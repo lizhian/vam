@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lizhian/vam/internal/domain"
+	"github.com/lizhian/vam/internal/sqlitefile"
 )
 
 // The array position is the SQLite user_version before each migration.
@@ -51,7 +52,7 @@ func (c Config) prepareRoot() error {
 		return err
 	}
 	if err == nil && info.Mode().IsRegular() && info.Size() > 0 {
-		db, err := sql.Open("sqlite", c.DBPath)
+		db, err := sqlitefile.OpenReadOnly(c.DBPath)
 		if err != nil {
 			return err
 		}
@@ -69,7 +70,7 @@ func (c Config) prepareRoot() error {
 
 // openIndex opens the SQLite file and brings it up to the current schema.
 func openIndex(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", path)
+	db, err := sqlitefile.Open(path)
 	if err != nil {
 		return nil, err
 	}

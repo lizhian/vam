@@ -1,10 +1,12 @@
 package projects_test
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -309,5 +311,51 @@ func TestDiscoverTemporaryConversationDirsGroupingAndPriority(t *testing.T) {
 	wtOut, ok := findDiscovered(t, list, wtOutsideChained)
 	if !ok || wtOut.MainRepo != "" || wtOut.TempDirParent != "" {
 		t.Fatalf("wtOutsideChained = %+v (ok=%v)", wtOut, ok)
+	}
+}
+
+func TestDiscoverReadsIndexAtLiteralCodexHome(t *testing.T) {
+	for _, part := range []string{"codex #1", "中文 %2F root", "codex?value"} {
+		if runtime.GOOS == "windows" && part == "codex?value" {
+			continue
+		}
+		t.Run(part, func(t *testing.T) {
+			root := t.TempDir()
+			project := filepath.Join(root, "repo")
+			if err := os.Mkdir(project, 0700); err != nil {
+				t.Fatal(err)
+			}
+			seed := filepath.Join(root, "seed.sqlite")
+			createSQLiteThreads(t, seed, "CREATE TABLE threads (cwd TEXT)", func(db *sql.DB) error {
+				_, err := db.Exec("INSERT INTO threads VALUES (?)", project)
+				return err
+			})
+			before, err := os.ReadFile(seed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := projects.Config{Root: filepath.Join(root, "data"), Codex: filepath.Join(root, part)}
+			file := filepath.Join(cfg.Codex, "state_5.sqlite")
+			if err := os.Mkdir(cfg.Codex, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(seed, file); err != nil {
+				t.Fatal(err)
+			}
+			m, err := projects.Open(cfg, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			list, err := m.Discover()
+			if err != nil || len(list) != 1 || list[0].Path != project {
+				t.Errorf("failed literal lookup: %+v %v", list, err)
+			}
+			if after, err := os.ReadFile(file); err != nil || !bytes.Equal(before, after) {
+				t.Error("modified Codex data", err)
+			}
+			if children, err := os.ReadDir(root); err != nil || len(children) != 2 {
+				t.Errorf("wrote a sibling database: %v %v", children, err)
+			}
+		})
 	}
 }

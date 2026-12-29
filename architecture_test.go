@@ -25,10 +25,11 @@ func TestArchitecture(t *testing.T) {
 	allowed := map[string][]string{
 		"domain":         nil,
 		"storage":        {"domain"},
-		"library":        {"storage", "domain"},
+		"sqlitefile":     nil,
+		"library":        {"storage", "domain", "sqlitefile"},
 		"skillinstall":   {"storage", "domain"},
 		"instructions":   {"storage"},
-		"projects":       {"domain", "instructions", "storage"},
+		"projects":       {"domain", "instructions", "storage", "sqlitefile"},
 		"settings":       {"storage"},
 		"icons":          nil,
 		"version":        nil,
@@ -89,6 +90,14 @@ func TestArchitecture(t *testing.T) {
 			}
 			call := imports[id.Name] + "." + sel.Sel.Name
 			switch call {
+			case prefix + "sqlitefile.Open":
+				if pkg != "library" {
+					t.Errorf("%s: only the skill index can open a writable database", files.Position(n.Pos()))
+				}
+			case "database/sql.Open", "database/sql.OpenDB":
+				if pkg != "sqlitefile" {
+					t.Errorf("%s: use sqlitefile for database paths and access modes", files.Position(n.Pos()))
+				}
 			case "os.Readlink":
 				if pkg != "storage" {
 					t.Errorf("%s: use storage.SkillLinks for link ownership", files.Position(n.Pos()))
@@ -113,8 +122,10 @@ func TestArchitecture(t *testing.T) {
 
 func allowedImport(pkg, target string) bool {
 	switch target {
-	case "database/sql", "modernc.org/sqlite":
-		return pkg == "library" || pkg == "projects"
+	case "database/sql":
+		return pkg == "library" || pkg == "projects" || pkg == "sqlitefile"
+	case "modernc.org/sqlite":
+		return pkg == "sqlitefile"
 	case "os/exec":
 		return pkg == "skillinstall"
 	case "os", "io/fs", "net/http", "syscall":
