@@ -830,14 +830,8 @@ func (p *Page) drawChoice(f ui.C, theme gfx.Theme, item choiceRow, name string, 
 		}
 		if row.Children(func() {
 			ui.Text(f, name).FontSize(12).Basis(0).Grow(1).Ellipsis()
-			if badge, _ := activationLabels(state); badge != "" {
-				color := theme.Success
-				if state.Global {
-					color = theme.MutedForeground
-				} else if state.Pending() {
-					color = theme.Danger
-				}
-				ui.Text(f, badge).FontSize(11).Color(color).Shrink(0)
+			if label := describeActivation(state); label.badge != "" {
+				ui.Text(f, label.badge).FontSize(11).Color(label.color(theme)).Shrink(0)
 			}
 		}).Clicked() {
 			p.openPreview(item.Key)

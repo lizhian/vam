@@ -476,3 +476,25 @@ func TestLowPriorityProjectFiltersDoNotInheritSiblingMatches(t *testing.T) {
 		}
 	}
 }
+
+func TestActivationBadgeAndPreviewUseTheSameState(t *testing.T) {
+	for _, theme := range []gfx.Theme{gfx.LightTheme(), gfx.DarkTheme()} {
+		for _, tc := range []struct {
+			state           model.Activation
+			badge, subtitle string
+			color           gfx.Color
+		}{
+			{model.Activation{Global: true, Selected: true, Enabled: true}, "全局", "全局继承", theme.MutedForeground},
+			{model.Activation{Selected: true, Enabled: true}, "追加", "项目追加", theme.Success},
+			{model.Activation{Selected: true}, "追加未生效", "追加未生效", theme.Danger},
+		} {
+			label := describeActivation(tc.state)
+			if label.badge != tc.badge || label.subtitle != tc.subtitle || label.color(theme) != tc.color {
+				t.Errorf("%+v: got %q and %q with color %v", tc.state, label.badge, label.subtitle, label.color(theme))
+			}
+		}
+	}
+	if label := describeActivation(model.Activation{}); label.badge != "" || label.subtitle != "" {
+		t.Fatal("unselected entry has an origin")
+	}
+}

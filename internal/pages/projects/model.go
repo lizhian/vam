@@ -64,17 +64,24 @@ type projectNode struct {
 	childCountLabel string
 }
 
-func activationLabels(state model.Activation) (badge, subtitle string) {
+// Resolve the color against the live theme, without retaining a palette
+// in a row or reclassifying the activation when painting its badge.
+type activationLabel struct {
+	badge, subtitle string
+	color           func(gfx.Theme) gfx.Color
+}
+
+func describeActivation(state model.Activation) activationLabel {
 	switch {
 	case state.Global:
-		return "全局", "全局继承"
+		return activationLabel{"全局", "全局继承", func(t gfx.Theme) gfx.Color { return t.MutedForeground }}
 	case state.Pending():
 		const pending = "追加未生效"
-		return pending, pending
+		return activationLabel{pending, pending, func(t gfx.Theme) gfx.Color { return t.Danger }}
 	case state.Added():
-		return "追加", "项目追加"
+		return activationLabel{"追加", "项目追加", func(t gfx.Theme) gfx.Color { return t.Success }}
 	default:
-		return "", ""
+		return activationLabel{}
 	}
 }
 

@@ -36,7 +36,7 @@ func (p *Page) openPreview(key string) {
 				}
 				doc, err := p.manager.Document(skill.SkillRef)
 				subtitle := group.Label
-				if _, origin := activationLabels(skill.Activation); origin != "" {
+				if origin := describeActivation(skill.Activation).subtitle; origin != "" {
 					subtitle += " · " + origin
 				}
 				p.preview.show(key, skill.Name, subtitle, doc.WithHeading(skill.Name), err)
@@ -48,7 +48,7 @@ func (p *Page) openPreview(key string) {
 			if sn.Key != key {
 				continue
 			}
-			_, subtitle := activationLabels(sn.Activation)
+			subtitle := describeActivation(sn.Activation).subtitle
 			if subtitle == "" {
 				subtitle = "项目片段"
 			}
