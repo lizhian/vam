@@ -46,31 +46,39 @@ type View struct {
 // never claim a user's target merely by constructing a window.
 func Open(config Config) (*Store, error) {
 	s := &Store{Config: config}
-	b, err := os.ReadFile(s.path())
+	var err error
+	s.Data, err = config.ReadSnapshot()
 	if errors.Is(err, os.ErrNotExist) {
 		s.Data.Version = snapshotVersion
-		s.loaded = true
-		return s, nil
+		err = nil
 	}
-	if err != nil {
-		return s, err
-	}
-	if err = json.Unmarshal(b, &s.Data); err != nil {
-		return s, fmt.Errorf("读取指令库: %w", err)
-	}
-	if s.Data.Version == 1 {
-		if err = migrateV1(b, &s.Data); err != nil {
-			return s, err
-		}
-	}
-	if err = s.Data.Validate(); err != nil {
-		return s, err
-	}
-	s.loaded = true
-	return s, nil
+	s.loaded = err == nil
+	return s, err
 }
 
-func (s *Store) path() string { return filepath.Join(s.Config.Root, "library.json") }
+// ReadSnapshot reads only persisted data. Consumers of existing references
+// must distinguish a missing library from a saved library with zero items.
+func (c Config) ReadSnapshot() (Snapshot, error) {
+	var data Snapshot
+	b, err := os.ReadFile(c.path())
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if err = json.Unmarshal(b, &data); err != nil {
+		return Snapshot{}, fmt.Errorf("读取指令库: %w", err)
+	}
+	if data.Version == 1 {
+		if err = migrateV1(b, &data); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	if err = data.Validate(); err != nil {
+		return Snapshot{}, err
+	}
+	return data, nil
+}
+
+func (c Config) path() string { return filepath.Join(c.Root, "library.json") }
 
 func (s *Store) Save() error {
 	if !s.loaded {
@@ -85,14 +93,15 @@ func (s *Store) Save() error {
 	}
 	// Checking the actual bytes keeps no second mutable copy and still
 	// repairs a deleted snapshot before any output is written.
-	current, err := os.ReadFile(s.path())
+	path := s.Config.path()
+	current, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if bytes.Equal(current, b) {
 		return nil
 	}
-	return storage.WriteFileAtomic(s.path(), b)
+	return storage.WriteFileAtomic(path, b)
 }
 
 func digest(b []byte) string {

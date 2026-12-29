@@ -179,3 +179,122 @@ func TestPartialCatalogRevokesKnownExpirationButPreservesUnknownChoice(t *testin
 		t.Errorf("known skill remained on: %v", err)
 	}
 }
+
+func TestResolveDoesNotPublishStaleSharedContentOnReadError(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "repo")
+	cfg := projects.Config{Root: filepath.Join(root, "projects"), Instructions: instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "global", "AGENTS.md")}}
+	target := filepath.Join(path, "AGENTS.md")
+	put(t, target, "original")
+	shared, err := instructions.Open(cfg.Instructions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := shared.Data.Add("rule", "old")
+	if err := shared.Save(); err != nil {
+		t.Fatal(err)
+	}
+	m, err := projects.Open(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := m.Observe(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.TakeoverSnippet(path, o, id); err != nil {
+		t.Fatal(err)
+	}
+	put(t, target, "external")
+	if err := m.Sync()[path]; err == nil {
+		t.Fatal("missed external modification")
+	}
+	o, err = m.Observe(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(cfg.Instructions.Root, "library.json"), "bad")
+	if err := m.Resolve(path, o, true); err == nil {
+		t.Fatal("used stale shared content")
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "external" {
+		t.Fatalf("overwrote external file: %q, %v", got, err)
+	}
+	shared.Data.Snippet(id).Body = "updated"
+	if err := shared.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Resolve(path, o, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "original\n\nupdated\n" {
+		t.Fatalf("wrong regenerated output: %q, %v", got, err)
+	}
+	view, err := m.View(path)
+	if err != nil || len(view.Retained) != 2 || view.Retained[1].Body != "external" || view.Retained[1].Enabled {
+		t.Fatalf("external record: %+v, %v", view, err)
+	}
+}
+
+func TestSyncDistinguishesMissingSharedLibraryFromSavedEmptyLibrary(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "project")
+	cfg := projects.Config{Root: filepath.Join(root, "projects"), Instructions: instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "global", "AGENTS.md")}}
+	target := filepath.Join(path, "AGENTS.md")
+	put(t, target, "original")
+	shared, err := instructions.Open(cfg.Instructions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := shared.Data.Add("rule", "shared")
+	if err := shared.Save(); err != nil {
+		t.Fatal(err)
+	}
+	m, err := projects.Open(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := m.Observe(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.TakeoverSnippet(path, o, id); err != nil {
+		t.Fatal(err)
+	}
+	choices := filepath.Join(cfg.Root, "projects.json")
+	before, err := os.Stat(choices)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Sync()[path]; err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.Stat(choices); err != nil || !os.SameFile(before, after) {
+		t.Errorf("unchanged sync rewrote project choices: %v", err)
+	}
+	if err := os.Rename(cfg.Instructions.Root, cfg.Instructions.Root+"-offline"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Sync()[path]; err == nil {
+		t.Error("missing shared library treated as an empty one")
+	}
+	if m.Summary(path).Snippets != 1 {
+		t.Error("lost selection")
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "original\n\nshared\n" {
+		t.Errorf("changed project: %q, %v", got, err)
+	}
+	if err := os.Rename(cfg.Instructions.Root+"-offline", cfg.Instructions.Root); err != nil {
+		t.Fatal(err)
+	}
+	shared.Data.Snippets = nil
+	if err := shared.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Sync()[path]; err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "original\n" {
+		t.Errorf("saved deletion not applied: %q, %v", got, err)
+	}
+}

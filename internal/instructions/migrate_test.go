@@ -19,7 +19,7 @@ func TestLegacyFoldersFlattenWithoutChangingOutput(t *testing.T) {
 	expected := "C\n\nR\n"
 	legacy["baseline"], _ = json.Marshal(digest([]byte(expected)))
 	data, _ := json.Marshal(legacy)
-	if err := storage.WriteFileAtomic(s.path(), data); err != nil {
+	if err := storage.WriteFileAtomic(s.Config.path(), data); err != nil {
 		t.Fatal(err)
 	}
 	if err := storage.WriteFileAtomic(s.Config.Target, []byte(expected)); err != nil {
@@ -29,7 +29,7 @@ func TestLegacyFoldersFlattenWithoutChangingOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, _ := os.ReadFile(s.path())
+	before, _ := os.ReadFile(s.Config.path())
 	if string(before) != string(data) {
 		t.Fatal("Open must not write before successful initialization")
 	}
@@ -46,7 +46,7 @@ func TestLegacyFoldersFlattenWithoutChangingOutput(t *testing.T) {
 	if output(t, migrated) != expected {
 		t.Fatal("migration changed generated instructions")
 	}
-	saved, _ := os.ReadFile(s.path())
+	saved, _ := os.ReadFile(s.Config.path())
 	for _, field := range []string{`"folders"`, `"folder"`, `"pinned"`} {
 		if strings.Contains(string(saved), field) {
 			t.Fatalf("obsolete metadata persisted: %s", field)
@@ -63,7 +63,7 @@ func TestLegacyFoldersFlattenWithoutChangingOutput(t *testing.T) {
 func TestMalformedLegacyHierarchyDoesNotOverwriteFiles(t *testing.T) {
 	s := fixture(t)
 	data := []byte(`{"version":1,"folders":[{"id":"a","parent":"b"},{"id":"b","parent":"a"}],"snippets":[]}`)
-	if err := storage.WriteFileAtomic(s.path(), data); err != nil {
+	if err := storage.WriteFileAtomic(s.Config.path(), data); err != nil {
 		t.Fatal(err)
 	}
 	if err := storage.WriteFileAtomic(s.Config.Target, []byte("untouched")); err != nil {
@@ -76,7 +76,7 @@ func TestMalformedLegacyHierarchyDoesNotOverwriteFiles(t *testing.T) {
 	if broken.Save() == nil {
 		t.Fatal("saved invalid library")
 	}
-	saved, _ := os.ReadFile(s.path())
+	saved, _ := os.ReadFile(s.Config.path())
 	if string(saved) != string(data) || output(t, s) != "untouched" {
 		t.Fatal("modified files after failed migration")
 	}

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,11 +21,41 @@ func (m *Manager) output(path string) (*instructions.Store, error) {
 	return instructions.Open(instructions.Config{Root: filepath.Join(m.config.Root, "outputs", key), Target: filepath.Join(path, "AGENTS.md")})
 }
 
-func (m *Manager) shared() (*instructions.Store, error) {
+// Project generation consumes saved data only. A missing file is normal
+// before first use, but cannot authorize removing previously selected IDs.
+type sharedLibrary struct {
+	ordered []*instructions.Snippet
+	err     error
+}
+
+func (m *Manager) shared() sharedLibrary {
 	if m.config.Instructions.Root == "" {
-		return &instructions.Store{Data: instructions.Snapshot{Version: 2}}, nil
+		return sharedLibrary{err: os.ErrNotExist}
 	}
-	return instructions.Open(m.config.Instructions)
+	data, err := m.config.Instructions.ReadSnapshot()
+	if err != nil {
+		return sharedLibrary{err: err}
+	}
+	return sharedLibrary{ordered: data.Ordered()}
+}
+
+func (l sharedLibrary) check(s *selection) error {
+	if errors.Is(l.err, os.ErrNotExist) && (s == nil || len(s.Snippets) == 0) {
+		return nil
+	}
+	return l.err
+}
+
+func (shared sharedLibrary) selectable(id string) error {
+	for _, n := range shared.ordered {
+		if n.ID == id {
+			if n.Enabled {
+				return errors.New("全局继承项不能在项目中修改")
+			}
+			return nil
+		}
+	}
+	return errors.New("片段不存在")
 }
 
 func selectedIDs(ids []string) map[string]bool {
@@ -36,16 +67,16 @@ func selectedIDs(ids []string) map[string]bool {
 }
 
 func (m *Manager) instructionView(path string, v *View) error {
-	shared, err := m.shared()
-	if err != nil {
+	s := m.data.Projects[path]
+	shared := m.shared()
+	if err := shared.check(s); err != nil {
 		return err
 	}
-	s := m.data.Projects[path]
 	var ids map[string]bool
 	if s != nil {
 		ids = selectedIDs(s.Snippets)
 	}
-	for _, n := range shared.Data.Ordered() {
+	for _, n := range shared.ordered {
 		selected := ids[n.ID]
 		v.Snippets = append(v.Snippets, Snippet{ID: n.ID, Name: n.Name, Body: n.Body, Global: n.Enabled, Selected: selected, Enabled: n.Enabled || selected})
 	}
@@ -74,6 +105,16 @@ func (m *Manager) Observe(path string) (instructions.Observation, error) {
 	return out.Observe()
 }
 
+func (m *Manager) writableOutput(path string, shared sharedLibrary) (*instructions.Store, error) {
+	if err := existing(path); err != nil {
+		return nil, err
+	}
+	if err := shared.check(m.data.Projects[path]); err != nil {
+		return nil, err
+	}
+	return m.output(path)
+}
+
 // Takeover binds explicit confirmation to the version shown to the user.
 func (m *Manager) Takeover(path string, observed instructions.Observation) error {
 	return m.takeover(path, observed, "")
@@ -81,24 +122,20 @@ func (m *Manager) Takeover(path string, observed instructions.Observation) error
 
 // TakeoverSnippet persists the confirmed selection before any output is generated.
 func (m *Manager) TakeoverSnippet(path string, observed instructions.Observation, id string) error {
-	shared, err := m.shared()
-	if err != nil {
-		return err
-	}
-	n := shared.Data.Snippet(id)
-	if n == nil || n.Enabled {
+	if id == "" {
 		return errors.New("片段不存在或已全局启用")
 	}
 	return m.takeover(path, observed, id)
 }
 
 func (m *Manager) takeover(path string, observed instructions.Observation, id string) error {
-	if err := existing(path); err != nil {
-		return err
-	}
-	out, err := m.output(path)
+	shared := m.shared()
+	out, err := m.writableOutput(path, shared)
 	if err != nil {
 		return err
+	}
+	if id != "" && shared.selectable(id) != nil {
+		return errors.New("片段不存在或已全局启用")
 	}
 	now, err := out.Observe()
 	if err != nil {
@@ -117,26 +154,16 @@ func (m *Manager) takeover(path string, observed instructions.Observation, id st
 	if err = m.saveSelection(path, s); err != nil {
 		return err
 	}
-	return m.syncInstructions(path)
+	return m.generate(path, out, shared)
 }
 
 func (m *Manager) SetSnippet(path, id string, on bool) error {
-	if err := existing(path); err != nil {
-		return err
-	}
-	shared, err := m.shared()
+	shared := m.shared()
+	out, err := m.writableOutput(path, shared)
 	if err != nil {
 		return err
 	}
-	n := shared.Data.Snippet(id)
-	if n == nil {
-		return errors.New("片段不存在")
-	}
-	if n.Enabled {
-		return errors.New("全局继承项不能在项目中修改")
-	}
-	out, err := m.output(path)
-	if err != nil {
+	if err := shared.selectable(id); err != nil {
 		return err
 	}
 	if !out.Data.Initialized {
@@ -148,28 +175,39 @@ func (m *Manager) SetSnippet(path, id string, on bool) error {
 	if err = m.saveSelection(path, s); err != nil {
 		return err
 	}
-	return m.syncInstructions(path)
+	return m.generate(path, out, shared)
 }
 
-func (m *Manager) syncInstructions(path string) error {
-	s := m.editSelection(path)
-	out, err := m.output(path)
+func (m *Manager) syncInstructions(path string, shared sharedLibrary) error {
+	out, err := m.writableOutput(path, shared)
 	if err != nil {
 		return err
 	}
+	return m.generate(path, out, shared)
+}
+
+func (m *Manager) generate(path string, out *instructions.Store, shared sharedLibrary) error {
 	if !out.Data.Initialized {
-		if s.Takeover == nil {
+		confirmed := m.data.Projects[path].Takeover
+		if confirmed == nil {
 			return ErrTakeover
 		}
-		if err = out.ClaimConfirmed(*s.Takeover); err != nil {
+		if err := out.ClaimConfirmed(*confirmed); err != nil {
 			return err
 		}
 	}
-	s.Takeover = nil
-	shared, err := m.shared()
-	if err != nil {
+	if err := m.compose(path, out, shared); err != nil {
 		return err
 	}
+	_, err := out.SaveAndGenerate()
+	return err
+}
+
+// compose refreshes project-only copies before either generation or conflict
+// resolution. Never publish the previous shared bodies as an intermediate file.
+func (m *Manager) compose(path string, out *instructions.Store, shared sharedLibrary) error {
+	s := m.editSelection(path)
+	s.Takeover = nil
 	// Retained project-only instructions stay first; shared bodies are refreshed by stable identity.
 	out.Data.Snippets = slices.DeleteFunc(out.Data.Snippets, func(n instructions.Snippet) bool { return strings.HasPrefix(n.ID, sharedPrefix) })
 	for i := range out.Data.Snippets {
@@ -177,7 +215,7 @@ func (m *Manager) syncInstructions(path string) error {
 	}
 	var kept []string
 	selected := selectedIDs(s.Snippets)
-	for _, n := range shared.Data.Ordered() {
+	for _, n := range shared.ordered {
 		if !selected[n.ID] {
 			continue
 		}
@@ -192,26 +230,20 @@ func (m *Manager) syncInstructions(path string) error {
 		out.Data.Snippets = append(out.Data.Snippets, copy)
 	}
 	s.Snippets = kept
-	if err = m.saveSelection(path, s); err != nil {
-		return err
-	}
-	_, err = out.SaveAndGenerate()
-	return err
+	return m.saveSelection(path, s)
 }
 
 func (m *Manager) Resolve(path string, observed instructions.Observation, keep bool) error {
-	if err := existing(path); err != nil {
-		return err
-	}
-	out, err := m.output(path)
+	shared := m.shared()
+	out, err := m.writableOutput(path, shared)
 	if err != nil {
 		return err
 	}
-	if err = out.Resolve(observed, keep); err != nil {
+	if m.data.Projects[path] == nil || !out.Data.Initialized {
+		return ErrTakeover
+	}
+	if err := m.compose(path, out, shared); err != nil {
 		return err
 	}
-	if m.data.Projects[path] != nil {
-		return m.syncInstructions(path)
-	}
-	return nil
+	return out.Resolve(observed, keep)
 }

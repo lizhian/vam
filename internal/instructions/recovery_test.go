@@ -14,14 +14,14 @@ func TestMissingSnapshotVersionNeverClaimsOutput(t *testing.T) {
 			if err := os.MkdirAll(s.Config.Root, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(s.path(), []byte(body), 0o600); err != nil {
+			if err := os.WriteFile(s.Config.path(), []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			broken, err := Open(s.Config)
 			if err == nil || broken.Initialize() == nil || broken.Save() == nil {
 				t.Error("accepted an unversioned snapshot")
 			}
-			if got, err := os.ReadFile(s.path()); err != nil || string(got) != body {
+			if got, err := os.ReadFile(s.Config.path()); err != nil || string(got) != body {
 				t.Errorf("overwrote source: %q, %v", got, err)
 			}
 			if _, err := os.Lstat(s.Config.Target); !errors.Is(err, os.ErrNotExist) {
@@ -34,7 +34,7 @@ func TestMissingSnapshotVersionNeverClaimsOutput(t *testing.T) {
 func TestFailedInitializationKeepsOriginalDraft(t *testing.T) {
 	s := fixture(t)
 	id := s.Data.Add("draft", "keep")
-	if err := os.MkdirAll(s.path(), 0o700); err != nil {
+	if err := os.MkdirAll(s.Config.path(), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Initialize(); err == nil {
@@ -61,7 +61,7 @@ func TestRetryAfterFailedResolutionImportsOnlyOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := s.Config.Root
-	s.Config.Root = filepath.Join(s.path(), "invalid")
+	s.Config.Root = filepath.Join(s.Config.path(), "invalid")
 	if err := s.Resolve(observed, true); err == nil {
 		t.Fatal("expected failure")
 	}
@@ -82,7 +82,7 @@ func TestUnchangedGenerationDoesNotRewriteEitherFile(t *testing.T) {
 	if err := s.Initialize(); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{s.path(), s.Config.Target} {
+	for _, name := range []string{s.Config.path(), s.Config.Target} {
 		before, err := os.Stat(name)
 		if err != nil {
 			t.Fatal(err)

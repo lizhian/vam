@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/lizhian/vam/internal/domain"
@@ -199,6 +200,7 @@ func (m *Manager) Sync() map[string]error {
 		return results
 	}
 	index := m.skillIndex()
+	readShared := sync.OnceValue(m.shared)
 	for path, s := range m.data.Projects {
 		var skillErr, instructionErr error
 		if index.byRef != nil {
@@ -208,10 +210,7 @@ func (m *Manager) Sync() map[string]error {
 			skillErr = errors.Join(index.err, skillErr)
 		}
 		if s.Instructions {
-			instructionErr = existing(path)
-			if instructionErr == nil {
-				instructionErr = m.syncInstructions(path)
-			}
+			instructionErr = m.syncInstructions(path, readShared())
 		}
 		results[path] = errors.Join(skillErr, instructionErr)
 	}

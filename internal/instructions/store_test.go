@@ -160,7 +160,7 @@ func TestDeletedTargetAndPendingRecovery(t *testing.T) {
 func TestUnreadableLibraryNeverOverwritesTarget(t *testing.T) {
 	s := fixture(t)
 	os.MkdirAll(s.Config.Root, 0700)
-	os.WriteFile(s.path(), []byte("bad json"), 0600)
+	os.WriteFile(s.Config.path(), []byte("bad json"), 0600)
 	os.MkdirAll(filepath.Dir(s.Config.Target), 0700)
 	os.WriteFile(s.Config.Target, []byte("untouched"), 0600)
 	broken, err := Open(s.Config)
