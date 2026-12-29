@@ -104,3 +104,56 @@ func TestMigrationConflictsPreserveOldDataAndLinks(t *testing.T) {
 		})
 	}
 }
+
+func TestCurrentLinkDisambiguatesFormerSeparators(t *testing.T) {
+	for _, name := range []string{"a_@_b", "a___b"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			cfg := Config{Root: filepath.Join(dir, "skills"), EnabledDir: filepath.Join(dir, "enabled"), Tmp: filepath.Join(dir, "tmp"), DBPath: filepath.Join(dir, "index.db"), Installer: twoSkills()}
+			target := filepath.Join(cfg.Root, name, "tdd")
+			for _, path := range []string{target, cfg.EnabledDir} {
+				if err := os.MkdirAll(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(target, "SKILL.md"), []byte("mine"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(cfg.EnabledDir, "vam@"+name+"@tdd")
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				l, err := New(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := l.Catalog()
+				if err := l.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if len(got.Sources) != 1 || got.Sources[0].Name != name || !got.Sources[0].Skills[0].Enabled {
+					t.Fatalf("current source was reinterpreted: %+v", got)
+				}
+			}
+		})
+	}
+}
+
+func TestAmbiguousLinkFormatsPreserveBothEntries(t *testing.T) {
+	cfg := legacyConfig(t, "_@_")
+	target := filepath.Join(cfg.Root, "a_@_b", "tdd")
+	current := filepath.Join(cfg.EnabledDir, "vam@a_@_b@tdd")
+	if err := os.Symlink(target, current); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := New(cfg); err == nil {
+		l.Close()
+		t.Fatal("conflicting identities accepted")
+	}
+	for _, link := range []string{current, filepath.Join(cfg.EnabledDir, "vam_@_a_@_b_@_tdd")} {
+		if got, err := os.ReadFile(filepath.Join(link, "SKILL.md")); err != nil || string(got) != "original" {
+			t.Fatalf("changed %s: %q, %v", link, got, err)
+		}
+	}
+}

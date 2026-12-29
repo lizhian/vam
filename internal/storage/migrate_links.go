@@ -107,14 +107,14 @@ type migratedLink struct {
 // MigrateSource upgrades one global source and both previous link formats.
 // Preflight the entire source, create new links, rename, then remove old links.
 func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
-	name, err := migratedName(old)
-	if err != nil {
-		return err
-	}
 	for _, skill := range skills {
 		if !domain.ValidSkillName(skill.Name) {
 			return fmt.Errorf("技能 %q 不可用：@ 为保留分隔符", skill.Name)
 		}
+	}
+	name, err := l.migratedName(old, skills)
+	if err != nil {
+		return err
 	}
 
 	final := filepath.Join(l.root, name)
@@ -181,23 +181,37 @@ func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
 	return nil
 }
 
-func migratedName(old string) (string, error) {
-	name := old
-	if !strings.Contains(old, "@") || strings.Contains(old, legacySeparator) {
-		for _, sep := range legacySeparators {
-			if !strings.Contains(old, sep) {
-				continue
-			}
-			repo := strings.ReplaceAll(old, sep, "/")
-			if !domain.ValidRepo(repo) {
-				return "", fmt.Errorf("来源 %q 无法迁移：无法还原仓库名", old)
-			}
-			name = domain.SafeName(repo)
-			break
+func (l SkillLinks) migratedName(old string, skills []domain.Skill) (string, error) {
+	for _, sep := range legacySeparators {
+		if !strings.Contains(old, sep) || (sep != legacySeparator && strings.Contains(old, "@")) {
+			continue
 		}
+		// a_@_b can also mean a_/_b today, and a___b can be a local
+		// name. Exact links are stronger evidence than the spelling.
+		if l.dir != "" && domain.ValidSourceName(old) && l.hasLink(old, "@", skills) {
+			if l.hasLink(old, sep, skills) {
+				return "", fmt.Errorf("来源 %q 同时存在新旧格式链接，无法确定名称", old)
+			}
+			return old, nil
+		}
+		repo := strings.ReplaceAll(old, sep, "/")
+		if !domain.ValidRepo(repo) {
+			return "", fmt.Errorf("来源 %q 无法迁移：无法还原仓库名", old)
+		}
+		return domain.SafeName(repo), nil
 	}
-	if !domain.ValidSourceName(name) {
+	if !domain.ValidSourceName(old) {
 		return "", fmt.Errorf("来源 %q 不可用：@ 为保留分隔符", old)
 	}
-	return name, nil
+	return old, nil
+}
+
+func (l SkillLinks) hasLink(source, sep string, skills []domain.Skill) bool {
+	for _, skill := range skills {
+		link := filepath.Join(l.dir, linkName(source, skill.Name, sep))
+		if ownsLink(link, filepath.Join(l.root, source, skill.Name)) {
+			return true
+		}
+	}
+	return false
 }
