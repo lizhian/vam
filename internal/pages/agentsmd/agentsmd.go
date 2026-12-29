@@ -351,7 +351,9 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 	}
 	ui.Column(f).Grow(1).FillWidth().Background(theme.Background).PadSides(8, 12, 12, 12).Children(func() {
 		if p.store.Data.Paused || p.errorText != "" || !p.upToDate {
-			ui.Row(f).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+			// This status row occupies the title bar in place of the editor toolbar.
+			_, trailing := f.TitlebarInsets()
+			ui.Row(f).FillWidth().PadRight(trailing).Items(ui.Center).Gap(8).Children(func() {
 				status := "等待重新生成"
 				if p.store.Data.Paused {
 					status = "外部修改 · 已暂停生成"

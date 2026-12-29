@@ -13,6 +13,7 @@ import (
 
 	"github.com/lizhian/vam/internal/domain"
 	"github.com/lizhian/vam/internal/instructions"
+	"github.com/lizhian/vam/internal/kit"
 	"github.com/lizhian/vam/internal/library"
 	"github.com/lizhian/vam/internal/projects"
 	"github.com/lizhian/vam/internal/settings"
@@ -474,7 +475,7 @@ func TestIdleAutoCloseRespectsAgentsMDCloseRequest(t *testing.T) {
 		}
 		defer driver.Close()
 
-		// Create a snippet, then make the target AGENTS.md directory unwriteable so flush fails.
+		// Create a snippet before simulating a failed save.
 		clickLabel(t, driver, "AGENTS.md")
 		clickLabel(t, driver, "新建片段")
 		clickLabel(t, driver, "名称")
@@ -483,16 +484,18 @@ func TestIdleAutoCloseRespectsAgentsMDCloseRequest(t *testing.T) {
 		}
 		clickLabel(t, driver, "保存")
 
-		// Edit body to mark draft dirty, then corrupt library dir permissions so Save fails on flush.
+		// Force the atomic rename to fail even when the test runs as root.
 		clickLabel(t, driver, "Markdown 源码")
 		if err := driver.Type("unsaved edit"); err != nil {
 			t.Fatal(err)
 		}
-		agentsDir := filepath.Join(root, "agentsmd")
-		if err := os.Chmod(agentsDir, 0o500); err != nil {
+		snapshot := filepath.Join(root, "agentsmd", "library.json")
+		if err := os.Rename(snapshot, snapshot+".saved"); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = os.Chmod(agentsDir, 0o700) })
+		if err := os.Mkdir(snapshot, 0700); err != nil {
+			t.Fatal(err)
+		}
 
 		// Switch to settings page, then fire idle timeout.
 		window.current = len(window.nav.Items)
@@ -634,6 +637,11 @@ func TestIdleDoesNotDismissAnInstructionDecision(t *testing.T) {
 			}
 			defer d.Close()
 			clickLabel(t, d, page)
+			button := hitBounds(t, d, action)
+			_, trailing := w.view.View.Frame.Surface.TitlebarInsets()
+			if button.Y < kit.Titlebar && button.X+button.Width > d.Frame().Width-trailing {
+				t.Fatalf("%s overlaps window controls: %+v, reserved width %v", action, button, trailing)
+			}
 			clickLabel(t, d, action)
 			hitByLabel(t, d, discard)
 			sched.fireLatest(t)
