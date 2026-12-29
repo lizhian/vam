@@ -83,12 +83,11 @@ func migrate(db *sql.DB) error {
 }
 
 // A failed rebuild invalidates the old rows, but leaves expiration data usable.
+// Call during startup or with catalogMu held.
 func (l *Library) rebuild() {
 	if l.db == nil {
 		return
 	}
-	l.catalogMu.Lock()
-	defer l.catalogMu.Unlock()
 	catalog := l.scan("")
 	err := catalog.Err
 	if err == nil {

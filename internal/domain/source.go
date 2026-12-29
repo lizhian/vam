@@ -30,6 +30,25 @@ type Source struct {
 	Skills      []Skill
 }
 
+// NewRemoteSource compares normalized identities, including legacy URL
+// directories. Keep the exact URL for updates and use shorthand for GitHub.
+func NewRemoteSource(input string, installed []Source) (Source, error) {
+	identity, err := NormalizeSource(input)
+	if err != nil {
+		return Source{}, err
+	}
+	address := strings.TrimSpace(input)
+	if ValidRepo(identity) {
+		address = identity
+	}
+	for _, source := range installed {
+		if existing, err := NormalizeSource(source.Repo); err == nil && existing == identity {
+			return Source{}, fmt.Errorf("%w: %s", ErrAlreadyInstalled, address)
+		}
+	}
+	return Source{Name: SafeName(address), Repo: address}, nil
+}
+
 // Label is what the tree shows: the repository, or the folder's own name for a
 // source that has no repository.
 func (s Source) Label() string {

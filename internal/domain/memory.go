@@ -50,20 +50,16 @@ func (m *Memory) CanEnable(source, skill string) error { return ErrLibraryUnavai
 // Install records the repository as a source, naming its directory the way the
 // library would. Nothing is downloaded: this is the fake.
 func (m *Memory) Install(ctx context.Context, repo string, progress func(Progress)) error {
-	normalized, err := NormalizeSource(repo)
+	m.mu.Lock()
+	source, err := NewRemoteSource(repo, m.sources)
+	if err == nil {
+		source.InstalledAt = time.Now()
+		m.sources = append(m.sources, source)
+	}
+	m.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	m.mu.Lock()
-	repo = normalized
-	for _, source := range m.sources {
-		if identity, err := NormalizeSource(source.Repo); err == nil && identity == normalized {
-			m.mu.Unlock()
-			return ErrAlreadyInstalled
-		}
-	}
-	m.sources = append(m.sources, Source{Name: SafeName(repo), Repo: repo, InstalledAt: time.Now()})
-	m.mu.Unlock()
 	if progress != nil {
 		progress(ProgressDone)
 	}

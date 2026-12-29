@@ -240,3 +240,41 @@ func TestNewClearsTheLeftoversOfASwap(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallAndUpdateStopBeforeCommitOnCancellation(t *testing.T) {
+	for _, op := range []string{"install", "update"} {
+		t.Run(op, func(t *testing.T) {
+			l := newLibrary(t, twoSkills())
+			if op == "update" {
+				if err := l.Install(t.Context(), "a/b", nil); err != nil {
+					t.Fatal(err)
+				}
+				l.config.Installer = fakeInstaller{skills: []fakeSkill{{Name: "other", Files: map[string]string{"SKILL.md": "new"}}}}
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var stages []domain.Progress
+			report := func(stage domain.Progress) {
+				stages = append(stages, stage)
+				if stage == domain.ProgressMigrating {
+					cancel()
+				}
+			}
+			var err error
+			if op == "install" {
+				err = l.Install(ctx, "a/b", report)
+			} else {
+				err = l.UpdateSource(ctx, "a@b", func(p domain.UpdateProgress) { report(p.Stage) }).Err
+			}
+			if !errors.Is(err, context.Canceled) || !slices.Equal(stages, []domain.Progress{domain.ProgressPreparing, domain.ProgressMigrating}) {
+				t.Errorf("published after cancellation: %v, %v", stages, err)
+			}
+			if got := l.Catalog().Sources; op == "install" && len(got) != 0 || op == "update" && (len(got) != 1 || !slices.Equal(names(got[0]), []string{"code-review", "tdd"})) {
+				t.Errorf("cancellation changed installed sources: %+v", got)
+			}
+			if entries, err := os.ReadDir(l.config.Tmp); err != nil || len(entries) != 0 {
+				t.Fatalf("temporary entries: %v, %v", entries, err)
+			}
+		})
+	}
+}

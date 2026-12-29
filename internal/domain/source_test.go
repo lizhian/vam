@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -108,5 +109,19 @@ func TestReadableURLNames(t *testing.T) {
 	}
 	if SafeName("https://archify.si/a/b") == SafeName("https://archify.si/a-b") {
 		t.Fatal("cleaned paths collided")
+	}
+}
+
+func TestNewRemoteSourcePreservesAddressButComparesIdentity(t *testing.T) {
+	s, err := NewRemoteSource("  HTTPS://EXAMPLE.COM/  ", nil)
+	if err != nil || s.Name != "example.com" || s.Repo != "HTTPS://EXAMPLE.COM/" {
+		t.Fatalf("URL source = %+v, %v", s, err)
+	}
+	if _, err := NewRemoteSource("https://example.com", []Source{s}); !errors.Is(err, ErrAlreadyInstalled) {
+		t.Fatalf("accepted equivalent URL: %v", err)
+	}
+	repo, err := NewRemoteSource("https://github.com/a/b.git", nil)
+	if err != nil || repo.Name != "a@b" || repo.Repo != "a/b" {
+		t.Fatalf("GitHub source = %+v, %v", repo, err)
 	}
 }

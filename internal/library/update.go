@@ -56,52 +56,24 @@ func (l *Library) UpdateSource(ctx context.Context, name string, progress func(d
 }
 
 func (l *Library) update(ctx context.Context, source domain.Source, done, total int, progress func(domain.UpdateProgress)) domain.UpdateResult {
-	if err := ctx.Err(); err != nil {
-		return domain.UpdateResult{Source: source.Repo, Err: err}
-	}
 	report := func(stage domain.Progress) {
 		if progress != nil {
 			progress(domain.UpdateProgress{Source: source.Repo, Done: done, Total: total, Stage: stage})
 		}
 	}
-	report(domain.ProgressPreparing)
-	return domain.UpdateResult{Source: source.Repo, Err: l.replace(ctx, source, report)}
+	err := l.fetch(ctx, source.Repo, report, func(stage string) error {
+		return l.replace(stage, source.Name)
+	})
+	if err == nil {
+		if pruneErr := l.pruneEnabled(source); pruneErr != nil {
+			err = fmt.Errorf("技能已更新，清理已移除技能的软链失败: %w", pruneErr)
+		}
+	}
+	return domain.UpdateResult{Source: source.Repo, Err: err}
 }
 
-// replace fetches a source again and swaps its folder for what came back.
-func (l *Library) replace(ctx context.Context, source domain.Source, progress func(domain.Progress)) error {
-	final := filepath.Join(l.config.Root, source.Name)
-	temp, err := os.MkdirTemp(l.config.Tmp, "update-")
-	if err != nil {
-		return fmt.Errorf("创建临时目录失败: %w", err)
-	}
-	defer os.RemoveAll(temp)
-
-	prepared, err := l.config.Installer.Prepare(ctx, source.Repo, temp)
-	if err != nil {
-		return err
-	}
-	if len(prepared) == 0 {
-		return domain.ErrNoSkills
-	}
-	stage, err := os.MkdirTemp(l.config.Root, ".update-")
-	if err != nil {
-		return fmt.Errorf("创建暂存目录失败: %w", err)
-	}
-	defer os.RemoveAll(stage)
-	if err := stageSkills(prepared, stage); err != nil {
-		return err
-	}
-	if err := writeSourceAddress(stage, source.Repo); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if progress != nil {
-		progress(domain.ProgressMigrating)
-	}
-
+func (l *Library) replace(stage, name string) error {
+	final := filepath.Join(l.config.Root, name)
 	// The old folder is moved aside rather than removed, so a swap that fails
 	// half way can put back exactly what was there.
 	previous, err := os.MkdirTemp(l.config.Root, ".previous-")
@@ -120,17 +92,8 @@ func (l *Library) replace(ctx context.Context, source domain.Source, progress fu
 		}
 		return fmt.Errorf("写入新版本失败: %w", err)
 	}
-	// What is on disk is what the application reads; a failed rebuild costs a
-	// slower listing, not the update.
-	l.rebuild()
 	if err := os.RemoveAll(previous); err != nil {
 		log.Printf("library: 删除旧版本失败: %v", err)
-	}
-	if progress != nil {
-		progress(domain.ProgressDone)
-	}
-	if err := l.pruneEnabled(source); err != nil {
-		return fmt.Errorf("技能已更新，清理已移除技能的软链失败: %w", err)
 	}
 	return nil
 }

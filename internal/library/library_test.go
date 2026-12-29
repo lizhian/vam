@@ -501,3 +501,21 @@ func TestDocumentRefusesALinkThatLeavesTheSkill(t *testing.T) {
 		t.Fatalf("a link out of the skill was followed: %v", err)
 	}
 }
+
+func TestInstallRechecksDestinationAfterFetch(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	dst := filepath.Join(l.config.Root, "a@b")
+	err := l.Install(t.Context(), "a/b", func(stage domain.Progress) {
+		if stage == domain.ProgressMigrating {
+			if err := os.Mkdir(dst, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	if err == nil {
+		t.Fatal("replaced a directory created during fetch")
+	}
+	if entries, err := os.ReadDir(dst); err != nil || len(entries) != 0 {
+		t.Fatalf("new local directory was modified: %v, %v", entries, err)
+	}
+}

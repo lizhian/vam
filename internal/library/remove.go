@@ -14,15 +14,18 @@ func (l *Library) Remove(name string) error {
 	if err != nil {
 		return err
 	}
+	l.catalogMu.Lock()
+	defer l.catalogMu.Unlock()
 	for _, skill := range selected.Skills {
 		if err := l.links.RemoveIfOwned(name, skill.Name); err != nil {
 			return err
 		}
 	}
-	if err := os.RemoveAll(filepath.Join(l.config.Root, name)); err != nil {
+	err = os.RemoveAll(filepath.Join(l.config.Root, name))
+	l.rebuild()
+	if err != nil {
 		return err
 	}
-	l.rebuild()
 	if l.db != nil {
 		if _, err := l.db.Exec(`DELETE FROM expired_skills WHERE source=?`, name); err != nil {
 			return fmt.Errorf("来源已删除，清理过期标记失败: %w", err)
