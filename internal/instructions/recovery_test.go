@@ -151,3 +151,35 @@ func TestResolutionCannotClaimAnUninitializedFile(t *testing.T) {
 		t.Errorf("wrote an unclaimed target: %v", err)
 	}
 }
+
+func TestProjectGenerationNeverRecreatesAnOfflineRoot(t *testing.T) {
+	s := fixture(t)
+	s.Config.RequireTargetDir = true
+	dir := filepath.Dir(s.Config.Target)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	observed, err := s.Observe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClaimConfirmed(observed); err != nil {
+		t.Fatal(err)
+	}
+	s.Data.Enable(s.Data.Add("shared", "body"), true)
+	if err := os.Rename(dir, dir+"-offline"); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := s.SaveAndGenerate(); !saved || !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("saved=%v, err=%v", saved, err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("recreated the project")
+	}
+	if err := os.Rename(dir+"-offline", dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveAndGenerate(); err != nil || output(t, s) != "body\n" {
+		t.Fatal("retry failed", err)
+	}
+}

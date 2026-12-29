@@ -298,3 +298,60 @@ func TestSyncDistinguishesMissingSharedLibraryFromSavedEmptyLibrary(t *testing.T
 		t.Errorf("saved deletion not applied: %q, %v", got, err)
 	}
 }
+
+func TestEquivalentProjectPathsShareChoicesAndOutputIdentity(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "project")
+	alias := path + string(filepath.Separator) + "."
+	cfg := projects.Config{Root: filepath.Join(root, "data"), Instructions: instructions.Config{Root: filepath.Join(root, "shared")}}
+	put(t, filepath.Join(path, "AGENTS.md"), "mine")
+	lib, err := instructions.Open(cfg.Instructions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := lib.Data.Add("rule", "additional")
+	if err := lib.Save(); err != nil {
+		t.Fatal(err)
+	}
+	m, err := projects.Open(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observed, err := m.Observe(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.TakeoverSnippet(alias, observed, id); err != nil {
+		t.Fatal(err)
+	}
+	if m.Summary(path).Snippets != 1 {
+		t.Error("selection stored under a second key")
+	}
+	m, err = projects.Open(cfg, nil)
+	if err != nil {
+		t.Fatal("saved an unreadable project configuration", err)
+	}
+	for _, p := range []string{path, alias} {
+		v, err := m.View(p)
+		if err != nil || !v.Initialized || len(v.Snippets) != 1 || !v.Snippets[0].Selected {
+			t.Fatalf("wrong view for %s: %+v, %v", p, v, err)
+		}
+	}
+	if err := m.SetSnippet(alias, id, false); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(path, "AGENTS.md"), "external")
+	if err := m.Retry(path).Instructions; err == nil {
+		t.Fatal("missed external edit")
+	}
+	observed, err = m.Observe(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Resolve(alias, observed, true); err != nil {
+		t.Fatal(err)
+	}
+	if outputs, err := os.ReadDir(filepath.Join(cfg.Root, "outputs")); err != nil || len(outputs) != 1 {
+		t.Fatal("output split across different identities", outputs, err)
+	}
+}

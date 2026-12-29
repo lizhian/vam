@@ -12,7 +12,13 @@ func WriteFileAtomic(path string, data []byte) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".vam-*")
+	return WriteFileAtomicInDir(path, data)
+}
+
+// WriteFileAtomicInDir never creates a missing directory. The parent of a
+// project output can disappear between confirmation and the final write.
+func WriteFileAtomicInDir(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".vam-*")
 	if err != nil {
 		return err
 	}

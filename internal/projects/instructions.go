@@ -18,7 +18,11 @@ var ErrTakeover = errors.New("需要确认接管项目 AGENTS.md")
 
 func (m *Manager) output(path string) (*instructions.Store, error) {
 	key := fmt.Sprintf("%x", sha256.Sum256([]byte(path)))
-	return instructions.Open(instructions.Config{Root: filepath.Join(m.config.Root, "outputs", key), Target: filepath.Join(path, "AGENTS.md")})
+	return instructions.Open(instructions.Config{
+		Root:             filepath.Join(m.config.Root, "outputs", key),
+		Target:           filepath.Join(path, "AGENTS.md"),
+		RequireTargetDir: true,
+	})
 }
 
 // Project generation consumes saved data only. A missing file is normal
@@ -95,6 +99,7 @@ func (m *Manager) instructionView(path string, v *View) error {
 }
 
 func (m *Manager) Observe(path string) (instructions.Observation, error) {
+	path = filepath.Clean(path)
 	if err := existing(path); err != nil {
 		return instructions.Observation{}, err
 	}
@@ -129,6 +134,7 @@ func (m *Manager) TakeoverSnippet(path string, observed instructions.Observation
 }
 
 func (m *Manager) takeover(path string, observed instructions.Observation, id string) error {
+	path = filepath.Clean(path)
 	shared := m.shared()
 	out, err := m.writableOutput(path, shared)
 	if err != nil {
@@ -158,6 +164,7 @@ func (m *Manager) takeover(path string, observed instructions.Observation, id st
 }
 
 func (m *Manager) SetSnippet(path, id string, on bool) error {
+	path = filepath.Clean(path)
 	shared := m.shared()
 	out, err := m.writableOutput(path, shared)
 	if err != nil {
@@ -234,6 +241,7 @@ func (m *Manager) compose(path string, out *instructions.Store, shared sharedLib
 }
 
 func (m *Manager) Resolve(path string, observed instructions.Observation, keep bool) error {
+	path = filepath.Clean(path)
 	shared := m.shared()
 	out, err := m.writableOutput(path, shared)
 	if err != nil {

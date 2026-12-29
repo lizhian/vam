@@ -110,6 +110,7 @@ func (m *Manager) Summary(path string) ProjectSummary {
 }
 
 func (m *Manager) View(path string) (View, error) {
+	path = filepath.Clean(path)
 	var v View
 	links := storage.ProjectLinks(m.config.Skills, path)
 	selected := map[SkillRef]bool{}

@@ -26,7 +26,10 @@ type Observation struct {
 	Missing bool
 }
 
-type Config struct{ Root, Target string }
+type Config struct {
+	Root, Target     string
+	RequireTargetDir bool // Project roots are owned by the user.
+}
 
 type Store struct {
 	Config Config
@@ -229,7 +232,11 @@ func (s *Store) generateSaved() error {
 	if check.Digest != current.Digest {
 		return s.conflict()
 	}
-	if err = storage.WriteFileAtomic(s.Config.Target, body); err != nil {
+	write := storage.WriteFileAtomic
+	if s.Config.RequireTargetDir {
+		write = storage.WriteFileAtomicInDir
+	}
+	if err = write(s.Config.Target, body); err != nil {
 		return err
 	}
 	s.Data.Baseline = next
