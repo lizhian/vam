@@ -288,3 +288,43 @@ func TestLegacyMigrationPreservesActualEnabledState(t *testing.T) {
 		})
 	}
 }
+
+func TestPreparedLegacyRenameCanResumeWithoutOverwritingEvidence(t *testing.T) {
+	for _, kind := range []string{"prepared", "conflict"} {
+		t.Run(kind, func(t *testing.T) {
+			l := newLibrary(t, twoSkills())
+			if err := l.Close(); err != nil {
+				t.Fatal(err)
+			}
+			old := filepath.Join(l.config.Root, "a__@__b")
+			newDir := filepath.Join(l.config.Root, "a_@_b")
+			if err := os.MkdirAll(filepath.Join(old, "tdd"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(old, "tdd", "SKILL.md"), []byte("legacy"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			data := `{"previousName":"a__@__b"}`
+			if kind == "conflict" {
+				data = `{"previousName":"other__@__repo"}`
+			}
+			if err := os.WriteFile(filepath.Join(old, ".source.json"), []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := New(l.config)
+			if reopened != nil {
+				defer reopened.Close()
+			}
+			if (err != nil) != (kind == "conflict") {
+				t.Fatalf("unexpected migration result: %v", err)
+			}
+			expected := newDir
+			if kind == "conflict" {
+				expected = old
+			}
+			if b, err := os.ReadFile(filepath.Join(expected, ".source.json")); err != nil || string(b) != data {
+				t.Fatalf("changed evidence: %q %v", b, err)
+			}
+		})
+	}
+}

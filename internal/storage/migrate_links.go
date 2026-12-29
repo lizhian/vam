@@ -175,6 +175,10 @@ func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
 		link.created = true
 	}
 	if old != name {
+		if err := recordRename(l.root, old, name); err != nil {
+			rollback()
+			return err
+		}
 		if err := os.Rename(filepath.Join(l.root, old), final); err != nil {
 			rollback()
 			return err
@@ -252,11 +256,17 @@ func (l SkillLinks) planLinkMigration(old, name string, skills []domain.Skill) (
 	return links, nil
 }
 
-func (l SkillLinks) migratedName(old string, skills []domain.Skill) (string, error) {
+func legacySource(name string) (separator, repo string) {
 	for _, sep := range legacySeparators {
-		if !strings.Contains(old, sep) || (sep != legacySeparator && strings.Contains(old, "@")) {
-			continue
+		if strings.Contains(name, sep) && (sep == legacySeparator || !strings.Contains(name, "@")) {
+			return sep, strings.ReplaceAll(name, sep, "/")
 		}
+	}
+	return "", ""
+}
+
+func (l SkillLinks) migratedName(old string, skills []domain.Skill) (string, error) {
+	if sep, repo := legacySource(old); sep != "" {
 		// a_@_b can also mean a_/_b today, and a___b can be a local
 		// name. Exact links are stronger evidence than the spelling.
 		current, err := l.hasLink(old, "@", skills)
@@ -267,6 +277,10 @@ func (l SkillLinks) migratedName(old string, skills []domain.Skill) (string, err
 			_, err := readAddressFile(filepath.Join(l.root, old))
 			if err == nil {
 				current = true
+			} else if errors.Is(err, errRenamePrepared) {
+				if current {
+					return "", fmt.Errorf("已准备改名的来源 %s 出现当前格式链接", old)
+				}
 			} else if !os.IsNotExist(err) {
 				return "", err
 			}
@@ -281,7 +295,6 @@ func (l SkillLinks) migratedName(old string, skills []domain.Skill) (string, err
 			}
 			return old, nil
 		}
-		repo := strings.ReplaceAll(old, sep, "/")
 		if !domain.ValidRepo(repo) {
 			return "", fmt.Errorf("来源 %q 无法迁移：无法还原仓库名", old)
 		}

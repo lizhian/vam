@@ -2,6 +2,7 @@ package storage
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,8 +14,26 @@ import (
 
 const sourceMetadata = ".source.json"
 
-type sourceAddress struct {
-	Address string `json:"address"`
+type addressRecord struct {
+	Address      string `json:"address,omitempty"`
+	PreviousName string `json:"previousName,omitempty"`
+}
+
+// When a legacy spelling decodes to another legacy-looking name, retain
+// the actual former directory name. It proves the layout conversion only.
+var errRenamePrepared = errors.New("来源目录正在迁移")
+
+func recordRename(root, old, name string) error {
+	if !strings.Contains(name, legacySeparator) {
+		return nil
+	}
+	dir := filepath.Join(root, old)
+	if _, err := readAddressFile(dir); errors.Is(err, errRenamePrepared) {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("已有来源地址文件，保留原内容：%s", dir)
+	}
+	return writeAddressFile(dir, addressRecord{PreviousName: old})
 }
 
 // RecordSourceAddress keeps the address only when the directory name
@@ -32,7 +51,11 @@ func RecordSourceAddress(dir, address string) error {
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("无法确认来源地址，保留原内容 %s：%w", dir, err)
 	}
-	data, err := json.Marshal(sourceAddress{Address: address})
+	return writeAddressFile(dir, addressRecord{Address: address})
+}
+
+func writeAddressFile(dir string, record addressRecord) error {
+	data, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}
@@ -73,12 +96,25 @@ func readAddressFile(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var metadata sourceAddress
+	var metadata addressRecord
 	if err := json.Unmarshal(data, &metadata); err != nil {
 		return "", err
 	}
-	address := metadata.Address
 	name := filepath.Base(dir)
+	if old := metadata.PreviousName; old != "" {
+		_, repo := legacySource(old)
+		if metadata.Address != "" || !domain.ValidRepo(repo) || !strings.Contains(domain.SafeName(repo), legacySeparator) {
+			return "", fmt.Errorf("无法确认来源的旧目录名")
+		}
+		if old == name {
+			return "", errRenamePrepared
+		}
+		if domain.SafeName(repo) != name {
+			return "", fmt.Errorf("旧目录名与当前位置不匹配")
+		}
+		return repo, nil
+	}
+	address := metadata.Address
 	if !domain.ValidInstallSource(address) || !domain.MatchesSourceName(name, address) {
 		return "", fmt.Errorf("地址与来源目录不匹配")
 	}

@@ -3,6 +3,7 @@ package library
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -337,13 +338,33 @@ func TestGuessedLegacyNameIsNotRecordedAsVerified(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
 	legacy := filepath.Join(cfg.Root, "a_@_b")
-	if b, err := os.ReadFile(filepath.Join(legacy, "tdd", domain.SkillFile)); err != nil || string(b) != "mine" {
-		t.Fatalf("legacy content: %q %v", b, err)
+	if err := l.SetExpired("a_@_b", "tdd", true); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Lstat(filepath.Join(legacy, ".source.json")); !os.IsNotExist(err) {
-		t.Fatal("persisted a guess as a verified address", err)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		l, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := l.Catalog()
+		if err := l.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if got.Err != nil || len(got.Sources) != 1 || got.Sources[0].Repo != "a_/_b" || len(got.Sources[0].Skills) != 1 || !got.Sources[0].Skills[0].Expired {
+			t.Fatalf("reinterpreted the legacy name or lost expiration: %+v", got)
+		}
+		if b, err := os.ReadFile(filepath.Join(legacy, "tdd", domain.SkillFile)); err != nil || string(b) != "mine" {
+			t.Fatalf("legacy content: %q %v", b, err)
+		}
+		b, err := os.ReadFile(filepath.Join(legacy, ".source.json"))
+		var metadata map[string]string
+		if err != nil || json.Unmarshal(b, &metadata) != nil || metadata["address"] != "" || metadata["previousName"] != "a__@__b" {
+			t.Fatalf("only the prior on-disk spelling can be recorded: %s %v", b, err)
+		}
 	}
 }
 
