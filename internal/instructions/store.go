@@ -1,6 +1,7 @@
 package instructions
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,7 +14,10 @@ import (
 	"github.com/lizhian/vam/internal/storage"
 )
 
-var ErrConflict = errors.New("AGENTS.md 已被外部修改，生成已暂停")
+var (
+	ErrConflict   = errors.New("AGENTS.md 已被外部修改，生成已暂停")
+	errNotClaimed = errors.New("尚未接管输出文件")
+)
 
 // Observation binds a resolution choice to the exact external version shown.
 type Observation struct {
@@ -21,12 +25,15 @@ type Observation struct {
 	Body    []byte
 	Missing bool
 }
+
 type Config struct{ Root, Target string }
+
 type Store struct {
 	Config Config
 	Data   Snapshot
 	loaded bool
 }
+
 type View struct {
 	Hidden      bool    `json:"hidden,omitempty"`
 	EditorSplit float32 `json:"editor_split,omitempty"`
@@ -38,9 +45,10 @@ type View struct {
 // Open only reads. First-use initialization is explicit, so navigation and tests
 // never claim a user's target merely by constructing a window.
 func Open(config Config) (*Store, error) {
-	s := &Store{Config: config, Data: Snapshot{Version: 2}}
+	s := &Store{Config: config}
 	b, err := os.ReadFile(s.path())
 	if errors.Is(err, os.ErrNotExist) {
+		s.Data.Version = snapshotVersion
 		s.loaded = true
 		return s, nil
 	}
@@ -61,7 +69,9 @@ func Open(config Config) (*Store, error) {
 	s.loaded = true
 	return s, nil
 }
+
 func (s *Store) path() string { return filepath.Join(s.Config.Root, "library.json") }
+
 func (s *Store) Save() error {
 	if !s.loaded {
 		return errors.New("指令库未成功读取，禁止覆盖")
@@ -73,9 +83,23 @@ func (s *Store) Save() error {
 	if err != nil {
 		return err
 	}
+	// Checking the actual bytes keeps no second mutable copy and still
+	// repairs a deleted snapshot before any output is written.
+	current, err := os.ReadFile(s.path())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if bytes.Equal(current, b) {
+		return nil
+	}
 	return storage.WriteFileAtomic(s.path(), b)
 }
-func digest(b []byte) string { v := sha256.Sum256(b); return hex.EncodeToString(v[:]) }
+
+func digest(b []byte) string {
+	v := sha256.Sum256(b)
+	return hex.EncodeToString(v[:])
+}
+
 func (s *Store) Observe() (Observation, error) {
 	b, err := os.ReadFile(s.Config.Target)
 	if errors.Is(err, os.ErrNotExist) {
@@ -86,31 +110,57 @@ func (s *Store) Observe() (Observation, error) {
 	}
 	return Observation{Digest: digest(b), Body: b}, nil
 }
+
+// Initialize claims a global target on first use and resumes any pending
+// generation. Project callers must use their confirmed observation instead.
 func (s *Store) Initialize() error {
+	if s.Data.Initialized {
+		_, err := s.SaveAndGenerate()
+		return err
+	}
+	if err := s.claim(nil); err != nil {
+		return err
+	}
+	return s.generateSaved()
+}
+
+// ClaimConfirmed saves the original project content without generating an
+// intermediate file before the selected shared snippets have been appended.
+func (s *Store) ClaimConfirmed(confirmed Observation) error {
+	if s.Data.Initialized {
+		return nil
+	}
+	return s.claim(&confirmed)
+}
+
+func (s *Store) claim(confirmed *Observation) error {
 	if !s.loaded {
 		return errors.New("指令库读取失败")
 	}
-	if !s.Data.Initialized {
-		o, err := s.Observe()
-		if err != nil {
-			return err
-		}
-		if len(o.Body) > 0 {
-			if !utf8.Valid(o.Body) {
-				return errors.New("已有 AGENTS.md 必须为 UTF-8，未接管")
-			}
-			id := s.Data.Add("原有指令", string(o.Body))
-			s.Data.Snippet(id).Enabled = true
-		}
-		s.Data.Initialized = true
-		s.Data.Baseline = o.Digest
-		if err = s.Save(); err != nil {
-			s.Data = Snapshot{Version: 2}
-			return err
-		}
+	current, err := s.Observe()
+	if err != nil {
+		return err
 	}
-	return s.Generate()
+	if confirmed != nil && current.Digest != confirmed.Digest {
+		return ErrConflict
+	}
+	if !utf8.Valid(current.Body) {
+		return errors.New("已有 AGENTS.md 必须为 UTF-8，未接管")
+	}
+	before := s.Data
+	if len(current.Body) > 0 {
+		id := s.Data.Add("原有指令", string(current.Body))
+		s.Data.Enable(id, true)
+	}
+	s.Data.Initialized = true
+	s.Data.Baseline = current.Digest
+	if err := s.Save(); err != nil {
+		s.Data = before
+		return err
+	}
+	return nil
 }
+
 func (s *Store) conflict() error {
 	s.Data.Paused = true
 	if err := s.Save(); err != nil {
@@ -118,13 +168,20 @@ func (s *Store) conflict() error {
 	}
 	return ErrConflict
 }
-func (s *Store) Generate() error {
-	if !s.Data.Initialized {
-		return errors.New("尚未接管输出文件")
-	}
+
+// SaveAndGenerate distinguishes failure to persist a draft from failure to
+// generate the derived file. Projects can use the saved source in the latter case.
+func (s *Store) SaveAndGenerate() (saved bool, err error) {
 	if err := s.Save(); err != nil {
-		return err
+		return false, err
 	}
+	if !s.Data.Initialized {
+		return true, errNotClaimed
+	}
+	return true, s.generateSaved()
+}
+
+func (s *Store) generateSaved() error {
 	current, err := s.Observe()
 	if err != nil {
 		return err
@@ -146,6 +203,9 @@ func (s *Store) Generate() error {
 	body := []byte(s.Data.Merge())
 	next := digest(body)
 	if current.Digest == next {
+		if s.Data.Pending == "" {
+			return nil
+		}
 		s.Data.Pending = ""
 		return s.Save()
 	}
@@ -167,7 +227,11 @@ func (s *Store) Generate() error {
 	s.Data.Pending = ""
 	return s.Save()
 }
+
 func (s *Store) Resolve(observed Observation, keep bool) error {
+	if !s.Data.Initialized {
+		return errNotClaimed
+	}
 	now, err := s.Observe()
 	if err != nil {
 		return err
@@ -175,6 +239,7 @@ func (s *Store) Resolve(observed Observation, keep bool) error {
 	if now.Digest != observed.Digest {
 		return s.conflict()
 	}
+	before := s.Data
 	if keep && !now.Missing {
 		if !utf8.Valid(now.Body) {
 			return errors.New("外部 AGENTS.md 必须为 UTF-8，未导入")
@@ -185,11 +250,12 @@ func (s *Store) Resolve(observed Observation, keep bool) error {
 	s.Data.Pending = ""
 	s.Data.Paused = false
 	if err = s.Save(); err != nil {
-		s.Data.Paused = true
+		s.Data = before
 		return err
 	}
-	return s.Generate()
+	return s.generateSaved()
 }
+
 func (s *Store) LoadView() View {
 	v := View{Mode: "source", Width: 244}
 	b, err := os.ReadFile(filepath.Join(s.Config.Root, "view.json"))
@@ -204,6 +270,7 @@ func (s *Store) LoadView() View {
 	}
 	return v
 }
+
 func (s *Store) SaveView(v View) error {
 	b, err := json.Marshal(v)
 	if err != nil {

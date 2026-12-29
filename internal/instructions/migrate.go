@@ -85,6 +85,6 @@ func migrateV1(data []byte, s *Snapshot) error {
 		}
 	}
 	walk("")
-	s.Version = 2
+	s.Version = snapshotVersion
 	return nil
 }

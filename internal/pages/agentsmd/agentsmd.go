@@ -198,10 +198,14 @@ func (p *Page) save(generate bool) bool {
 	if p.store == nil || p.loadErr != "" {
 		return false
 	}
-	err := p.store.Save()
-	p.saveFailed = err != nil
-	if err == nil && generate {
-		err = p.store.Generate()
+	var err error
+	if generate {
+		var saved bool
+		saved, err = p.store.SaveAndGenerate()
+		p.saveFailed = !saved
+	} else {
+		err = p.store.Save()
+		p.saveFailed = err != nil
 	}
 	p.rebuild()
 	if p.opts.OnChange != nil && !p.saveFailed {

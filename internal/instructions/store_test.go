@@ -48,7 +48,7 @@ func TestTakeoverRestartAndAllDisabled(t *testing.T) {
 		t.Fatal("duplicated takeover")
 	}
 	s.Data.Snippets[0].Enabled = false
-	if err = s.Generate(); err != nil {
+	if _, err = s.SaveAndGenerate(); err != nil {
 		t.Fatal(err)
 	}
 	if output(t, s) != "" {
@@ -64,7 +64,7 @@ func TestFlatMergeOrder(t *testing.T) {
 	b := s.Data.Add("B", "B\r\n")
 	s.Data.Enable(a, true)
 	s.Data.Enable(b, true)
-	if err := s.Generate(); err != nil {
+	if _, err := s.SaveAndGenerate(); err != nil {
 		t.Fatal(err)
 	}
 	if got := output(t, s); got != "  indented\n\nB\n" {
@@ -73,7 +73,7 @@ func TestFlatMergeOrder(t *testing.T) {
 	if err := s.Data.Move(b, a); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Generate(); err != nil {
+	if _, err := s.SaveAndGenerate(); err != nil {
 		t.Fatal(err)
 	}
 	if output(t, s) != "B\n\n  indented\n" {
@@ -88,9 +88,9 @@ func TestExternalChangeRequiresExplicitVersionedResolution(t *testing.T) {
 			s.Initialize()
 			id := s.Data.Add("local", "local")
 			s.Data.Snippet(id).Enabled = true
-			s.Generate()
+			s.SaveAndGenerate()
 			os.WriteFile(s.Config.Target, []byte("external"), 0600)
-			if err := s.Generate(); !errors.Is(err, ErrConflict) {
+			if _, err := s.SaveAndGenerate(); !errors.Is(err, ErrConflict) {
 				t.Fatalf("missing conflict: %v", err)
 			}
 			if output(t, s) != "external" {
@@ -123,9 +123,9 @@ func TestDeletedTargetAndPendingRecovery(t *testing.T) {
 	s.Initialize()
 	id := s.Data.Add("A", "A")
 	s.Data.Snippet(id).Enabled = true
-	s.Generate()
+	s.SaveAndGenerate()
 	os.Remove(s.Config.Target)
-	if err := s.Generate(); !errors.Is(err, ErrConflict) {
+	if _, err := s.SaveAndGenerate(); !errors.Is(err, ErrConflict) {
 		t.Fatal("deletion not detected")
 	}
 	o, _ := s.Observe()
@@ -154,7 +154,7 @@ func TestDeletedTargetAndPendingRecovery(t *testing.T) {
 		}
 		s = restarted
 		s.Data.Snippet(id).Body = "A"
-		s.Generate()
+		s.SaveAndGenerate()
 	}
 }
 func TestUnreadableLibraryNeverOverwritesTarget(t *testing.T) {
@@ -203,8 +203,8 @@ func TestWriteFailureRetainsDurableSource(t *testing.T) {
 	s.Data.Snippet(id).Enabled = true
 	target := s.Config.Target
 	s.Config.Target = filepath.Join(target, "invalid")
-	if err := s.Generate(); err == nil {
-		t.Fatal("expected failure")
+	if saved, err := s.SaveAndGenerate(); err == nil || !saved {
+		t.Fatalf("output error should preserve the source: saved=%v err=%v", saved, err)
 	}
 	restored, err := Open(s.Config)
 	if err != nil {

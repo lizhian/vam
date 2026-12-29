@@ -1,0 +1,153 @@
+package instructions
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestMissingSnapshotVersionNeverClaimsOutput(t *testing.T) {
+	for _, body := range []string{"null", "{}", `{"snippets":[{"id":"a","body":"keep"}]}`, `{"version":null}`} {
+		t.Run(body, func(t *testing.T) {
+			s := fixture(t)
+			if err := os.MkdirAll(s.Config.Root, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(s.path(), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			broken, err := Open(s.Config)
+			if err == nil || broken.Initialize() == nil || broken.Save() == nil {
+				t.Error("accepted an unversioned snapshot")
+			}
+			if got, err := os.ReadFile(s.path()); err != nil || string(got) != body {
+				t.Errorf("overwrote source: %q, %v", got, err)
+			}
+			if _, err := os.Lstat(s.Config.Target); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("claimed target: %v", err)
+			}
+		})
+	}
+}
+
+func TestFailedInitializationKeepsOriginalDraft(t *testing.T) {
+	s := fixture(t)
+	id := s.Data.Add("draft", "keep")
+	if err := os.MkdirAll(s.path(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Initialize(); err == nil {
+		t.Fatal("expected a save failure")
+	}
+	if s.Data.Initialized || s.Data.Snippet(id) == nil {
+		t.Fatal("initialization discarded the previous snapshot")
+	}
+}
+
+func TestRetryAfterFailedResolutionImportsOnlyOnce(t *testing.T) {
+	s := fixture(t)
+	if err := s.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.Config.Target, []byte("external"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveAndGenerate(); !errors.Is(err, ErrConflict) {
+		t.Fatal(err)
+	}
+	observed, err := s.Observe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := s.Config.Root
+	s.Config.Root = filepath.Join(s.path(), "invalid")
+	if err := s.Resolve(observed, true); err == nil {
+		t.Fatal("expected failure")
+	}
+	if !s.Data.Paused || len(s.Data.Snippets) != 0 || output(t, s) != "external" {
+		t.Error("failed resolution changed the snapshot or target")
+	}
+	s.Config.Root = root
+	if err := s.Resolve(observed, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Data.Snippets) != 1 || s.Data.Snippets[0].Enabled || s.Data.Snippets[0].Body != "external" {
+		t.Fatalf("repeated import: %+v", s.Data.Snippets)
+	}
+}
+
+func TestUnchangedGenerationDoesNotRewriteEitherFile(t *testing.T) {
+	s := fixture(t)
+	if err := s.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{s.path(), s.Config.Target} {
+		before, err := os.Stat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reopened, err := Open(s.Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := reopened.Initialize(); err != nil {
+			t.Fatal(err)
+		}
+		after, err := os.Stat(name)
+		if err != nil || !os.SameFile(before, after) {
+			t.Errorf("rewrote unchanged file %s: %v", name, err)
+		}
+	}
+}
+
+func TestConfirmedClaimBindsTheExactVersionAndWaitsForSelections(t *testing.T) {
+	s := fixture(t)
+	if err := os.MkdirAll(filepath.Dir(s.Config.Target), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.Config.Target, []byte("first"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.Observe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.Config.Target, []byte("second"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClaimConfirmed(first); !errors.Is(err, ErrConflict) || s.Data.Initialized {
+		t.Fatal("accepted stale confirmation", err)
+	}
+	current, err := s.Observe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClaimConfirmed(current); err != nil {
+		t.Fatal(err)
+	}
+	if got := output(t, s); got != "second" {
+		t.Fatalf("published an intermediate output: %q", got)
+	}
+	s.Data.Enable(s.Data.Add("extra", "extra"), true)
+	if saved, err := s.SaveAndGenerate(); err != nil || !saved {
+		t.Fatalf("saved=%v err=%v", saved, err)
+	}
+	if got := output(t, s); got != "second\n\nextra\n" {
+		t.Fatalf("combined output: %q", got)
+	}
+}
+
+func TestResolutionCannotClaimAnUninitializedFile(t *testing.T) {
+	s := fixture(t)
+	observed, err := s.Observe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Resolve(observed, false); err == nil {
+		t.Error("unexpected successful resolution")
+	}
+	if _, err := os.Stat(s.Config.Target); !os.IsNotExist(err) {
+		t.Errorf("wrote an unclaimed target: %v", err)
+	}
+}

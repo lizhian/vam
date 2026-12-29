@@ -161,14 +161,7 @@ func (m *Manager) syncInstructions(path string) error {
 		if s.Takeover == nil {
 			return ErrTakeover
 		}
-		now, err := out.Observe()
-		if err != nil {
-			return err
-		}
-		if now.Digest != s.Takeover.Digest {
-			return instructions.ErrConflict
-		}
-		if err = out.Initialize(); err != nil {
+		if err = out.ClaimConfirmed(*s.Takeover); err != nil {
 			return err
 		}
 	}
@@ -202,7 +195,8 @@ func (m *Manager) syncInstructions(path string) error {
 	if err = m.saveSelection(path, s); err != nil {
 		return err
 	}
-	return out.Generate()
+	_, err = out.SaveAndGenerate()
+	return err
 }
 
 func (m *Manager) Resolve(path string, observed instructions.Observation, keep bool) error {

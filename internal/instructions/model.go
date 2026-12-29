@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+const snapshotVersion = 2
+
 type Snippet struct {
 	ID      string    `json:"id"`
 	Name    string    `json:"name"`
@@ -134,7 +136,7 @@ func Matches(n *Snippet, query string) bool {
 }
 
 func (s *Snapshot) Validate() error {
-	if s.Version != 2 {
+	if s.Version != snapshotVersion {
 		return errors.New("不支持的指令库版本")
 	}
 	ids := map[string]bool{}

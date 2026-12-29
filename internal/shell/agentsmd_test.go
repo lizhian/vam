@@ -18,10 +18,14 @@ func TestInstructionWorkspaceInShell(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store.Initialize()
+	if err := store.Initialize(); err != nil {
+		t.Fatal(err)
+	}
 	id := store.Data.Add("中文回复", "# 回复规范\n\n使用中文回答。")
 	store.Data.Snippet(id).Enabled = true
-	store.Generate()
+	if _, err := store.SaveAndGenerate(); err != nil {
+		t.Fatal(err)
+	}
 	window := New(domain.NewMemory(), projects.Config{Root: filepath.Join(root, "projects"), Instructions: config}, nil)
 	session, err := headless.Open(window.Config(), nil, headless.Options{})
 	if err != nil {
