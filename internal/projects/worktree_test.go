@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lizhian/vam/internal/projects"
@@ -201,5 +202,64 @@ func TestDiscoverWorktreeExclusionsAndDegradations(t *testing.T) {
 		if p.MainRepo != "" || p.Branch != "" {
 			t.Fatalf("expected top-level standalone project, got %+v", p)
 		}
+	}
+}
+
+func TestWorktreeMetadataReadLimitsAndLinkPolicy(t *testing.T) {
+	for _, kind := range []string{"linked-dot-git", "linked-head", "large-dot-git", "large-commondir", "large-head", "large-config", "missing-config"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			main, wt := filepath.Join(root, "main"), filepath.Join(root, "work")
+			seedLinkedWorktree(t, main, wt, "work", "ref: refs/heads/branch\n", true)
+			dot := filepath.Join(wt, ".git")
+			admin := filepath.Join(main, ".git", "worktrees", "work")
+			head := filepath.Join(admin, "HEAD")
+			config := filepath.Join(main, ".git", "config")
+			switch kind {
+			case "linked-dot-git", "linked-head":
+				file := dot
+				if kind == "linked-head" {
+					file = head
+				}
+				if err := os.Rename(file, file+".actual"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(file+".actual", file); err != nil {
+					t.Fatal(err)
+				}
+			case "large-dot-git", "large-commondir", "large-head", "large-config":
+				file := map[string]string{"large-dot-git": dot, "large-commondir": filepath.Join(admin, "commondir"), "large-head": head, "large-config": config}[kind]
+				before, err := os.ReadFile(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				put(t, file, string(before)+strings.Repeat(" ", 1<<20))
+			case "missing-config":
+				if err := os.Remove(config); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg := projects.Config{Root: filepath.Join(root, "private"), Pi: filepath.Join(root, "pi")}
+			seedPi(t, cfg.Pi, "work", wt)
+			m, err := projects.Open(cfg, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			list, err := m.Discover()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, ok := findDiscovered(t, list, wt)
+			wantMain, wantBranch := "", ""
+			switch kind {
+			case "linked-head", "missing-config":
+				wantMain, wantBranch = main, "branch"
+			case "large-head":
+				wantMain = main
+			}
+			if !ok || got.MainRepo != wantMain || got.Branch != wantBranch {
+				t.Fatalf("unexpected grouping: %+v", got)
+			}
+		})
 	}
 }
