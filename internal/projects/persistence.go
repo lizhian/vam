@@ -3,6 +3,7 @@ package projects
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -27,38 +28,65 @@ type snapshot struct {
 	TempConversationDirs []TempConversationDir `json:"tempConversationDirs,omitempty"`
 }
 
+const snapshotVersion = 1
+
+func snapshotPath(root string) string { return filepath.Join(root, "projects.json") }
+
 func Open(config Config, library domain.SkillReader) (*Manager, error) {
-	m := &Manager{config: config, library: library}
-	b, err := os.ReadFile(filepath.Join(config.Root, "projects.json"))
-	if errors.Is(err, os.ErrNotExist) {
-		m.data = snapshot{Version: 1, Projects: map[string]*selection{}}
-		return m, nil
-	}
+	data, err := readSnapshot(config.Root)
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(b, &m.data); err != nil {
-		return nil, err
+	return &Manager{config: config, library: library, data: data}, nil
+}
+
+// PathsForMigration authorizes only the paths in a complete, supported
+// snapshot. Malformed data is left for the Projects page to report. An I/O
+// failure still interrupts migration rather than claiming a successful read.
+func PathsForMigration(root string) ([]string, error) {
+	data, err := readSnapshot(root)
+	if err != nil {
+		var ioErr *os.PathError
+		if errors.As(err, &ioErr) {
+			return nil, err
+		}
+		log.Printf("projects: 读取项目配置失败，跳过项目软链迁移: %v", err)
+		return nil, nil
 	}
-	if m.data.Version != 1 || m.data.Projects == nil {
-		return nil, errors.New("不支持或损坏的项目配置")
+	return slices.Sorted(maps.Keys(data.Projects)), nil
+}
+
+func readSnapshot(root string) (snapshot, error) {
+	b, err := os.ReadFile(snapshotPath(root))
+	if errors.Is(err, os.ErrNotExist) {
+		return snapshot{Version: snapshotVersion, Projects: map[string]*selection{}}, nil
 	}
-	for path, s := range m.data.Projects {
+	if err != nil {
+		return snapshot{}, err
+	}
+	var data snapshot
+	if err := json.Unmarshal(b, &data); err != nil {
+		return snapshot{}, err
+	}
+	if data.Version != snapshotVersion || data.Projects == nil {
+		return snapshot{}, errors.New("不支持或损坏的项目配置")
+	}
+	for path, s := range data.Projects {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path || s == nil {
-			return nil, errors.New("无效项目记录")
+			return snapshot{}, errors.New("无效项目记录")
 		}
 		for _, refs := range [][]domain.SkillRef{s.Skills, s.Managed} {
 			for _, ref := range refs {
 				if !ref.Valid() {
-					return nil, errors.New("无效技能记录")
+					return snapshot{}, errors.New("无效技能记录")
 				}
 			}
 		}
 	}
-	if err := validateTempConversationDirs(m.data.TempConversationDirs); err != nil {
-		return nil, err
+	if err := validateTempConversationDirs(data.TempConversationDirs); err != nil {
+		return snapshot{}, err
 	}
-	return m, nil
+	return data, nil
 }
 
 // editSelection detaches all mutable slices. A failed write must never leave
@@ -104,7 +132,7 @@ func (m *Manager) commit(next snapshot) error {
 	if err != nil {
 		return err
 	}
-	if err := storage.WriteFileAtomic(filepath.Join(m.config.Root, "projects.json"), data); err != nil {
+	if err := storage.WriteFileAtomic(snapshotPath(m.config.Root), data); err != nil {
 		return err
 	}
 	m.data = next

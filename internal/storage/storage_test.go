@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lizhian/vam/internal/projects"
 	"github.com/lizhian/vam/internal/storage"
 )
 
@@ -68,7 +69,7 @@ func TestMigrateMovesDataDirAndRewritesManagedSymlinks(t *testing.T) {
 	makeSymlink(t, filepath.Join(oldDir, "skills", "owner@repo", "alpha"), filepath.Join(projSkillsDir, "vam@owner@repo@alpha"))
 	makeSymlink(t, foreignTarget, filepath.Join(projSkillsDir, "other-link"))
 
-	if err := storage.Migrate(home); err != nil {
+	if err := storage.Migrate(home, projects.PathsForMigration); err != nil {
 		t.Fatalf("Migrate failed: %v", err)
 	}
 
@@ -181,7 +182,7 @@ func TestMigrateSelfHealsInterruptedRunAndSkipsOfflineOrSymlinkedProjects(t *tes
 
 	// Run twice to verify idempotency and interrupted-state self-healing.
 	for i := range 2 {
-		if err := storage.Migrate(home); err != nil {
+		if err := storage.Migrate(home, projects.PathsForMigration); err != nil {
 			t.Fatalf("Migrate pass %d failed: %v", i+1, err)
 		}
 	}
@@ -235,7 +236,7 @@ func TestMigrateRejectsDualDirectoryConflictWithoutSideEffects(t *testing.T) {
 			oldTarget := filepath.Join(oldDir, "skills", "owner@repo", "alpha")
 			makeSymlink(t, oldTarget, globalLink)
 
-			err := storage.Migrate(home)
+			err := storage.Migrate(home, projects.PathsForMigration)
 			if err == nil {
 				t.Fatal("expected conflict error when both directories exist")
 			}
@@ -259,7 +260,7 @@ func TestMigrateRejectsDualDirectoryConflictWithoutSideEffects(t *testing.T) {
 
 func TestMigrateRejectsNonDirectoryLegacyPathAndAllowsFreshHome(t *testing.T) {
 	freshHome := t.TempDir()
-	if err := storage.Migrate(freshHome); err != nil {
+	if err := storage.Migrate(freshHome, projects.PathsForMigration); err != nil {
 		t.Fatalf("fresh Migrate failed: %v", err)
 	}
 	if _, err := os.Lstat(filepath.Join(freshHome, storage.DirName)); !os.IsNotExist(err) {
@@ -280,7 +281,7 @@ func TestMigrateRejectsNonDirectoryLegacyPathAndAllowsFreshHome(t *testing.T) {
 			} else {
 				makeSymlink(t, realDir, oldDir)
 			}
-			if err := storage.Migrate(home); err == nil {
+			if err := storage.Migrate(home, projects.PathsForMigration); err == nil {
 				t.Fatalf("expected error for non-directory legacy path (%s)", kind)
 			}
 			if _, err := os.Lstat(newDir); !os.IsNotExist(err) {
@@ -300,7 +301,7 @@ func TestMigrateIgnoresCorruptProjectsConfigWhileRewritingGlobalLinks(t *testing
 	globalLink := filepath.Join(home, ".agents", "skills", "vam@owner@repo@alpha")
 	makeSymlink(t, filepath.Join(oldDir, "skills", "owner@repo", "alpha"), globalLink)
 
-	if err := storage.Migrate(home); err != nil {
+	if err := storage.Migrate(home, projects.PathsForMigration); err != nil {
 		t.Fatalf("Migrate should not fail on corrupt projects.json: %v", err)
 	}
 	wantTarget := filepath.Join(newDir, "skills", "owner@repo", "alpha")
@@ -326,7 +327,7 @@ func TestMigrateChecksParentsInTheMovedRootAndIgnoresForeignEntries(t *testing.T
 		makeSymlink(t, raw, filepath.Join(paths.Enabled, name))
 	}
 	for range 2 {
-		if err := storage.Migrate(home); err != nil {
+		if err := storage.Migrate(home, projects.PathsForMigration); err != nil {
 			t.Error("foreign traversal blocked migration", err)
 		}
 		if got, err := os.ReadFile(filepath.Join(link, "SKILL.md")); err != nil || string(got) != "skill" {
@@ -337,5 +338,54 @@ func TestMigrateChecksParentsInTheMovedRootAndIgnoresForeignEntries(t *testing.T
 				t.Errorf("foreign link changed: %q %v", got, err)
 			}
 		}
+	}
+}
+
+func TestMigrationCannotUseAProjectSnapshotRejectedByTheManager(t *testing.T) {
+	for _, problem := range []string{"version", "nil selection", "invalid skill", "invalid temporary directory"} {
+		t.Run(problem, func(t *testing.T) {
+			home := t.TempDir()
+			layout := storage.Paths(home)
+			project := filepath.Join(home, "project")
+			record := map[string]any{}
+			entries := map[string]any{project: record}
+			snapshot := map[string]any{"version": 1, "projects": entries}
+			switch problem {
+			case "version":
+				snapshot["version"] = 2
+			case "nil selection":
+				entries[project] = nil
+			case "invalid skill":
+				record["skills"] = []map[string]string{{"Source": "a@b", "Name": "../elsewhere"}}
+			case "invalid temporary directory":
+				snapshot["tempConversationDirs"] = []map[string]string{{"name": "temp", "path": "relative"}}
+			}
+			data, err := json.Marshal(snapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(layout.Projects, "projects.json")
+			writeFile(t, file, string(data))
+			old := filepath.Join(layout.LegacySkills, "a@b", "tdd")
+			link := filepath.Join(project, ".agents", "skills", "vam@a@b@tdd")
+			global := filepath.Join(layout.Enabled, "vam@a@b@tdd")
+			makeSymlink(t, old, link)
+			makeSymlink(t, old, global)
+			if _, err := projects.Open(projects.Config{Root: layout.Projects}, nil); err == nil {
+				t.Fatal("fixture accepted by manager")
+			}
+			if err := storage.Migrate(home, projects.PathsForMigration); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.Readlink(link); err != nil || got != old {
+				t.Fatalf("rewrote a project from an invalid snapshot: %q %v", got, err)
+			}
+			if got, err := os.Readlink(global); err != nil || got != filepath.Join(layout.Skills, "a@b", "tdd") {
+				t.Fatalf("unrelated global link: %q %v", got, err)
+			}
+			if got, err := os.ReadFile(file); err != nil || string(got) != string(data) {
+				t.Fatal("modified an invalid snapshot")
+			}
+		})
 	}
 }

@@ -3,13 +3,10 @@
 package storage
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
-	"slices"
 )
 
 const (
@@ -35,13 +32,11 @@ func Paths(home string) Layout {
 	}
 }
 
-type projectsSnapshot struct {
-	Projects map[string]json.RawMessage `json:"projects"`
-}
-
 // Migrate moves ~/.viva-agents-manager to ~/.vam and atomically rewrites
 // managed symlinks pointing to the legacy skills root.
-func Migrate(home string) error {
+// Read project paths only after moving the directory, through the owner
+// of the project file format. This keeps storage independent of Projects.
+func Migrate(home string, projectPaths func(string) ([]string, error)) error {
 	paths := Paths(home)
 	oldDir, newDir := paths.Legacy, paths.Data
 
@@ -72,40 +67,15 @@ func Migrate(home string) error {
 		return nil
 	}
 
-	oldSkillsRoot, newSkillsRoot := paths.LegacySkills, paths.Skills
 	var failures []error
-	if err := GlobalLinks(newSkillsRoot, paths.Enabled).RewriteRoot(oldSkillsRoot); err != nil {
+	if err := GlobalLinks(paths.Skills, paths.Enabled).RewriteRoot(paths.LegacySkills); err != nil {
 		failures = append(failures, err)
 	}
-	if err := rewriteProjectLinks(paths.Projects, oldSkillsRoot, newSkillsRoot); err != nil {
-		failures = append(failures, err)
-	}
-	return errors.Join(failures...)
-}
-
-func rewriteProjectLinks(projectDir, oldSkillsRoot, newSkillsRoot string) error {
-	data, err := os.ReadFile(filepath.Join(projectDir, "projects.json"))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	projects, err := projectPaths(paths.Projects)
 	if err != nil {
-		return err
+		return errors.Join(append(failures, err)...)
 	}
-	var snap projectsSnapshot
-	if err := json.Unmarshal(data, &snap); err != nil {
-		log.Printf("storage: 读取项目配置失败，跳过项目软链迁移: %v", err)
-		return nil
-	}
-	paths := make([]string, 0, len(snap.Projects))
-	for path := range snap.Projects {
-		paths = append(paths, path)
-	}
-	slices.Sort(paths)
-	var failures []error
-	for _, path := range paths {
-		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-			continue
-		}
+	for _, path := range projects {
 		info, err := os.Stat(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -117,7 +87,7 @@ func rewriteProjectLinks(projectDir, oldSkillsRoot, newSkillsRoot string) error 
 		if !info.IsDir() {
 			continue
 		}
-		if err := ProjectLinks(newSkillsRoot, path).RewriteRoot(oldSkillsRoot); err != nil {
+		if err := ProjectLinks(paths.Skills, path).RewriteRoot(paths.LegacySkills); err != nil {
 			failures = append(failures, err)
 		}
 	}

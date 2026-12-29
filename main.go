@@ -30,7 +30,7 @@ var appIconPNG []byte
 func main() {
 	home, err := os.UserHomeDir()
 	if err == nil {
-		err = storage.Migrate(home)
+		err = storage.Migrate(home, projects.PathsForMigration)
 	}
 	var window *shell.Shell
 	if err != nil {

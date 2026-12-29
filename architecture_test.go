@@ -87,6 +87,11 @@ var read = disk.Readlink`, "SkillLinks"},
 		{"internal/pages/settings/frame_alert.go", `package settings;import "github.com/vivaui/viva/base";var draw=(*base.Frame).AlertDialog`, "Base.NewModal"},
 		{"internal/pages/settings/direct.go", `package settings;import "github.com/vivaui/viva/ui";func show(c ui.C){c.GetF().AlertDialog(ui.AlertDialogSpec{})}`, "Base.NewModal"},
 		{"internal/pages/settings/local.go", `package settings;import "github.com/vivaui/viva/ui";type page struct{};func(page)Dialog(ui.C){};func show(p page,c ui.C){p.Dialog(c)}`, ""},
+		{"internal/storage/manifest.go", `package storage;import "os";var _,_=os.ReadFile("projects.json")`, "internal/projects"},
+		{"internal/library/manifest.go", `package library;const name=".source.json"`, "internal/storage"},
+		{"internal/pages/settings/data.go", `package settings;const path="settings.json"`, "internal/settings"},
+		{"internal/projects/share.go", `package projects;const file="library.json"`, "internal/instructions"},
+		{"internal/projects/manifest.go", `package projects;const path="projects.json"`, ""},
 		{"internal/projects/read.go", `package projects;import "os";var read=os.Open`, ""},
 		{"internal/projects/save_test.go", `package projects;import "os";var write=os.WriteFile`, ""},
 	}
@@ -131,6 +136,14 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 		"internal/shell":          {"internal/pages", "internal/pages/agentsmd", "internal/pages/projects", "internal/pages/settings", "internal/pages/skills", "internal/kit", "internal/domain", "internal/projects", "internal/settings"},
 	}
 	checkDependencyGraph(t, allowed)
+	// Private snapshot names belong to their readers. Other packages pass
+	// configured roots and consume validated data, including at startup.
+	owners := map[string]string{
+		"projects.json": "internal/projects",
+		"library.json":  "internal/instructions",
+		"settings.json": "internal/settings",
+		".source.json":  "internal/storage",
+	}
 	files := token.NewFileSet()
 	err := fs.WalkDir(root, ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -185,6 +198,13 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 			}
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				value, _ := strconv.Unquote(lit.Value)
+				if owner := owners[value]; owner != "" && owner != pkg {
+					report("%s: %s is owned by %s", files.Position(lit.Pos()), value, owner)
+				}
+				return false
+			}
 			sel, ok := n.(*ast.SelectorExpr)
 			if !ok {
 				return true

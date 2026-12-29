@@ -1180,7 +1180,7 @@ func TestStartupErrorWindowDisplaysConflictAndDoesNotTouchStorage(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	migrationErr := storage.Migrate(home)
+	migrationErr := storage.Migrate(home, projects.PathsForMigration)
 	if migrationErr == nil {
 		t.Fatal("expected migration conflict error")
 	}
