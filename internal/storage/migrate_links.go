@@ -12,10 +12,10 @@ import (
 	"github.com/lizhian/vam/internal/domain"
 )
 
-const (
-	legacySeparator = "_@_"
-	tripleSeparator = "___"
-)
+const legacySeparator = "_@_"
+
+// Try the older, more specific delimiter first when a name contains both.
+var legacySeparators = [...]string{legacySeparator, "___"}
 
 // RewriteRoot repairs current and legacy links, including dangling ones.
 // Migration skips redirected project directories. Explicit changes report them.
@@ -38,7 +38,7 @@ func (l SkillLinks) RewriteRoot(oldRoot string) error {
 	}
 	var failures []error
 	for _, entry := range entries {
-		if !isManagedLinkName(entry.Name()) || entry.Type()&os.ModeSymlink == 0 {
+		if entry.Type()&os.ModeSymlink == 0 || !strings.HasPrefix(entry.Name(), "vam") {
 			continue
 		}
 		linkPath := filepath.Join(l.dir, entry.Name())
@@ -48,7 +48,7 @@ func (l SkillLinks) RewriteRoot(oldRoot string) error {
 			continue
 		}
 		rel := RelativeTo(oldRoot, resolved)
-		if rel == "" || rel == "." {
+		if !matchesLink(entry.Name(), rel) {
 			continue
 		}
 		if err := replaceSymlinkAtomic(l.dir, linkPath, filepath.Join(l.root, rel)); err != nil {
@@ -58,10 +58,22 @@ func (l SkillLinks) RewriteRoot(oldRoot string) error {
 	return errors.Join(failures...)
 }
 
-func isManagedLinkName(name string) bool {
-	return strings.HasPrefix(name, managedPrefix) ||
-		strings.HasPrefix(name, "vam"+legacySeparator) ||
-		strings.HasPrefix(name, "vam"+tripleSeparator)
+// Reconstruct the expected name from the target. Splitting a link name on
+// its separator would be ambiguous for repository and legacy directory names.
+func matchesLink(name, rel string) bool {
+	source, skill, ok := strings.Cut(filepath.ToSlash(rel), "/")
+	if !ok || strings.Contains(skill, "/") {
+		return false
+	}
+	if name == linkName(source, skill, "@") {
+		return true
+	}
+	for _, sep := range legacySeparators {
+		if name == linkName(source, skill, sep) {
+			return true
+		}
+	}
+	return false
 }
 
 func replaceSymlinkAtomic(dir, linkPath, target string) error {
@@ -117,10 +129,10 @@ func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
 	// removing the old links. Their expected target still uses the old safe name.
 	var links []migratedLink
 	if l.dir != "" {
-		for _, sep := range []string{legacySeparator, tripleSeparator} {
+		for _, sep := range legacySeparators {
 			legacyName := strings.ReplaceAll(name, "@", sep)
 			for _, skill := range skills {
-				previous := filepath.Join(l.dir, "vam"+sep+legacyName+sep+skill.Name)
+				previous := filepath.Join(l.dir, linkName(legacyName, skill.Name, sep))
 				if !ownsLink(previous, filepath.Join(l.root, legacyName, skill.Name)) {
 					continue
 				}
@@ -172,7 +184,7 @@ func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
 func migratedName(old string) (string, error) {
 	name := old
 	if !strings.Contains(old, "@") || strings.Contains(old, legacySeparator) {
-		for _, sep := range []string{legacySeparator, tripleSeparator} {
+		for _, sep := range legacySeparators {
 			if !strings.Contains(old, sep) {
 				continue
 			}

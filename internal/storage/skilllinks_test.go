@@ -1,0 +1,69 @@
+package storage_test
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/lizhian/vam/internal/storage"
+)
+
+func TestOwnedLinkMustActuallyReachTheSkill(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "library")
+	target := filepath.Join(root, "source", "review")
+	writeFile(t, filepath.Join(target, "SKILL.md"), "review")
+	project := filepath.Join(base, "project")
+	dir := filepath.Join(project, ".agents", "skills")
+	// Lexical cleaning drops "missing/..", but the OS cannot traverse it.
+	link := filepath.Join(dir, "vam@source@review")
+	makeSymlink(t, root+filepath.FromSlash("/missing/../source/review"), link)
+	links := storage.ProjectLinks(root, project)
+	if links.Enabled("source", "review") {
+		t.Fatal("an unreadable link counted as enabled")
+	}
+	if err := links.Set("source", "review", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("owned broken link not removed: %v", err)
+	}
+}
+
+func TestRewriteRootRequiresTheExactSkillTarget(t *testing.T) {
+	base := t.TempDir()
+	old := filepath.Join(base, "old")
+	root := filepath.Join(base, "new")
+	for _, sep := range []string{"@", "___", "_@_"} {
+		t.Run(sep, func(t *testing.T) {
+			project := t.TempDir()
+			dir := filepath.Join(project, ".agents", "skills")
+			source := "owner" + sep + "repo"
+			prefix := "vam" + sep + source + sep
+			// An owned dangling link must migrate, even while its source is offline.
+			owned := filepath.Join(dir, prefix+"absent")
+			makeSymlink(t, filepath.Join(old, source, "absent"), owned)
+			foreign := map[string]string{
+				prefix + "wrong-source": filepath.Join(old, "other", "wrong-source"),
+				prefix + "wrong-skill":  filepath.Join(old, source, "another"),
+				prefix + "nested":       filepath.Join(old, source, "nested", "child"),
+				prefix + "root":         old,
+			}
+			for name, target := range foreign {
+				makeSymlink(t, target, filepath.Join(dir, name))
+			}
+			links := storage.ProjectLinks(root, project)
+			if err := links.RewriteRoot(old); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.Readlink(owned); err != nil || got != filepath.Join(root, source, "absent") {
+				t.Errorf("owned dangling link = %q, %v", got, err)
+			}
+			for name, want := range foreign {
+				if got, err := os.Readlink(filepath.Join(dir, name)); err != nil || got != want {
+					t.Errorf("changed unowned %s: %q, %v", name, got, err)
+				}
+			}
+		})
+	}
+}

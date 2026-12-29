@@ -9,7 +9,9 @@ import (
 	"github.com/lizhian/vam/internal/domain"
 )
 
-const managedPrefix = "vam@"
+func linkName(source, skill, separator string) string {
+	return "vam" + separator + source + separator + skill
+}
 
 // SkillLinks manages links to one library. Source and skill are validated
 // directory names. Eligibility and the user's selection belong to the caller.
@@ -59,7 +61,7 @@ func (l SkillLinks) checkDir(create bool) error {
 }
 
 func (l SkillLinks) path(source, skill string) string {
-	return filepath.Join(l.dir, managedPrefix+source+"@"+skill)
+	return filepath.Join(l.dir, linkName(source, skill, "@"))
 }
 
 // Ownership must survive removal of the target. Never EvalSymlinks here.
@@ -84,11 +86,11 @@ func (l SkillLinks) Enabled(source, skill string) bool {
 	if l.checkDir(false) != nil {
 		return false
 	}
-	target := filepath.Join(l.root, source, skill)
-	if !ownsLink(l.path(source, skill), target) {
+	link := l.path(source, skill)
+	if !ownsLink(link, filepath.Join(l.root, source, skill)) {
 		return false
 	}
-	info, err := os.Stat(filepath.Join(target, "SKILL.md"))
+	info, err := os.Stat(filepath.Join(link, "SKILL.md"))
 	return err == nil && info.Mode().IsRegular()
 }
 
