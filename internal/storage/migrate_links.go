@@ -80,28 +80,28 @@ func (l SkillLinks) RewriteRoot(oldRoot string) error {
 // to the relocated tree can establish that these steps moved with it.
 func checkMovedParents(raw, from, to string) (linkState, error) {
 	dirs := parentSteps(raw)
-	var root *os.Root
+	if len(dirs) == 0 {
+		return linkOwned, nil
+	}
+	moved, err := os.Stat(to)
+	if err != nil && !os.IsNotExist(err) {
+		return 0, err
+	}
 	for i, dir := range dirs {
 		sub := RelativeTo(from, dir)
 		if sub == "" {
-			continue
-		}
-		if root == nil {
-			var err error
-			root, err = os.OpenRoot(to)
-			if os.IsNotExist(err) {
+			// Steps outside the old tree must have worked independently
+			// of the new root, including through a directory alias.
+			if moved != nil && !DirectoryUnused(moved, dir) {
 				return linkBroken, nil
 			}
-			if err != nil {
-				return 0, err
-			}
-			defer root.Close()
+			continue
 		}
-		if _, err := root.Stat(sub); err != nil {
-			if errors.Is(err, os.ErrPermission) {
-				return 0, err
+		if _, _, err := resolveInDirectory(to, sub, false); err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, domain.ErrNoDocument) {
+				return linkBroken, nil
 			}
-			return linkBroken, nil
+			return 0, err
 		}
 		dirs[i] = filepath.Join(to, sub)
 	}

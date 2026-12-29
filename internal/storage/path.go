@@ -137,7 +137,7 @@ func libraryFile(dir, file string) (string, error) {
 			return rel, nil
 		}
 	}
-	path, info, err := resolveInDirectory(dir, rel)
+	path, info, err := resolveInDirectory(dir, rel, true)
 	if err != nil {
 		return "", fmt.Errorf("%w：%s (%v)", domain.ErrNoDocument, filepath.Join(dir, rel), err)
 	}
@@ -155,8 +155,9 @@ func libraryFile(dir, file string) (string, error) {
 
 // A final EvalSymlinks check misses links that leave the directory and return
 // through a backup that will be deleted. Walk each component in an os.Root.
-// Unlike Root.Stat, this also accepts legacy absolute links within the root.
-func resolveInDirectory(dir, rel string) (string, os.FileInfo, error) {
+// Legacy documents can use absolute links within the root. A moved path
+// can prove its earlier reachability only through relative links.
+func resolveInDirectory(dir, rel string, allowAbsolute bool) (string, os.FileInfo, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return "", nil, err
@@ -196,6 +197,9 @@ func resolveInDirectory(dir, rel string) (string, os.FileInfo, error) {
 		}
 		remaining = filepath.ToSlash(target)
 		if filepath.IsAbs(target) {
+			if !allowAbsolute {
+				return "", nil, domain.ErrNoDocument
+			}
 			base = "."
 			remaining, err = absoluteInternalTarget(dir, remaining)
 			if err != nil {

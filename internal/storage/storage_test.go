@@ -460,7 +460,7 @@ func TestDataRootMigrationPreservesSourceAddressEntry(t *testing.T) {
 }
 
 func TestMigrationMustNotEnableAnOldTraversalViaTheFutureRoot(t *testing.T) {
-	for _, kind := range []string{"absolute", "relative", "portable"} {
+	for _, kind := range []string{"absolute", "relative", "portable", "new-root", "new-root-alias", "new-root-via-old", "old-root", "deep"} {
 		t.Run(kind, func(t *testing.T) {
 			home := t.TempDir()
 			paths := storage.Paths(home)
@@ -477,10 +477,31 @@ func TestMigrationMustNotEnableAnOldTraversalViaTheFutureRoot(t *testing.T) {
 			}
 			makeSymlink(t, target, filepath.Join(paths.Legacy, "other"))
 			raw := paths.Legacy + filepath.FromSlash("/other/../skills/a@b/tdd")
+			suffix := filepath.FromSlash("/../" + storage.LegacyDirName + "/skills/a@b/tdd")
+			switch kind {
+			case "new-root":
+				raw = paths.Data + suffix
+			case "new-root-alias":
+				bridge := filepath.Join(home, "alias")
+				makeSymlink(t, paths.Data, bridge)
+				raw = bridge + suffix
+			case "new-root-via-old":
+				raw = paths.Legacy + filepath.FromSlash("/../"+storage.DirName) + suffix
+			case "old-root":
+				raw = paths.Legacy + suffix
+			case "deep":
+				last := "skills"
+				for i := range 12 {
+					next := "alias" + string(rune('A'+i))
+					makeSymlink(t, last, filepath.Join(paths.Legacy, next))
+					last = next
+				}
+				raw = paths.Legacy + filepath.FromSlash("/"+last+"/../skills/a@b/tdd")
+			}
 			link := filepath.Join(paths.Enabled, "vam@a@b@tdd")
 			makeSymlink(t, raw, link)
 			before := storage.GlobalLinks(paths.LegacySkills, paths.Enabled).Enabled("a@b", "tdd")
-			if before != (kind == "portable") {
+			if before != (kind == "portable" || kind == "old-root" || kind == "deep") {
 				t.Fatal("invalid fixture")
 			}
 			for range 2 {
