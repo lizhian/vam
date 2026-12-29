@@ -27,8 +27,8 @@ func (s *SearchField) Update() bool {
 
 func (s *SearchField) Query() string { return s.query }
 
-// MatchesSkill uses the displayed source label and the skill name, never
-// the encoded directory name. Both are normalized when the catalog changes.
-func (s *SearchField) MatchesSkill(lowerLabel, lowerName string) bool {
-	return s.query == "" || strings.Contains(lowerLabel, s.query) || strings.Contains(lowerName, s.query)
+// MatchesEither searches two independent, normalized fields. Skills use
+// their displayed source label and name, snippets use title and body.
+func (s *SearchField) MatchesEither(first, second string) bool {
+	return s.query == "" || strings.Contains(first, s.query) || strings.Contains(second, s.query)
 }

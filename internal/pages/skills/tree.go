@@ -108,7 +108,7 @@ func (p *Page) filterSources() {
 		source.visible = false
 		for j := range source.skills {
 			skill := &source.skills[j]
-			skill.visible = p.search.MatchesSkill(source.lowerLabel, skill.lowerName)
+			skill.visible = p.search.MatchesEither(source.lowerLabel, skill.lowerName)
 			source.visible = source.visible || skill.visible
 		}
 	}

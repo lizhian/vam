@@ -365,6 +365,9 @@ func TestProjectsSkillsGroupingFilterAndPreview(t *testing.T) {
 	if !hasHitLabel(session, "关闭预览") || !hasTextLabel(session, "Body of skill one.") {
 		t.Fatal("markdown preview did not open for s-one")
 	}
+	if !hasTextLabel(session, "追加") || !hasTextLabel(session, "alpha/one · 项目追加") {
+		t.Fatal("row badge and preview should both show a project addition")
+	}
 	assertNoLayoutProblems(t, session, "skills-preview-open")
 	session.Resize(720, 720)
 	assertNoLayoutProblems(t, session, "skills-preview-720")

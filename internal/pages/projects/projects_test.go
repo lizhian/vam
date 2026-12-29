@@ -325,6 +325,37 @@ func TestSnippetFilterPreservesOrder(t *testing.T) {
 	}
 }
 
+func TestInstructionSearchCombinesTitleOrBodyWithStatus(t *testing.T) {
+	p := projectListPage("")
+	p.tab = tabInstructions
+	p.snippets, _ = p.buildSnippetItems([]model.Snippet{
+		{ID: "s", Name: "Shared", Body: "正文 A", Activation: model.Activation{Selected: true, Enabled: true}},
+	})
+	p.retained = p.buildRetainedItems([]instructions.Snippet{
+		{ID: "r", Name: "Original", Body: "正文 B", Enabled: true},
+	})
+	for _, tc := range []struct {
+		query            string
+		status           statusFilter
+		shared, retained bool
+	}{
+		{"  SHARED ", statusFilterAll, true, false},
+		{"oRiGiNaL", statusFilterAll, false, true},
+		{"正文", statusFilterEnabled, true, true},
+		{"正文", statusFilterAdded, true, false},
+		{"正文 b", statusFilterEnabled, false, true},
+		{"SHARED正文", statusFilterAll, false, false},
+	} {
+		p.statusFilter = tc.status
+		p.itemSearch.Field.SetText(tc.query)
+		p.itemSearch.Update()
+		p.filterItems()
+		if p.snippets[0].Visible != tc.shared || p.retained[0].Visible != tc.retained {
+			t.Errorf("%q status %v: shared=%v retained=%v", tc.query, tc.status, p.snippets[0].Visible, p.retained[0].Visible)
+		}
+	}
+}
+
 func TestTempConversationDirTreeGroupingSortingAndVisibility(t *testing.T) {
 	home := filepath.Join(string(filepath.Separator), "Users", "alice")
 	dotTemp := filepath.Join(home, ".t3", "temp-conv")

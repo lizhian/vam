@@ -64,6 +64,20 @@ type projectNode struct {
 	childCountLabel string
 }
 
+func activationLabels(state model.Activation) (badge, subtitle string) {
+	switch {
+	case state.Global:
+		return "全局", "全局继承"
+	case state.Pending():
+		const pending = "追加未生效"
+		return pending, pending
+	case state.Added():
+		return "追加", "项目追加"
+	default:
+		return "", ""
+	}
+}
+
 type choiceRow struct {
 	Visible               bool
 	Key, LowerName        string
@@ -435,14 +449,15 @@ func (filter statusFilter) accepts(enabled, added bool) bool {
 // scan the bodies of unrelated instruction snippets.
 func (p *Page) filterItems() {
 	if p.tab == tabInstructions {
-		query := p.itemSearch.Query()
 		for i := range p.snippets {
 			sn := &p.snippets[i]
-			sn.Visible = matchSnippet(*sn, p.statusFilter, query)
+			sn.Visible = p.statusFilter.accepts(sn.Enabled, sn.Added()) &&
+				p.itemSearch.MatchesEither(sn.LowerName, sn.LowerBody)
 		}
 		for i := range p.retained {
 			r := &p.retained[i]
-			r.Visible = matchRetained(*r, p.statusFilter, query)
+			r.Visible = p.statusFilter.accepts(r.Enabled, false) &&
+				p.itemSearch.MatchesEither(r.LowerName, r.LowerBody)
 		}
 		return
 	}
@@ -452,7 +467,7 @@ func (p *Page) filterItems() {
 		for j := range group.Skills {
 			skill := &group.Skills[j]
 			skill.Visible = p.statusFilter.accepts(skill.Enabled, skill.Added()) &&
-				p.itemSearch.MatchesSkill(group.LowerLabel, skill.LowerName)
+				p.itemSearch.MatchesEither(group.LowerLabel, skill.LowerName)
 			group.Visible = group.Visible || skill.Visible
 		}
 	}
@@ -482,10 +497,6 @@ func (p *Page) buildSnippetItems(snippets []model.Snippet) ([]snippetItem, int) 
 	return items, enabled
 }
 
-func matchSnippet(sn snippetItem, filter statusFilter, query string) bool {
-	return filter.accepts(sn.Enabled, sn.Added()) && (strings.Contains(sn.LowerName, query) || strings.Contains(sn.LowerBody, query))
-}
-
 func (p *Page) buildRetainedItems(retained []instructions.Snippet) []retainedItem {
 	rows := p.rowScope("retained-rows")
 	items := make([]retainedItem, 0, len(retained))
@@ -505,8 +516,4 @@ func (p *Page) buildRetainedItems(retained []instructions.Snippet) []retainedIte
 		})
 	}
 	return items
-}
-
-func matchRetained(r retainedItem, filter statusFilter, query string) bool {
-	return filter.accepts(r.Enabled, false) && (strings.Contains(r.LowerName, query) || strings.Contains(r.LowerBody, query))
 }

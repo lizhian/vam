@@ -1,12 +1,8 @@
 package projects
 
-import (
-	"github.com/lizhian/vam/internal/pages"
-	model "github.com/lizhian/vam/internal/projects"
-)
+import "github.com/lizhian/vam/internal/pages"
 
 const previewMinHeight = 120
-const pendingLabel = "追加未生效"
 
 // The row identity and inheritance label are part of the project selection.
 type projectPreview struct {
@@ -29,19 +25,6 @@ func (p *projectPreview) close() {
 	p.Clear()
 }
 
-func activationLabel(state model.Activation) string {
-	if state.Global {
-		return "全局继承"
-	}
-	if state.Pending() {
-		return pendingLabel
-	}
-	if state.Added() {
-		return "项目追加"
-	}
-	return ""
-}
-
 // Resolve both clicks and refreshes from the current project snapshot. A
 // removed or expired entry must not leave an old document on screen.
 func (p *Page) openPreview(key string) {
@@ -53,7 +36,7 @@ func (p *Page) openPreview(key string) {
 				}
 				doc, err := p.manager.Document(skill.SkillRef)
 				subtitle := group.Label
-				if origin := activationLabel(skill.Activation); origin != "" {
+				if _, origin := activationLabels(skill.Activation); origin != "" {
 					subtitle += " · " + origin
 				}
 				p.preview.show(key, skill.Name, subtitle, doc.WithHeading(skill.Name), err)
@@ -65,7 +48,7 @@ func (p *Page) openPreview(key string) {
 			if sn.Key != key {
 				continue
 			}
-			subtitle := activationLabel(sn.Activation)
+			_, subtitle := activationLabels(sn.Activation)
 			if subtitle == "" {
 				subtitle = "项目片段"
 			}

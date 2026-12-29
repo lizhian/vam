@@ -827,12 +827,14 @@ func (p *Page) drawChoice(f ui.C, theme gfx.Theme, item choiceRow, name string, 
 		}
 		if row.Children(func() {
 			ui.Text(f, name).FontSize(12).Basis(0).Grow(1).Ellipsis()
-			if state.Global {
-				ui.Text(f, "全局").FontSize(11).Muted().Shrink(0)
-			} else if state.Pending() {
-				ui.Text(f, pendingLabel).FontSize(11).Color(theme.Danger).Shrink(0)
-			} else if state.Added() {
-				ui.Text(f, "追加").FontSize(11).Color(theme.Success).Shrink(0)
+			if badge, _ := activationLabels(state); badge != "" {
+				color := theme.Success
+				if state.Global {
+					color = theme.MutedForeground
+				} else if state.Pending() {
+					color = theme.Danger
+				}
+				ui.Text(f, badge).FontSize(11).Color(color).Shrink(0)
 			}
 		}).Clicked() {
 			p.openPreview(item.Key)
