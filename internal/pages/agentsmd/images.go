@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/lizhian/vam/internal/previewimage"
+	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/markdown"
 )
@@ -35,11 +36,17 @@ type imageState struct {
 	bitmaps map[string]gfx.Bitmap
 }
 
-func (s *imageState) clear() {
-	if s.cancel != nil {
-		s.cancel()
+func (v *editorView) clearImages() {
+	if v.images.cancel != nil {
+		v.images.cancel()
 	}
-	*s = imageState{}
+	if len(v.images.bitmaps) > 0 {
+		// Reusing MarkdownView's layout buffers keeps previous Bitmap.Pix
+		// slices alive even after a layout with no images.
+		v.rendered = components.MarkdownView{}
+	}
+	v.images = imageState{}
+	v.ready = false
 }
 
 func (s *imageState) lookup(url string) (gfx.Bitmap, bool) {
@@ -48,8 +55,7 @@ func (s *imageState) lookup(url string) (gfx.Bitmap, bool) {
 }
 
 func (v *editorView) loadImages() {
-	v.images.clear()
-	v.ready = false
+	v.clearImages()
 	ctx, cancel := context.WithCancel(context.Background())
 	v.images.cancel = cancel
 	v.images.results = v.requests.Load(ctx, v.p.invalidate)
@@ -62,8 +68,7 @@ func (p *Page) Wake() {
 	}
 	d := v.binding
 	if d == nil || d.body.String() != v.cachedSource {
-		v.images.clear()
-		v.ready = false
+		v.clearImages()
 		return
 	}
 	for {

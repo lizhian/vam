@@ -7,9 +7,11 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/lizhian/vam/internal/previewimage"
 	"github.com/vivaui/viva/app"
@@ -126,4 +128,44 @@ func TestPreviewImageReferencesFollowTheRenderedMarkdown(t *testing.T) {
 	if _, ok := p.editor.images.lookup(url); !ok || calls.Load() != 1 {
 		t.Fatalf("layout lost the image or fetched again: %d", calls.Load())
 	}
+}
+
+// A non-empty Markdown layout holds a second reference to the decoded
+// pixels. A weak reference tests lifetime without depending on Viva internals.
+func bindTestImage(v *editorView, url string) weak.Pointer[byte] {
+	pixels := make([]byte, 256*256*4)
+	v.images.bitmaps = map[string]gfx.Bitmap{url: {Pix: pixels, Width: 256, Height: 256, Stride: 1024, ID: 123, Version: 1}}
+	v.ready = false
+	return weak.Make(&pixels[0])
+}
+
+func TestSwitchingDraftReleasesRenderedPixels(t *testing.T) {
+	const url = "https://example.invalid/image"
+	p, d := imageEditor(t, "![pic]("+url+")")
+	paint := func() {
+		p.invalidate()
+		if err := d.Pump(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pixels := bindTestImage(p.editor, url)
+	paint()
+	runtime.GC()
+	if pixels.Value() == nil {
+		t.Fatal("dropped active image")
+	}
+	id := p.store.Data.Add("next", "plain text")
+	p.selectSnippet(id)
+	for range 5 {
+		paint()
+	}
+	if p.editor.rendered.PlainText() != "plain text" || len(p.editor.images.bitmaps) != 0 {
+		t.Fatal("stale preview")
+	}
+	runtime.GC()
+	if pixels.Value() != nil {
+		t.Error("previous image still retained by a live editor")
+	}
+	runtime.KeepAlive(p)
+	runtime.KeepAlive(d)
 }

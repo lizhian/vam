@@ -103,9 +103,8 @@ func newEditor(p *Page, scope gfx.Scope) *editorView {
 }
 func (v *editorView) bind() {
 	v.code = components.CodeEditor{}
-	v.ready = false
 	v.selection = ui.TextRange{}
-	v.images.clear()
+	v.clearImages()
 	v.binding = nil
 	if d := v.p.buffer(v.selected); d != nil {
 		v.binding = &editorBinding{draft: d}
@@ -185,11 +184,11 @@ func (v *editorView) paint(c *gfx.Canvas, theme gfx.Theme) {
 // present. Resizing and new bitmaps require layout but never another parse.
 func (v *editorView) updateDocument(source string, preview bool) {
 	if v.cachedSource != source {
-		v.images.clear()
+		v.clearImages()
 		v.requests = previewimage.Batch{}
 		v.selection = ui.TextRange{}
 		v.cachedSource = source
-		v.parsed, v.ready = false, false
+		v.parsed = false
 		if !preview && !strings.Contains(source, "![") {
 			return
 		}
