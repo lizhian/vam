@@ -13,6 +13,7 @@ import (
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
+	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
 )
 
@@ -591,5 +592,32 @@ func TestDraftProvidersReuseTheBindingWithoutMixingOverlays(t *testing.T) {
 		}
 	}); got != 0 {
 		t.Errorf("provider allocs per pair = %.1f", got)
+	}
+}
+
+func TestFormattingToolbarAppliesToTheSelectedRunes(t *testing.T) {
+	for _, tc := range []struct{ action, expected string }{
+		{"标题", "# 回答"}, {"加粗", "**回答**"}, {"斜体", "*回答*"},
+		{"行内代码", "`回答`"}, {"代码块", "```\n回答\n```"},
+		{"无序列表", "- 回答"}, {"有序列表", "1. 回答"}, {"任务项", "- [ ] 回答"},
+		{"引用", "> 回答"}, {"链接", "[回答](https://)"},
+		{"表格", "\n| 列1 | 列2 |\n| --- | --- |\n| 回答 |  |\n"},
+		{"分隔线", "\n\n---\n\n回答"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			p, cfg := testPage(t)
+			driver, err := app.NewDriver(cfg, new(gfx.Canvas))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer driver.Close()
+			body := p.editor.binding.body
+			expected := strings.Replace(body.String(), "回答", tc.expected, 1)
+			body.SetSelection(text.Range{Start: 4, End: 2})
+			click(t, driver, tc.action)
+			if got := body.String(); got != expected {
+				t.Fatalf("formatted body %q, want %q", got, expected)
+			}
+		})
 	}
 }

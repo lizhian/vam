@@ -376,54 +376,18 @@ func (v *editorView) key(e gfx.KeyEvent) gfx.EventResult {
 	return gfx.EventResult{}
 }
 
-var formatLabels = []string{"H1", "B", "I", "`", "{ }", "•", "1.", "☑", "❞", "↗", "表格", "—"}
-
-func (v *editorView) format(index int) {
+func (v *editorView) format(cmd *formatCommand) {
 	if v.binding == nil {
 		return
 	}
-	d := v.binding
-	if _, composing := d.body.Composition(); composing {
+	body := v.binding.body
+	if _, composing := body.Composition(); composing {
 		return
 	}
-	r := d.body.Selection()
+	r := body.Selection()
 	r.Start, r.End = min(r.Start, r.End), max(r.Start, r.End)
-	value := []rune(d.body.String())
-	selected := string(value[r.Start:r.End])
-	prefix, suffix := "", ""
-	switch index {
-	case 0:
-		prefix = "# "
-	case 1:
-		prefix = "**"
-		suffix = "**"
-	case 2:
-		prefix = "*"
-		suffix = "*"
-	case 3:
-		prefix = "`"
-		suffix = "`"
-	case 4:
-		prefix = "```\n"
-		suffix = "\n```"
-	case 5:
-		prefix = "- "
-	case 6:
-		prefix = "1. "
-	case 7:
-		prefix = "- [ ] "
-	case 8:
-		prefix = "> "
-	case 9:
-		prefix = "["
-		suffix = "](https://)"
-	case 10:
-		prefix = "\n| 列1 | 列2 |\n| --- | --- |\n| "
-		suffix = " |  |\n"
-	case 11:
-		prefix = "\n\n---\n\n"
-	}
-	d.body.ReplaceRange(r, prefix+selected+suffix)
+	selected := body.String()[body.ByteOffset(r.Start):body.ByteOffset(r.End)]
+	body.ReplaceRange(r, cmd.prefix+selected+cmd.suffix)
 	v.p.invalidate()
 }
 

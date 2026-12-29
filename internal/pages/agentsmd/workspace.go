@@ -75,25 +75,10 @@ func (v *editorView) declare(f ui.C, theme gfx.Theme) {
 	if v.mode != "preview" {
 		ui.Row(f).FillWidth().Gap(0).Items(ui.Center).Children(func() {
 			ui.Flow(f).Basis(356).Shrink(1).Gap(6).LineGap(2).Children(func() {
-				for i, label := range formatLabels {
-					icon := gfx.Icon{}
-					switch i {
-					case 2:
-						icon = icons.Italic
-					case 10:
-						icon = icons.Table
-					case 11:
-						icon = icons.Minus
-					}
-					id := v.formats.At(i)
-					if len(icon.Commands) > 0 {
-						if iconAction(f, theme, id, formatNames[i], icon) {
-							v.format(i)
-						}
-					} else {
-						if ui.Row(f).Size(24, 24).Shrink(0).Center().Radius(4).HitWith(id, formatNames[i], gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand}).Tooltip(formatNames[i]).Hover(ui.Look{}.Background(theme.Hover)).Children(func() { ui.Text(f, label).FontSize(13).Color(theme.Foreground) }).Clicked() {
-							v.format(i)
-						}
+				for i := range formatCommands {
+					cmd := &formatCommands[i]
+					if cmd.clicked(f, theme, v.formats.At(i)) {
+						v.format(cmd)
 					}
 				}
 			})
@@ -129,7 +114,37 @@ var workspaceModes = [...]struct {
 	{"split", "分栏", icons.Columns2},
 	{"preview", "预览", icons.Eye},
 }
-var formatNames = []string{"标题", "加粗", "斜体", "行内代码", "代码块", "无序列表", "有序列表", "任务项", "引用", "链接", "表格", "分隔线"}
+
+type formatCommand struct {
+	name, glyph    string
+	icon           gfx.Icon
+	prefix, suffix string
+}
+
+var formatCommands = [...]formatCommand{
+	{name: "标题", glyph: "H1", prefix: "# "},
+	{name: "加粗", glyph: "B", prefix: "**", suffix: "**"},
+	{name: "斜体", icon: icons.Italic, prefix: "*", suffix: "*"},
+	{name: "行内代码", glyph: "`", prefix: "`", suffix: "`"},
+	{name: "代码块", glyph: "{ }", prefix: "```\n", suffix: "\n```"},
+	{name: "无序列表", glyph: "•", prefix: "- "},
+	{name: "有序列表", glyph: "1.", prefix: "1. "},
+	{name: "任务项", glyph: "☑", prefix: "- [ ] "},
+	{name: "引用", glyph: "❞", prefix: "> "},
+	{name: "链接", glyph: "↗", prefix: "[", suffix: "](https://)"},
+	{name: "表格", icon: icons.Table, prefix: "\n| 列1 | 列2 |\n| --- | --- |\n| ", suffix: " |  |\n"},
+	{name: "分隔线", icon: icons.Minus, prefix: "\n\n---\n\n"},
+}
+
+func (cmd *formatCommand) clicked(f ui.C, theme gfx.Theme, id gfx.ID) bool {
+	if cmd.glyph == "" {
+		return kit.IconButton(f, theme, kit.IconButtonSpec{ID: id, Label: cmd.name, Icon: cmd.icon})
+	}
+	return ui.Row(f).Size(kit.IconButtonSide, kit.IconButtonSide).Shrink(0).Center().Radius(4).
+		HitWith(id, cmd.name, gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand}).
+		Tooltip(cmd.name).Hover(ui.Look{}.Background(theme.Hover)).
+		Children(func() { ui.Text(f, cmd.glyph).FontSize(13).Color(theme.Foreground) }).Clicked()
+}
 
 func (v *editorView) declareTags(f ui.C, theme gfx.Theme, tags []string) {
 	if !slices.Equal(v.cachedTags, tags) {
