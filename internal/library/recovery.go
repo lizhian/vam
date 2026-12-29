@@ -170,7 +170,7 @@ func (l *Library) sourceForMarker(address string) (string, error) {
 }
 
 func (l *Library) verifyPublication(work, source, address string) (domain.Source, error) {
-	current, err := l.installed(source)
+	current, err := l.installed(source, address)
 	if err != nil {
 		return domain.Source{}, fmt.Errorf("无法确认更新结果，保留备份 %s：%w", work, err)
 	}

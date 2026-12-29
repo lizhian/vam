@@ -45,7 +45,7 @@ func (l *Library) SetExpired(source, skill string, expired bool) error {
 	if l.db == nil {
 		return fmt.Errorf("无法保存过期标记：数据库不可用")
 	}
-	item, err := l.installed(source)
+	item, err := l.installed(source, "")
 	if !slices.ContainsFunc(item.Skills, func(s domain.Skill) bool { return s.Name == skill }) {
 		if err != nil {
 			return err

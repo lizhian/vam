@@ -331,51 +331,71 @@ func legacySource(name string) (separator, repo string) {
 	return "", ""
 }
 
-// CheckCurrentSource applies on every live scan, even after a previously
-// unreadable entry is repaired. An old link is evidence that this spelling
-// cannot yet be used as a current address or expiration key.
-func (l SkillLinks) CheckCurrentSource(name string, skills []domain.Skill) error {
+// HasLegacySpelling reports when a directory name alone cannot establish
+// whether the source has already been migrated.
+func HasLegacySpelling(name string) bool {
+	sep, _ := legacySource(name)
+	return sep != ""
+}
+
+// CurrentSourceAddress reports whether the directory name can be used for
+// links and expiration marks. Current links may establish the spelling even
+// when conflicting metadata prevents remote updates.
+func (l SkillLinks) CurrentSourceAddress(name string, skills []domain.Skill, swapAddress string) (address string, current bool, err error) {
 	sep, _ := legacySource(name)
 	if sep == "" {
-		return nil
+		address, err = ReadSourceAddress(filepath.Join(l.root, name))
+		return address, true, err
+	}
+	address, current, err = l.resolveLegacy(name, sep, skills, swapAddress)
+	if !current && err == nil {
+		err = fmt.Errorf("来源 %s 尚未完成名称迁移，请修复后重启", name)
+	}
+	return address, current, err
+}
+
+// Startup and live scans must agree on which spelling is authoritative.
+// No evidence means the old format. Only startup may perform the rename.
+func (l SkillLinks) resolveLegacy(name, sep string, skills []domain.Skill, swapAddress string) (address string, current bool, err error) {
+	current, err = l.hasLink(name, "@", skills)
+	if err != nil {
+		return "", false, err
+	}
+	address, fileErr := readAddressFile(filepath.Join(l.root, name))
+	switch {
+	case fileErr == nil:
+		current = true
+	case errors.Is(fileErr, errRenamePrepared):
+		if current {
+			return "", false, fmt.Errorf("已准备改名的来源 %s 出现当前格式链接", name)
+		}
+		return "", false, nil
+	case os.IsNotExist(fileErr):
+		address, fileErr = domain.RepoOf(name), nil
+		// A validated swap can be the last evidence left by an older
+		// installation. Never use it to override a conflicting file.
+		current = current || (swapAddress != "" && address == swapAddress)
+	}
+	if !current {
+		return "", false, fileErr
 	}
 	legacy, err := l.hasLink(name, sep, skills)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	if legacy {
-		return fmt.Errorf("来源 %s 仍有旧格式链接，请完成名称迁移", name)
+		return "", false, fmt.Errorf("来源 %q 同时存在新旧格式链接，无法确定名称", name)
 	}
-	return nil
+	return address, true, fileErr
 }
 
 func (l SkillLinks) migratedName(old string, skills []domain.Skill) (string, error) {
 	if sep, repo := legacySource(old); sep != "" {
-		// a_@_b can also mean a_/_b today, and a___b can be a local
-		// name. Exact links are stronger evidence than the spelling.
-		current, err := l.hasLink(old, "@", skills)
+		_, current, err := l.resolveLegacy(old, sep, skills, "")
 		if err != nil {
 			return "", err
 		}
-		_, err = readAddressFile(filepath.Join(l.root, old))
-		switch {
-		case err == nil:
-			current = true
-		case errors.Is(err, errRenamePrepared):
-			if current {
-				return "", fmt.Errorf("已准备改名的来源 %s 出现当前格式链接", old)
-			}
-		case !os.IsNotExist(err):
-			return "", err
-		}
 		if current {
-			legacy, err := l.hasLink(old, sep, skills)
-			if err != nil {
-				return "", err
-			}
-			if legacy {
-				return "", fmt.Errorf("来源 %q 同时存在新旧格式链接，无法确定名称", old)
-			}
 			return old, nil
 		}
 		if !domain.ValidRepo(repo) {

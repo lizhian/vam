@@ -377,6 +377,67 @@ func TestPartialLegacySourceCannotChangeActivationBeforeMigration(t *testing.T) 
 	}
 }
 
+func TestUnverifiedLegacySourceCannotAcquireCurrentIdentity(t *testing.T) {
+	for _, tc := range []struct{ sep, repo string }{
+		{"_@_", "a/b"}, {"___", "a/b"}, {"__@__", "a_/_b"},
+	} {
+		t.Run(tc.sep, func(t *testing.T) {
+			cfg := legacyConfig(t, tc.sep)
+			name := "a" + tc.sep + "b"
+			if err := os.Remove(filepath.Join(cfg.EnabledDir, "vam"+tc.sep+name+tc.sep+"tdd")); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(cfg.Root, name)
+			if tc.sep == "__@__" {
+				if err := os.WriteFile(filepath.Join(dir, ".source.json"), []byte(`{"previousName":"a__@__b"}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			broken := filepath.Join(dir, "broken", "SKILL.md")
+			if err := os.MkdirAll(broken, 0700); err != nil {
+				t.Fatal(err)
+			}
+			installer := &recordingInstaller{fakeInstaller: twoSkills()}
+			cfg.Installer = installer
+			l, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := l.CanEnable(name, "tdd"); err == nil {
+				t.Error("allowed a project to use an unverified name")
+			}
+			if err := l.SetExpired(name, "tdd", true); err == nil {
+				t.Error("stored expiration under an unverified name")
+				if err := l.SetExpired(name, "tdd", false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := l.SetEnabled(name, "tdd", true); err == nil {
+				t.Error("created evidence for an unverified name")
+			}
+			if err := os.Remove(broken); err != nil {
+				t.Fatal(err)
+			}
+			l.UpdateAll(t.Context(), nil)
+			if err := l.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if len(installer.addresses) > 0 {
+				t.Errorf("updated before migration: %v", installer.addresses)
+			}
+			l, err = New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			got := l.Catalog()
+			if got.Err != nil || len(got.Sources) != 1 || got.Sources[0].Repo != tc.repo || len(got.Sources[0].Skills) != 1 || got.Sources[0].Skills[0].Enabled {
+				t.Fatalf("migration after repair: %+v", got)
+			}
+		})
+	}
+}
+
 func TestAbsoluteSkillEntrySurvivesLegacyDirectoryRename(t *testing.T) {
 	cfg := legacyConfig(t, "___")
 	dir := filepath.Join(cfg.Root, "a___b", "tdd")

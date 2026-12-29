@@ -28,7 +28,7 @@ func (l *Library) SetEnabled(source, skill string, enabled bool) error {
 	if skill != "" && !domain.ValidSkillName(skill) {
 		return domain.ErrNoSkills
 	}
-	item, scanErr := l.installed(source)
+	item, scanErr := l.installed(source, "")
 	if scanErr != nil && len(item.Skills) == 0 {
 		return scanErr
 	}
@@ -38,7 +38,7 @@ func (l *Library) SetEnabled(source, skill string, enabled bool) error {
 			continue
 		}
 		if enabled {
-			err := l.CanEnable(source, candidate.Name)
+			err := l.checkExpiration(source, candidate.Name)
 			if skill == "" && errors.Is(err, domain.ErrExpired) {
 				continue
 			}

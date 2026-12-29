@@ -15,8 +15,9 @@ import (
 // source in a batch may be replaced while an earlier one is downloading.
 type installedSource struct {
 	domain.Source
-	dir     os.FileInfo
-	readErr error
+	dir         os.FileInfo
+	currentName bool
+	readErr     error
 }
 
 func (l *Library) scan() domain.Catalog {
@@ -46,7 +47,7 @@ func (l *Library) forReplacement(name string) (installedSource, error) {
 	if _, err := l.resumeSwaps(name); err != nil {
 		return installedSource{}, err
 	}
-	return l.installed(name)
+	return l.installed(name, "")
 }
 
 // Recheck at commit time, after any download and before even removing
@@ -61,15 +62,12 @@ func (l *Library) checkReplacement(source installedSource) error {
 		return fmt.Errorf("操作期间来源目录已更换，保留原内容：%s", final)
 	}
 	// A metadata edit does not change directory identity.
-	address, err := storage.ReadSourceAddress(final)
+	address, _, err := l.links.CurrentSourceAddress(source.Name, source.Skills, "")
 	if err != nil {
 		return err
 	}
 	if address != source.Repo {
 		return fmt.Errorf("操作期间来源地址已更换，保留原内容：%s", final)
-	}
-	if err := l.links.CheckCurrentSource(source.Name, source.Skills); err != nil {
-		return err
 	}
 	if !l.links.CanReplaceSource(current, l.config.Tmp, l.config.DBPath) {
 		return fmt.Errorf("来源包含配置依赖的路径，保留原内容：%s", final)
@@ -77,7 +75,7 @@ func (l *Library) checkReplacement(source installedSource) error {
 	return nil
 }
 
-func (l *Library) installed(name string) (installedSource, error) {
+func (l *Library) installed(name, marker string) (installedSource, error) {
 	if !domain.ValidSourceName(name) || strings.HasPrefix(name, ".") {
 		return installedSource{}, domain.ErrNoSkills
 	}
@@ -91,7 +89,12 @@ func (l *Library) installed(name string) (installedSource, error) {
 		if entry.Name() != name || !storage.IsLibraryDirectory(entry) {
 			continue
 		}
-		source := l.readSource(name)
+		source := l.readSource(name, marker)
+		// A displayable document does not authorize changes under a name
+		// that may be different on the next startup.
+		if !source.currentName {
+			return installedSource{}, source.readErr
+		}
 		if len(source.Skills) == 0 && source.readErr == nil {
 			break
 		}
@@ -102,7 +105,7 @@ func (l *Library) installed(name string) (installedSource, error) {
 
 // Both targeted mutations and full scans inspect the directory itself before
 // reading its address. A directory that disappears mid-scan is a read error.
-func (l *Library) readSource(name string) installedSource {
+func (l *Library) readSource(name, marker string) installedSource {
 	source := installedSource{Source: domain.Source{Name: name}}
 	path := filepath.Join(l.config.Root, name)
 	info, err := os.Lstat(path)
@@ -116,13 +119,9 @@ func (l *Library) readSource(name string) installedSource {
 	}
 	source.dir = info
 	source.InstalledAt = info.ModTime()
-	address, addressErr := storage.ReadSourceAddress(path)
-	skills, scanErr := scanSkills(path, storage.CheckSkillDocument)
-	if err := l.links.CheckCurrentSource(name, skills); err != nil {
-		source.readErr = errors.Join(addressErr, scanErr, err)
-		return source
-	}
-	source.Repo, source.Skills = address, skills
+	var scanErr, addressErr error
+	source.Skills, scanErr = scanSkills(path, storage.CheckSkillDocument)
+	source.Repo, source.currentName, addressErr = l.links.CurrentSourceAddress(name, source.Skills, marker)
 	source.readErr = errors.Join(addressErr, scanErr)
 	return source
 }
@@ -157,7 +156,7 @@ func (l *Library) walkSources(blocked map[string]error, visit func(installedSour
 			}
 			continue
 		}
-		source := l.readSource(name)
+		source := l.readSource(name, "")
 		if pending := blocked[name]; pending != nil {
 			source.readErr = errors.Join(pending, source.readErr)
 			delete(blocked, name)
