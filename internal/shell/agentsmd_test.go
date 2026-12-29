@@ -81,7 +81,7 @@ func TestInstructionWorkspaceInShell(t *testing.T) {
 }
 
 func TestEditorNeverReinitializesMissingLibraryWithProjectReferences(t *testing.T) {
-	for _, when := range []string{"before-startup", "after-takeover"} {
+	for _, when := range []string{"before-startup", "after-takeover", "unreadable-projects"} {
 		t.Run(when, func(t *testing.T) {
 			root := t.TempDir()
 			project := filepath.Join(root, "repo")
@@ -96,7 +96,7 @@ func TestEditorNeverReinitializesMissingLibraryWithProjectReferences(t *testing.
 			if err := shared.Save(); err != nil {
 				t.Fatal(err)
 			}
-			if when == "before-startup" {
+			if when != "after-takeover" {
 				m, err := projects.Open(cfg, nil)
 				if err != nil {
 					t.Fatal(err)
@@ -114,8 +114,15 @@ func TestEditorNeverReinitializesMissingLibraryWithProjectReferences(t *testing.
 					t.Fatal(err)
 				}
 			}
-			if when == "before-startup" {
+			if when != "after-takeover" {
 				takeOffline()
+			}
+			projectsFile := filepath.Join(cfg.Root, "projects.json")
+			if when == "unreadable-projects" {
+				if err := os.Rename(projectsFile, projectsFile+".saved"); err != nil {
+					t.Fatal(err)
+				}
+				writeProjectSeed(t, cfg.Root, "projects.json", `{"version":999,"projects":{}}`)
 			}
 			session, err := headless.Open(New(domain.NewMemory(), cfg, nil).Config(), nil, headless.Options{})
 			if err != nil {
@@ -143,14 +150,30 @@ func TestEditorNeverReinitializesMissingLibraryWithProjectReferences(t *testing.
 					t.Errorf("replaced unavailable data: %s %v", name, err)
 				}
 			}
-			clickLabels("Projects", "同步项目")
+			if when == "unreadable-projects" {
+				if err := os.Rename(projectsFile+".saved", projectsFile); err != nil {
+					t.Fatal(err)
+				}
+				reopened, err := projects.Open(cfg, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := reopened.Sync()[project].Instructions; err == nil {
+					t.Error("expected missing library")
+				}
+			} else {
+				clickLabels("Projects", "同步项目")
+			}
 			if b, err := os.ReadFile(filepath.Join(project, "AGENTS.md")); err != nil || string(b) != "mine\n\nselected\n" {
 				t.Errorf("lost project content: %q %v", b, err)
 			}
 			if err := os.Rename(cfg.Instructions.Root+"-offline", cfg.Instructions.Root); err != nil {
 				t.Fatal(err)
 			}
-			clickLabels("AGENTS.md", "重新读取")
+			if when != "unreadable-projects" {
+				clickLabels("AGENTS.md")
+			}
+			clickLabels("重新读取")
 			if !hasHitLabel(session, "启用片段 demo") {
 				t.Error("retry did not open the restored library")
 			}

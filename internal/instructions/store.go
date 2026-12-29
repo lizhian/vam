@@ -29,9 +29,9 @@ type Observation struct {
 type Config struct {
 	Root, Target     string
 	RequireTargetDir bool // Project roots are owned by the user.
-	// InUse is consulted only when the snapshot is missing. Existing
+	// RequireSnapshot is consulted only when the snapshot is missing. Existing
 	// references rule out first-use initialization.
-	InUse func() bool
+	RequireSnapshot func() bool
 }
 
 type Store struct {
@@ -55,8 +55,8 @@ func Open(config Config) (*Store, error) {
 	var err error
 	s.Data, err = config.ReadSnapshot()
 	if errors.Is(err, os.ErrNotExist) {
-		if config.InUse != nil && config.InUse() {
-			return s, fmt.Errorf("指令库仍有片段被引用，请恢复文件后重试：%w", err)
+		if config.RequireSnapshot != nil && config.RequireSnapshot() {
+			return s, fmt.Errorf("无法确认指令库为首次使用，请检查项目配置或恢复指令库后重试：%w", err)
 		}
 		s.Data.Version = snapshotVersion
 		err = nil
