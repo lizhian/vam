@@ -200,10 +200,10 @@ func (p *Page) Sync() {
 
 // The manager has already applied a local edit. Only refresh the affected
 // view. Other projects reconcile on explicit refresh or a shared asset change.
-func (p *Page) selectionChanged(err error) {
+func (p *Page) selectionChanged(kind tabKind, err error) {
 	p.errorText = ""
 	result := p.results[p.selected]
-	if p.tab == tabSkills {
+	if kind == tabSkills {
 		result.Skills = err
 	} else {
 		result.Instructions = err
@@ -1050,7 +1050,7 @@ func (p *Page) skills(f ui.C, theme gfx.Theme) {
 						p.expanded = map[string]bool{}
 					}
 					p.expanded[g.Source] = true
-					p.selectionChanged(p.manager.SetSkill(p.selected, sk.Source, sk.Name, !sk.Enabled))
+					p.selectionChanged(tabSkills, p.manager.SetSkill(p.selected, sk.Source, sk.Name, !sk.Enabled))
 				}
 			})
 		}
@@ -1122,7 +1122,7 @@ func (p *Page) instructions(f ui.C, theme gfx.Theme) {
 					}
 					p.result(obsErr)
 				} else {
-					p.selectionChanged(err)
+					p.selectionChanged(tabInstructions, err)
 				}
 			}
 		})
@@ -1246,16 +1246,16 @@ func (p *Page) Dialog(f ui.C, theme gfx.Theme) {
 		}
 		if p.resolving {
 			if ui.Button(f, "保留外部内容后重新生成").Clicked() {
-				p.selectionChanged(p.manager.Resolve(p.selected, p.observation, true))
+				p.selectionChanged(tabInstructions, p.manager.Resolve(p.selected, p.observation, true))
 				p.modal.Open = false
 			}
 			if ui.Button(f, "丢弃项目外部修改").Clicked() {
-				p.selectionChanged(p.manager.Resolve(p.selected, p.observation, false))
+				p.selectionChanged(tabInstructions, p.manager.Resolve(p.selected, p.observation, false))
 				p.modal.Open = false
 			}
 		} else if ui.Button(f, "确认接管").Clicked() {
 			err := p.manager.TakeoverSnippet(p.selected, p.observation, p.pending)
-			p.selectionChanged(err)
+			p.selectionChanged(tabInstructions, err)
 			p.modal.Open = false
 		}
 	})

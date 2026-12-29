@@ -1047,10 +1047,41 @@ func TestProjectToggleDoesNotRewriteUnrelatedProjects(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(other, link)); !os.IsNotExist(err) {
 		t.Error("retry wrote to an unrelated project")
 	}
+	// The conflict banner can be used from either tab.
+	for _, label := range []string{"处理项目外部修改", "丢弃项目外部修改"} {
+		if err := session.ClickLabel(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if hasHitLabel(session, "重试项目更新") || hasHitLabel(session, "处理项目外部修改") {
+		t.Fatal("resolved the conflict from the skills tab but kept its stale error")
+	}
+	if err := os.Remove(filepath.Join(first, link)); err != nil {
+		t.Fatal(err)
+	}
+	writeProjectSeed(t, first, link, "user file")
+	writeProjectSeed(t, first, "AGENTS.md", "external again")
 	if err := session.ClickLabel("同步项目"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(other, link)); err != nil {
 		t.Fatal("explicit sync did not repair the link", err)
+	}
+	for _, label := range []string{"处理项目外部修改", "丢弃项目外部修改"} {
+		if err := session.ClickLabel(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !hasHitLabel(session, "重试项目更新") || hasHitLabel(session, "处理项目外部修改") {
+		t.Fatal("resolving instructions also dismissed the skill conflict")
+	}
+	if err := os.Remove(filepath.Join(first, link)); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.ClickLabel("重试项目更新"); err != nil {
+		t.Fatal(err)
+	}
+	if hasHitLabel(session, "重试项目更新") {
+		t.Fatal("retry did not clear the repaired skill conflict")
 	}
 }
