@@ -1,0 +1,131 @@
+"""Offline release contract. Run with python3 -m unittest discover -s tools."""
+import hashlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+
+import release
+
+
+# These are public download names. Keep this fixture independent of the
+# command that drives the workflow, including the Debian and NSIS exceptions.
+DOWNLOADS = {
+    "vam-2.3.4-darwin-amd64.dmg",
+    "vam-2.3.4-darwin-amd64.zip",
+    "vam-2.3.4-darwin-arm64.dmg",
+    "vam-2.3.4-darwin-arm64.zip",
+    "vam-2.3.4-linux-amd64.tar.gz",
+    "vam-2.3.4-linux-arm64.tar.gz",
+    "vam_2.3.4_amd64.deb",
+    "vam_2.3.4_arm64.deb",
+    "vam-2.3.4-windows-amd64-setup.exe",
+    "vam-2.3.4-windows-amd64.zip",
+    "vam-2.3.4-windows-arm64-setup.exe",
+    "vam-2.3.4-windows-arm64.zip",
+}
+
+
+class ReleaseTest(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name) / "release fixture"
+        self.script = self.root / "tools/release.py"
+        self.script.parent.mkdir(parents=True)
+        shutil.copyfile(release.__file__, self.script)
+        self.packages = self.root / "packages"
+        self.packages.mkdir()
+
+    def command(self, *args, success=True):
+        result = subprocess.run(
+            [sys.executable, self.script, *args], cwd=self.root,
+            capture_output=True, text=True, check=False,
+        )
+        if success:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+        return result.stdout
+
+    def test_checked_in_version_matches_manifest(self):
+        app = tomllib.loads((release.ROOT / "viva.toml").read_text())["app"]
+        version = (release.ROOT / "internal/version/version.txt").read_text()
+        self.assertEqual(version, app["version"] + "\n")
+        self.assertEqual(release.version_of("v" + app["version"]), app["version"])
+        self.assertEqual(app["executable"], "vam")
+
+    def test_strict_tags(self):
+        for tag in ("v0.0.0", "v1.20.300"):
+            self.assertEqual(release.version_of(tag), tag[1:])
+        for tag in ("", "1.2.3", "v01.2.3", "v1.02.3", "v1.2.3-rc", "v1.2.3\n", "v1.2.3/other"):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                release.version_of(tag)
+
+    def test_prepare_only_changes_app_version(self):
+        before = b'[app]\r\nversion = "1.0.0" # app\r\n\r\n[build]\r\nversion = "7"\r\n'
+        manifest = self.root / "viva.toml"
+        manifest.write_bytes(before)
+        version = self.root / "internal/version/version.txt"
+        version.parent.mkdir(parents=True)
+        version.write_text("1.0.0\n")
+        for _ in range(2):
+            self.command("prepare", "v2.3.4")
+            self.assertEqual(manifest.read_bytes(), before.replace(b"1.0.0", b"2.3.4"))
+            self.assertEqual(version.read_bytes(), b"2.3.4\n")
+
+    def test_bad_manifest_does_not_change_either_file(self):
+        version = self.root / "internal/version/version.txt"
+        version.parent.mkdir(parents=True)
+        manifest = self.root / "viva.toml"
+        for body in ('[build]\nversion = "7"\n', '[app]\nversion = "1"\nversion = "2"\n'):
+            with self.subTest(body=body):
+                version.write_text("1.0.0\n")
+                manifest.write_text(body)
+                self.command("prepare", "v2.3.4", success=False)
+                self.assertEqual(manifest.read_text(), body)
+                self.assertEqual(version.read_text(), "1.0.0\n")
+
+    def test_verify_target_and_reject_partial_selection(self):
+        for ext in ("zip", "dmg"):
+            (self.packages / ("vam-2.3.4-darwin-arm64." + ext)).write_bytes(b"package")
+        (self.packages / "vam.app").mkdir()
+        target = ("--target", "darwin", "--arch", "arm64")
+        args = ("v2.3.4", "--dir", self.packages)
+        self.command("verify", *args, *target)
+        for selection in (target[:2], target[2:], ("--target", "unknown", "--arch", "arm64")):
+            self.command("verify", *args, *selection, success=False)
+        self.command("checksums", *args, *target, success=False)
+        self.assertFalse((self.packages / "SHA256SUMS").exists())
+
+    def test_checksums_cover_the_public_matrix_in_stable_order(self):
+        for name in DOWNLOADS:
+            (self.packages / name).write_bytes(name.encode())
+        self.command("checksums", "v2.3.4", "--dir", self.packages)
+        expected = "".join(
+            f"{hashlib.sha256(name.encode()).hexdigest()}  {name}\n" for name in sorted(DOWNLOADS)
+        )
+        self.assertEqual((self.packages / "SHA256SUMS").read_text(), expected)
+
+    def test_verify_fails_for_missing_empty_foreign_or_linked_file(self):
+        for name in DOWNLOADS:
+            (self.packages / name).write_bytes(b"package")
+        selected = self.packages / sorted(DOWNLOADS)[0]
+        for kind in ("missing", "empty", "extra", "link"):
+            with self.subTest(kind=kind):
+                selected.unlink()
+                if kind == "empty":
+                    selected.touch()
+                if kind == "extra":
+                    selected.write_bytes(b"package")
+                    (self.packages / "extra").touch()
+                if kind == "link":
+                    selected.symlink_to(self.script)
+                self.command("checksums", "v2.3.4", "--dir", self.packages, success=False)
+                self.assertFalse((self.packages / "SHA256SUMS").exists())
+                (self.packages / "extra").unlink(missing_ok=True)
+                selected.unlink(missing_ok=True)
+                selected.write_bytes(b"package")

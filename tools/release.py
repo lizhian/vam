@@ -20,6 +20,33 @@ def version_of(tag):
     return tag[1:]
 
 
+def prepare(version):
+    # Edit the one quoted value in [app]. Preserve comments, line endings
+    # and unrelated versions without reserializing the whole manifest.
+    manifest = ROOT / "viva.toml"
+    embedded = ROOT / "internal/version/version.txt"
+    if any(not path.is_file() or path.is_symlink() for path in (manifest, embedded)):
+        raise ValueError("expected regular manifest and embedded version files")
+    lines = manifest.read_bytes().splitlines(keepends=True)
+    in_app = False
+    matches = []
+    for i, line in enumerate(lines):
+        key = line.partition(b"#")[0].strip()
+        if key.startswith(b"["):
+            in_app = key == b"[app]"
+        if in_app:
+            match = re.fullmatch(rb'[ \t]*version[ \t]*=[ \t]*"([^"\r\n]*)"[ \t]*(?:#[^\r\n]*)?\r?\n?', line)
+            if match:
+                matches.append((i, match))
+    if len(matches) != 1:
+        raise ValueError("viva.toml must contain exactly one quoted [app] version")
+    i, match = matches[0]
+    start, end = match.span(1)
+    lines[i] = lines[i][:start] + version.encode() + lines[i][end:]
+    manifest.write_bytes(b"".join(lines))
+    embedded.write_bytes((version + "\n").encode())
+
+
 def expected(version, target=None, arch=None):
     return {
         pattern.format(stem=STEM, version=version, arch=architecture)
@@ -30,7 +57,12 @@ def expected(version, target=None, arch=None):
 
 
 def verify(directory, names):
-    actual = {path.name for path in directory.iterdir() if path.is_file()}
+    actual = set()
+    for path in directory.iterdir():
+        if path.is_symlink():
+            raise ValueError(f"unexpected symbolic link: {path.name}")
+        if path.is_file():
+            actual.add(path.name)
     if actual != names:
         raise ValueError(f"package matrix mismatch; missing={sorted(names - actual)}, unexpected={sorted(actual - names)}")
     for name in names:
@@ -48,12 +80,7 @@ def main():
     args = parser.parse_args()
     version = version_of(args.tag)
     if args.command == "prepare":
-        manifest = ROOT / "viva.toml"
-        content, count = re.subn(r'^version\s*=\s*"[^"\n]*"\s*$', f'version = "{version}"', manifest.read_text(), flags=re.MULTILINE)
-        if count != 1:
-            raise ValueError("viva.toml must contain exactly one version")
-        manifest.write_text(content)
-        (ROOT / "internal/version/version.txt").write_text(version + "\n")
+        prepare(version)
         print(f"Preparing {args.tag}")
         return
     if args.dir is None:

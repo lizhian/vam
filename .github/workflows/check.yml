@@ -22,6 +22,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - name: Test release contracts and checked-in version
+        run: python3 -B -m unittest discover -s tools
       - name: Prepare tag version
         if: inputs.release_tag != ''
         env:

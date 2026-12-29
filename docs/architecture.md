@@ -37,7 +37,7 @@ domain, sqlitefile, previewimage, icons, version → 无仓内依赖
 | 编辑器远程图片 | AGENTS.md 页从 Markdown 解析结果收集引用，`previewimage.Batch` 约束请求、超时、解码和结果交付 | 仅手动加载，按批次隔离。窗口线程持有当前文档的位图与布局。见 [ADR 0016](adr/0016-preview-image-loading.md) |
 | 只读文档 | `domain.Document.WithHeading` 生成正文和声明。`pages.Reader` 持有布局、滚动、选择和链接 | 每帧消费一次布局位置。Skills 可打开技能内关联文档，Projects 只允许外部跳转。AGENTS.md 编辑器保留独立的编辑、联动滚动和按需图片处理 |
 | 数据目录与迁移 | `storage` 管 `~/.vam`、旧目录和迁移冲突 | 旧名、旧链接及快照版本是已有数据契约。迁移顺序见 ADR 0002、0004、0005、0010 |
-| 打包和版本 | [发布流程](releases.md)、`tools/release.py`、`go.mod` | 标签决定发布版本，清单和内嵌标签同步。目标为 macOS、Linux、Windows 各 amd64、arm64 |
+| 打包和版本 | [发布流程](releases.md)、`tools/release.py`、`go.mod` | 开发版本以 viva.toml 的 app.version 为准，CI 检查 Go 内嵌版本。发布时由标签同步两个文件。目标为 macOS、Linux、Windows 各 amd64、arm64 |
 
 ## 变更如何传递
 
