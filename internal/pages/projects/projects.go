@@ -15,7 +15,6 @@ import (
 	"github.com/lizhian/vam/internal/pages"
 	model "github.com/lizhian/vam/internal/projects"
 	"github.com/vivaui/viva/app"
-	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 )
@@ -623,38 +622,35 @@ func (p *Page) Header(f ui.C, theme gfx.Theme) {
 		p.drawSettingsHeader(f, theme)
 		return
 	}
-	ui.Column(f).Height(32).Shrink(0).FillWidth().Children(func() {
-		ui.Row(f).Basis(0).Grow(1).FillWidth().PadSides(0, 8, 0, 16).Gap(8).Items(ui.Center).MovesWindow().Children(func() {
-			if p.selected == "" {
-				ui.Text(f, p.Name()).FontSize(12).Bold().Basis(0).Grow(1).Ellipsis()
-				return
-			}
-			title := p.selectedItem.Title
-			if title == "" {
-				title = filepath.Base(p.selected)
-			}
-			ui.Text(f, title).FontSize(12).Bold().Basis(0).Grow(1).Ellipsis()
-			if p.selectedItem.ToolsLabel != "" {
-				ui.Text(f, p.selectedItem.ToolsLabel).FontSize(11).Muted().Shrink(0)
-			}
-			if kit.IconButton(f, theme, kit.IconButtonSpec{
-				ID:       p.ids.revealFolder,
-				Label:    "打开项目目录",
-				Icon:     icons.FolderOpen,
-				Disabled: p.folder.Busy(),
-			}) {
-				target := p.selected
-				p.folder.Open(p.invalidator, func() (string, error) { return target, nil })
-			}
-			if kit.IconButton(f, theme, kit.IconButtonSpec{
-				ID:    p.ids.refreshHeader,
-				Label: "同步项目",
-				Icon:  icons.RefreshCw,
-			}) {
-				p.refreshAndSync()
-			}
-		})
-		ui.Row(f).Height(1).Shrink(0).FillWidth().Background(theme.Border)
+	title := p.selectedItem.Title
+	if p.selected == "" {
+		title = p.Name()
+	} else if title == "" {
+		title = filepath.Base(p.selected)
+	}
+	kit.Toolbar(f, theme, kit.ToolbarSpec{Title: title}, func() {
+		if p.selected == "" {
+			return
+		}
+		if p.selectedItem.ToolsLabel != "" {
+			ui.Text(f, p.selectedItem.ToolsLabel).FontSize(11).Muted().Shrink(0)
+		}
+		if kit.IconButton(f, theme, kit.IconButtonSpec{
+			ID:       p.ids.revealFolder,
+			Label:    "打开项目目录",
+			Icon:     icons.FolderOpen,
+			Disabled: p.folder.Busy(),
+		}) {
+			target := p.selected
+			p.folder.Open(p.invalidator, func() (string, error) { return target, nil })
+		}
+		if kit.IconButton(f, theme, kit.IconButtonSpec{
+			ID:    p.ids.refreshHeader,
+			Label: "同步项目",
+			Icon:  icons.RefreshCw,
+		}) {
+			p.refreshAndSync()
+		}
 	})
 }
 
@@ -924,15 +920,8 @@ func (p *Page) toggleGroup(g sourceGroup) {
 }
 
 func projectSwitch(f ui.C, theme gfx.Theme, id gfx.ID, label string, enabled, global bool) bool {
-	_, hitHeight := components.SwitchHitExtent(theme, true)
-	var toggle ui.Box
-	ui.Row(f).Shrink(0).Height(hitHeight).Items(ui.Center).PadSides(0, 8, 0, 2).Clip().Children(func() {
-		toggle = kit.EnableSwitch(f, theme, kit.EnableSwitchSpec{
-			ID:       id,
-			Label:    label,
-			State:    kit.EnableStateOf(enabled),
-			Disabled: global,
-		})
+	toggle := kit.ListSwitch(f, theme, 8, kit.EnableSwitchSpec{
+		ID: id, Label: label, State: kit.EnableStateOf(enabled), Disabled: global,
 	})
 	return !global && toggle.Clicked()
 }

@@ -51,14 +51,10 @@ func (p *Page) reloadTempDirs() {
 }
 
 func (p *Page) drawSettingsHeader(f ui.C, theme gfx.Theme) {
-	ui.Column(f).Height(32).Shrink(0).FillWidth().Children(func() {
-		ui.Row(f).Basis(0).Grow(1).FillWidth().PadSides(0, 8, 0, 16).Gap(8).Items(ui.Center).MovesWindow().Children(func() {
-			ui.Text(f, "Projects 设置").FontSize(12).Bold().Basis(0).Grow(1).Ellipsis()
-			if ui.Button(f.Key("settings-back"), "返回").Outline().XSmall().Shrink(0).Clicked() {
-				p.closeSettings()
-			}
-		})
-		ui.Row(f).Height(1).Shrink(0).FillWidth().Background(theme.Border)
+	kit.Toolbar(f, theme, kit.ToolbarSpec{Title: "Projects 设置"}, func() {
+		if ui.Button(f.Key("settings-back"), "返回").Outline().XSmall().Shrink(0).Clicked() {
+			p.closeSettings()
+		}
 	})
 }
 

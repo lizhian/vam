@@ -78,12 +78,7 @@ func (p *Page) Key(event gfx.KeyEvent) gfx.EventResult {
 
 // Header paints the page header bar.
 func (p *Page) Header(f ui.C, theme gfx.Theme) {
-	ui.Column(f).Height(32).Shrink(0).FillWidth().Children(func() {
-		ui.Row(f).Basis(0).Grow(1).FillWidth().PadSides(0, 8, 0, 16).Gap(8).Items(ui.Center).MovesWindow().Children(func() {
-			ui.Text(f, p.Name()).FontSize(12).Bold().Basis(0).Grow(1).Ellipsis()
-		})
-		ui.Row(f).Height(1).Shrink(0).FillWidth().Background(theme.Border)
-	})
+	kit.Toolbar(f, theme, kit.ToolbarSpec{Title: p.Name()}, nil)
 }
 
 // Content paints the settings items.

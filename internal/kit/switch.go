@@ -107,3 +107,14 @@ func paintEnableSwitch(d *ui.DrawContext, partial bool, progress float32) {
 	thumbY := d.Rect.Y + (d.Rect.Height-thumbSize)/2
 	d.Canvas.Rounded(gfx.Rect{X: thumbX, Y: thumbY, Width: thumbSize, Height: thumbSize}, thumbSize/2, look.Thumb)
 }
+
+// ListSwitch clips the hit region to keep clicks on the label independent
+// while preserving the clickable margin to the right of the track.
+func ListSwitch(f ui.C, theme gfx.Theme, inset float32, spec EnableSwitchSpec) ui.Box {
+	_, hitHeight := components.SwitchHitExtent(theme, true)
+	var toggle ui.Box
+	ui.Row(f).Shrink(0).Height(hitHeight).Items(ui.Center).PadSides(0, inset, 0, 2).Clip().Children(func() {
+		toggle = EnableSwitch(f, theme, spec)
+	})
+	return toggle
+}

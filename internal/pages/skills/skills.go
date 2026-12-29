@@ -1115,17 +1115,6 @@ func failureMessage(err error) string {
 	}
 }
 
-// listSwitch reserves 2px before the track and searchInset after it, clipping
-// Viva's hit region so row clicks stay independent while the right margin stays clickable.
-func listSwitch(f ui.C, theme gfx.Theme, spec kit.EnableSwitchSpec) ui.Box {
-	_, hitHeight := components.SwitchHitExtent(theme, true)
-	var toggle ui.Box
-	ui.Row(f).Shrink(0).Height(hitHeight).Items(ui.Center).PadSides(0, searchInset, 0, 2).Clip().Children(func() {
-		toggle = kit.EnableSwitch(f, theme, spec)
-	})
-	return toggle
-}
-
 // drawSourceActions aggregates every skill, including ones hidden by search.
 func (p *Page) drawSourceActions(f ui.C, theme gfx.Theme, branch int, row gfx.State) {
 	source := p.sources[branch]
@@ -1150,7 +1139,7 @@ func (p *Page) drawSourceActions(f ui.C, theme gfx.Theme, branch int, row gfx.St
 	update.Disabled = p.updating || p.installing
 	disabled := update.Disabled || available == 0
 	ui.Row(f).Shrink(0).Items(ui.Center).Children(func() {
-		toggle := listSwitch(f, theme, kit.EnableSwitchSpec{
+		toggle := kit.ListSwitch(f, theme, searchInset, kit.EnableSwitchSpec{
 			ID:       p.branchSwitchIDs[branch],
 			Label:    p.branchSwitchLabels[branch],
 			State:    state,
@@ -1178,7 +1167,7 @@ func (p *Page) drawSkillSwitch(f ui.C, theme gfx.Theme, branch, leaf int) {
 	source := p.sources[branch]
 	skill := source.Skills[leaf]
 	disabled := p.updating || p.installing || skill.Expired
-	toggle := listSwitch(f, theme, kit.EnableSwitchSpec{
+	toggle := kit.ListSwitch(f, theme, searchInset, kit.EnableSwitchSpec{
 		ID:       p.leafSwitchIDs[branch][leaf],
 		Label:    p.leafSwitchLabels[branch][leaf],
 		State:    kit.EnableStateOf(skill.Enabled),
@@ -1205,39 +1194,34 @@ func (p *Page) setEnabled(source, skill string, enabled bool) {
 // Header stays above the independent document and preview scroll areas.
 func (p *Page) Header(f ui.C, theme gfx.Theme) {
 	p.expiryVisible = false
-	ui.Column(f).Height(32).Shrink(0).FillWidth().Children(func() {
-		ui.Row(f).Basis(0).Grow(1).FillWidth().PadSides(0, 4, 0, 16).Gap(12).Items(ui.Center).MovesWindow().Children(func() {
-			name := p.main.document.Name
-			if name == "" {
-				name = p.Title()
-			}
-			ui.Text(f, name).FontSize(12).Bold().Basis(0).Grow(1).Ellipsis()
-			if p.chosen.skill == "" {
-				return
-			}
-			if kit.IconButton(f, theme, kit.IconButtonSpec{ID: p.ids.skillFolder, Label: "技能文件夹", Icon: icons.FolderOpen, Disabled: p.folder.Busy()}) {
-				chosen := p.chosen
-				p.folder.Open(p.invalidator, func() (string, error) {
-					return p.store.SkillFolder(chosen.source, chosen.skill)
-				})
-			}
-			if p.main.err == nil {
-				ui.Text(f, p.characterLabel).FontSize(11).Muted().Shrink(0)
-			}
-			// Keep the label with its control; the switch already reserves a generous hit area.
-			ui.Row(f).Shrink(0).Gap(0).Items(ui.Center).Children(func() {
-				ui.Text(f, "过期").FontSize(11).Muted().Shrink(0)
-				width, height := components.SwitchHitExtent(theme, true)
-				p.expirySlot = ui.Slot(f).Size(width, height).Shrink(0).MarginSides(0, 0, 0, -4)
-				p.expiryVisible = true
+	name := p.main.document.Name
+	if name == "" {
+		name = p.Title()
+	}
+	kit.Toolbar(f, theme, kit.ToolbarSpec{Title: name, EndInset: 4, Gap: 12}, func() {
+		if p.chosen.skill == "" {
+			return
+		}
+		if kit.IconButton(f, theme, kit.IconButtonSpec{ID: p.ids.skillFolder, Label: "技能文件夹", Icon: icons.FolderOpen, Disabled: p.folder.Busy()}) {
+			chosen := p.chosen
+			p.folder.Open(p.invalidator, func() (string, error) {
+				return p.store.SkillFolder(chosen.source, chosen.skill)
 			})
-			if kit.IconButton(f, theme, kit.IconButtonSpec{ID: p.ids.remove, Label: "删除来源", Icon: icons.Trash, Disabled: p.installing || p.updating}) {
-				p.removeSource = p.chosen.source
-				p.removeModal.Open = true
-			}
-
+		}
+		if p.main.err == nil {
+			ui.Text(f, p.characterLabel).FontSize(11).Muted().Shrink(0)
+		}
+		// Keep the label with its control; the switch already reserves a generous hit area.
+		ui.Row(f).Shrink(0).Gap(0).Items(ui.Center).Children(func() {
+			ui.Text(f, "过期").FontSize(11).Muted().Shrink(0)
+			width, height := components.SwitchHitExtent(theme, true)
+			p.expirySlot = ui.Slot(f).Size(width, height).Shrink(0).MarginSides(0, 0, 0, -4)
+			p.expiryVisible = true
 		})
-		ui.Row(f).Height(1).Shrink(0).FillWidth().Background(theme.Border)
+		if kit.IconButton(f, theme, kit.IconButtonSpec{ID: p.ids.remove, Label: "删除来源", Icon: icons.Trash, Disabled: p.installing || p.updating}) {
+			p.removeSource = p.chosen.source
+			p.removeModal.Open = true
+		}
 	})
 }
 
