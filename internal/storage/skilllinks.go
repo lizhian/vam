@@ -85,31 +85,44 @@ const (
 	linkForeign
 )
 
-// Reading the target first keeps catalog reads to one operation for both
-// links and missing paths. A failed read of an existing symlink is an error,
-// never evidence that migration or cleanup can disregard it.
-func inspectLink(link, target string) (linkState, error) {
-	actual, err := linkTarget(link)
-	if err == nil {
-		if actual == target {
-			return linkOwned, nil
+// ENOENT can mean a missing link or an offline parent symlink. A write
+// may rely on absence only if the closest existing ancestor is reachable.
+func checkLinkParent(dir string) error {
+	for {
+		info, err := os.Lstat(dir)
+		if err == nil {
+			if info.Mode()&os.ModeSymlink != 0 {
+				_, err = os.Stat(dir)
+			}
+			return err
 		}
-		return linkForeign, nil
+		parent := filepath.Dir(dir)
+		if !errors.Is(err, os.ErrNotExist) || dir == parent {
+			return err
+		}
+		dir = parent
 	}
+}
+
+func inspectLink(link, target string) (linkState, error) {
+	info, err := statGeneratedName(link)
 	if errors.Is(err, os.ErrNotExist) {
-		return linkMissing, nil
+		return linkMissing, checkLinkParent(filepath.Dir(link))
 	}
-	info, statErr := statGeneratedName(link)
-	if errors.Is(statErr, os.ErrNotExist) {
-		return linkMissing, nil
-	}
-	if statErr != nil {
-		return 0, statErr
+	if err != nil {
+		return 0, err
 	}
 	if info.Mode()&os.ModeSymlink == 0 {
 		return linkForeign, nil
 	}
-	return 0, err
+	actual, err := linkTarget(link)
+	if err != nil {
+		return 0, err
+	}
+	if actual == target {
+		return linkOwned, nil
+	}
+	return linkForeign, nil
 }
 
 // Enabled requires both an owned link and a usable skill document.
@@ -118,11 +131,13 @@ func (l SkillLinks) Enabled(source, skill string) bool {
 		return false
 	}
 	link := l.path(source, skill)
-	if state, err := inspectLink(link, filepath.Join(l.root, source, skill)); err != nil || state != linkOwned {
+	// Reads need no proof of absence. Missing and offline both mean off.
+	actual, err := linkTarget(link)
+	if err != nil {
 		return false
 	}
 	dir, err := SkillDirectory(l.root, source, skill)
-	if err != nil {
+	if err != nil || actual != dir {
 		return false
 	}
 	target, err := os.Stat(dir)

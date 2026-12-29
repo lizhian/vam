@@ -133,6 +133,12 @@ func TestCurrentLinkDisambiguatesFormerSeparators(t *testing.T) {
 			if body, err := os.ReadFile(filepath.Join(link, "SKILL.md")); err != nil || string(body) != "mine" {
 				t.Fatalf("moved the current source: %q %v", body, err)
 			}
+			restore = offlineEnabledDir(t, &cfg, "parent")
+			if l, err := New(cfg); err == nil {
+				l.Close()
+				t.Error("reinterpreted source while the enabled directory was offline")
+			}
+			restore()
 			for range 2 {
 				l, err := New(cfg)
 				if err != nil {

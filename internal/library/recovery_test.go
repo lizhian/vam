@@ -248,6 +248,68 @@ func TestRestartFinishesPruningAfterPublication(t *testing.T) {
 	}
 }
 
+func TestOfflineEnabledDirectoryPreservesCleanupEvidence(t *testing.T) {
+	for _, kind := range []string{"directory", "parent"} {
+		t.Run(kind, func(t *testing.T) {
+			cfg, _, previous := interruptedPublication(t, "a/b")
+			restore := offlineEnabledDir(t, &cfg, kind)
+			l, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			if catalog := l.Catalog(); catalog.Err == nil || len(catalog.Sources) != 1 {
+				t.Errorf("offline link target was treated as empty: %+v", catalog)
+			}
+			if _, err := os.Stat(previous); err != nil {
+				t.Error("lost cleanup evidence", err)
+			}
+			restore()
+			if err := l.UpdateSource(t.Context(), "a@b", nil).Err; err != nil {
+				t.Fatal(err)
+			}
+			catalog := l.Catalog()
+			if catalog.Err != nil || len(catalog.Sources) != 1 || len(catalog.Sources[0].Skills) != 2 || catalog.Sources[0].Skills[0].Enabled || !catalog.Sources[0].Skills[1].Enabled {
+				t.Fatalf("returning skill inherited a stale link: %+v", catalog)
+			}
+		})
+	}
+}
+
+// The configured directory or one of its parents redirects to a volume
+// which is temporarily offline. Neither case is an empty set of links.
+func offlineEnabledDir(t *testing.T, cfg *Config, kind string) func() {
+	t.Helper()
+	base := filepath.Dir(cfg.EnabledDir)
+	volume := filepath.Join(base, "volume")
+	alias := filepath.Join(base, "alias")
+	dest := volume
+	if kind == "parent" {
+		if err := os.Mkdir(volume, 0700); err != nil {
+			t.Fatal(err)
+		}
+		dest = filepath.Join(volume, "skills")
+	}
+	if err := os.Rename(cfg.EnabledDir, dest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(volume, alias); err != nil {
+		t.Fatal(err)
+	}
+	cfg.EnabledDir = alias
+	if kind == "parent" {
+		cfg.EnabledDir = filepath.Join(alias, "skills")
+	}
+	if err := os.Rename(volume, volume+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := os.Rename(volume+".saved", volume); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestRecoveryPreservesUnverifiedBackups(t *testing.T) {
 	for _, tc := range []struct{ name, source, address string }{
 		{"unrecognized", "local", ""},
