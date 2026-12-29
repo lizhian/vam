@@ -361,6 +361,7 @@ func (p *Page) reloadView() {
 		v.Retained,
 		func(id string) gfx.ID { return p.tree.ID(p.retainedScope, id) },
 	)
+	p.filterItems()
 }
 
 func (p *Page) result(err error) {
@@ -640,6 +641,7 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 	}
 	if p.itemSearch.Update() {
 		p.foldOverride = false
+		p.filterItems()
 	}
 
 	ui.Column(f).Grow(1).FillWidth().PadSides(10, 16, 10, 16).Gap(8).Children(func() {
@@ -702,6 +704,7 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 					kind := statusFilter(i)
 					if option.clicked(f, theme, p.statusFilter == kind) {
 						p.statusFilter = kind
+						p.filterItems()
 						p.foldOverride = false
 					}
 				}
@@ -817,6 +820,7 @@ func (p *Page) tabButton(f ui.C, theme gfx.Theme, id gfx.ID, kind tabKind, label
 		})
 	}).Clicked() && p.tab != kind {
 		p.tab = kind
+		p.filterItems()
 		p.foldOverride = false
 		p.preview.close()
 	}
@@ -826,7 +830,7 @@ func (p *Page) drawFoldButton(f ui.C, theme gfx.Theme) {
 	hasVisible := false
 	anyOpen := false
 	for _, g := range p.groups {
-		if !p.groupHasVisibleSkills(g) {
+		if !g.Visible {
 			continue
 		}
 		hasVisible = true
@@ -856,15 +860,6 @@ func (p *Page) drawFoldButton(f ui.C, theme gfx.Theme) {
 	}
 }
 
-func (p *Page) groupHasVisibleSkills(g sourceGroup) bool {
-	for _, sk := range g.Skills {
-		if matchSkill(g, sk, p.statusFilter, p.itemSearch.Query()) {
-			return true
-		}
-	}
-	return false
-}
-
 func (p *Page) isGroupOpen(g sourceGroup) bool {
 	if open, ok := p.expanded[g.Source]; ok {
 		return open
@@ -882,7 +877,7 @@ func (p *Page) toggleGroup(g sourceGroup) {
 	}
 	if (p.itemSearch.Query() != "" || p.statusFilter != statusFilterAll) && !p.foldOverride {
 		for _, item := range p.groups {
-			if p.groupHasVisibleSkills(item) {
+			if item.Visible {
 				p.expanded[item.Source] = true
 			}
 		}
@@ -905,7 +900,7 @@ func (p *Page) skills(f ui.C, theme gfx.Theme) {
 	}
 	drawnGroups := 0
 	for _, g := range p.groups {
-		if !p.groupHasVisibleSkills(g) {
+		if !g.Visible {
 			continue
 		}
 		drawnGroups++
@@ -934,7 +929,7 @@ func (p *Page) skills(f ui.C, theme gfx.Theme) {
 			continue
 		}
 		for _, sk := range g.Skills {
-			if !matchSkill(g, sk, p.statusFilter, p.itemSearch.Query()) {
+			if !sk.Visible {
 				continue
 			}
 			active := p.preview.key == sk.Key
@@ -992,7 +987,7 @@ func (p *Page) instructions(f ui.C, theme gfx.Theme) {
 
 	shownSnippets := 0
 	for _, sn := range p.snippets {
-		if !matchSnippet(sn, p.statusFilter, p.itemSearch.Query()) {
+		if !sn.Visible {
 			continue
 		}
 		shownSnippets++
@@ -1031,7 +1026,7 @@ func (p *Page) instructions(f ui.C, theme gfx.Theme) {
 
 	shownRetained := false
 	for _, r := range p.retained {
-		if !matchRetained(r, p.statusFilter, p.itemSearch.Query()) {
+		if !r.Visible {
 			continue
 		}
 		if !shownRetained {

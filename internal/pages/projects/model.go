@@ -68,7 +68,8 @@ type projectNodeVisibility struct {
 }
 
 type skillItem struct {
-	Key string
+	Visible bool
+	Key     string
 	model.Skill
 	LowerName   string
 	RowID       gfx.ID
@@ -78,6 +79,7 @@ type skillItem struct {
 }
 
 type sourceGroup struct {
+	Visible      bool
 	Key          string
 	Source       string
 	Label        string
@@ -90,7 +92,8 @@ type sourceGroup struct {
 }
 
 type snippetItem struct {
-	Key string
+	Visible bool
+	Key     string
 	model.Snippet
 	LowerName   string
 	LowerBody   string
@@ -101,7 +104,8 @@ type snippetItem struct {
 }
 
 type retainedItem struct {
-	Key string
+	Visible bool
+	Key     string
 	instructions.Snippet
 	LowerName   string
 	LowerBody   string
@@ -494,21 +498,44 @@ func compareSkillItems(a, b skillItem) int {
 	return strings.Compare(a.Name, b.Name)
 }
 
-func matchSkill(g sourceGroup, sk skillItem, filter statusFilter, query string) bool {
+// Project-only selections may be temporarily disabled when a link is
+// unavailable. Global inheritance never counts as a project addition.
+func (filter statusFilter) accepts(enabled, added bool) bool {
 	switch filter {
 	case statusFilterEnabled:
-		if !sk.Enabled {
-			return false
-		}
+		return enabled
 	case statusFilterAdded:
-		if !sk.Selected || sk.Global {
-			return false
-		}
-	}
-	if query == "" {
+		return added
+	default:
 		return true
 	}
-	return strings.Contains(g.LowerLabel, query) || strings.Contains(sk.LowerName, query)
+}
+
+// Evaluate only the active tab, once per change. A skill search must not
+// scan the bodies of unrelated instruction snippets.
+func (p *Page) filterItems() {
+	if p.tab == tabInstructions {
+		query := p.itemSearch.Query()
+		for i := range p.snippets {
+			sn := &p.snippets[i]
+			sn.Visible = matchSnippet(*sn, p.statusFilter, query)
+		}
+		for i := range p.retained {
+			r := &p.retained[i]
+			r.Visible = matchRetained(*r, p.statusFilter, query)
+		}
+		return
+	}
+	for i := range p.groups {
+		group := &p.groups[i]
+		group.Visible = false
+		for j := range group.Skills {
+			skill := &group.Skills[j]
+			skill.Visible = p.statusFilter.accepts(skill.Enabled, skill.Selected && !skill.Global) &&
+				p.itemSearch.MatchesSkill(group.LowerLabel, skill.LowerName)
+			group.Visible = group.Visible || skill.Visible
+		}
+	}
 }
 
 func buildSnippetItems(snippets []model.Snippet, rowID, switchID func(string) gfx.ID) ([]snippetItem, int) {
@@ -540,20 +567,7 @@ func buildSnippetItems(snippets []model.Snippet, rowID, switchID func(string) gf
 }
 
 func matchSnippet(sn snippetItem, filter statusFilter, query string) bool {
-	switch filter {
-	case statusFilterEnabled:
-		if !sn.Enabled {
-			return false
-		}
-	case statusFilterAdded:
-		if !sn.Selected || sn.Global {
-			return false
-		}
-	}
-	if query == "" {
-		return true
-	}
-	return strings.Contains(sn.LowerName, query) || strings.Contains(sn.LowerBody, query)
+	return filter.accepts(sn.Enabled, sn.Selected && !sn.Global) && (strings.Contains(sn.LowerName, query) || strings.Contains(sn.LowerBody, query))
 }
 
 func buildRetainedItems(retained []instructions.Snippet, rowID func(string) gfx.ID) []retainedItem {
@@ -581,16 +595,5 @@ func buildRetainedItems(retained []instructions.Snippet, rowID func(string) gfx.
 }
 
 func matchRetained(r retainedItem, filter statusFilter, query string) bool {
-	switch filter {
-	case statusFilterEnabled:
-		if !r.Enabled {
-			return false
-		}
-	case statusFilterAdded:
-		return false
-	}
-	if query == "" {
-		return true
-	}
-	return strings.Contains(r.LowerName, query) || strings.Contains(r.LowerBody, query)
+	return filter.accepts(r.Enabled, false) && (strings.Contains(r.LowerName, query) || strings.Contains(r.LowerBody, query))
 }

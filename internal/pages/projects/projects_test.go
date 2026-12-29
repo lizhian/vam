@@ -266,14 +266,26 @@ func TestSourceGroupingSortingAndMatching(t *testing.T) {
 	if !p.isGroupOpen(groups[0]) || p.isGroupOpen(groups[1]) || p.isGroupOpen(groups[2]) {
 		t.Fatalf("unexpected default expansion: %v %v %v", p.isGroupOpen(groups[0]), p.isGroupOpen(groups[1]), p.isGroupOpen(groups[2]))
 	}
-	if !matchSkill(groups[0], groups[0].Skills[0], statusFilterAdded, "") {
-		t.Fatal("added skill should match statusFilterAdded")
-	}
-	if matchSkill(groups[0], groups[0].Skills[1], statusFilterAdded, "") {
-		t.Fatal("global skill should not match statusFilterAdded")
-	}
-	if !matchSkill(groups[0], groups[0].Skills[2], statusFilterAll, "a/repo") {
-		t.Fatal("source label query should match skill")
+	p.groups = groups
+	for _, tc := range []struct {
+		query  string
+		status statusFilter
+		want   [3]bool
+	}{
+		{"", statusFilterAdded, [3]bool{true, false, false}},
+		{"a/repo", statusFilterAll, [3]bool{true, true, true}},
+		{"A/REPO", statusFilterEnabled, [3]bool{true, true, false}},
+		{"a@repo", statusFilterAll, [3]bool{}},
+		{"OFF", statusFilterAll, [3]bool{false, false, true}},
+	} {
+		p.statusFilter = tc.status
+		p.itemSearch.Field.SetText(tc.query)
+		p.itemSearch.Update()
+		p.filterItems()
+		got := groups[0].Skills
+		if visible := [3]bool{got[0].Visible, got[1].Visible, got[2].Visible}; visible != tc.want || groups[0].Visible != (tc.want != [3]bool{}) {
+			t.Errorf("%q status %v: %v, group visible %t", tc.query, tc.status, visible, groups[0].Visible)
+		}
 	}
 }
 
@@ -286,9 +298,11 @@ func TestSnippetFilterPreservesOrder(t *testing.T) {
 	if enabled != 2 {
 		t.Fatalf("enabled = %d, want 2", enabled)
 	}
+	p := Page{tab: tabInstructions, statusFilter: statusFilterEnabled, snippets: items}
+	p.filterItems()
 	var names []string
 	for _, item := range items {
-		if matchSnippet(item, statusFilterEnabled, "") {
+		if item.Visible {
 			names = append(names, item.Name)
 		}
 	}
@@ -300,10 +314,15 @@ func TestSnippetFilterPreservesOrder(t *testing.T) {
 		{ID: "r1", Name: "Original", Body: "body", Enabled: true},
 		{ID: "r2", Name: "External", Body: "ext", Enabled: false},
 	}, nil)
-	if matchRetained(retained[0], statusFilterAdded, "") {
+	p.retained = retained
+	p.statusFilter = statusFilterAdded
+	p.filterItems()
+	if retained[0].Visible || !items[2].Visible || items[1].Visible {
 		t.Fatal("retained should not match statusFilterAdded")
 	}
-	if !matchRetained(retained[0], statusFilterEnabled, "") || matchRetained(retained[1], statusFilterEnabled, "") {
+	p.statusFilter = statusFilterEnabled
+	p.filterItems()
+	if !retained[0].Visible || retained[1].Visible {
 		t.Fatal("retained enabled filter mismatch")
 	}
 }

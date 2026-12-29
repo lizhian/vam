@@ -1083,9 +1083,13 @@ func TestToolbarFoldsAndExpandsAllSources(t *testing.T) {
 	if !hasHit("tdd") || !hasHit("research") {
 		t.Fatal("expand all did not reveal skills")
 	}
+	clickLabel(t, driver, "全部收起")
 	clickLabel(t, driver, "搜索 Skills")
 	if err := driver.Type("tdd"); err != nil {
 		t.Fatal(err)
+	}
+	if !hasHit("全部收起") || !hasHit("tdd") {
+		t.Fatal("first search frame shows an expanded tree with the wrong fold action")
 	}
 	clickLabel(t, driver, "全部收起")
 	if hasHit("tdd") {
@@ -1353,6 +1357,23 @@ func TestSearchMatchesSourceLabels(t *testing.T) {
 				t.Fatalf("%q is unexpectedly shown in tree", name)
 			}
 		}
+	}
+
+	for _, tc := range []struct{ query, want string }{
+		{"", "开发"}, {"dietrichgebert/ponytail", "alpha"}, {"PONYTAIL", "alpha"},
+		{"TDD", "tdd"}, {"BEST", "Convex Best Practices"}, {"HTTPS://ARCHIFY", "diagram"},
+		{"@", ""}, {"research", ""},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			d := searchFor(t, tc.query)
+			if tc.want == "" {
+				if !drawn(t, d, "没有匹配的来源或技能") {
+					t.Errorf("unexpected match for %q", tc.query)
+				}
+			} else if !hasHit(d, tc.want) {
+				t.Errorf("missing %s for %q", tc.want, tc.query)
+			}
+		})
 	}
 
 	t.Run("case-insensitive repo owner reveals all its skills", func(t *testing.T) {

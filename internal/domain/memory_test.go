@@ -47,43 +47,6 @@ func TestMemoryInstallRejects(t *testing.T) {
 	}
 }
 
-// TestSourceMatch checks case-insensitive matching against source labels and skill names.
-func TestSourceMatch(t *testing.T) {
-	local := Source{Name: "开发", Skills: []Skill{{Name: "code-review"}, {Name: "tdd"}}}
-	if !local.Match("") {
-		t.Fatal("an empty query matched nothing")
-	}
-	if !local.Match("开发") {
-		t.Fatal("local source label did not match")
-	}
-
-	repo := Source{
-		Name: "DietrichGebert@ponytail",
-		Repo: "DietrichGebert/ponytail",
-		Skills: []Skill{
-			{Name: "Convex Best Practices"},
-			{Name: "tdd"},
-		},
-	}
-	for _, query := range []string{"dietrichgebert", "PONYTAIL", "dietrichgebert/ponytail", "TDD", "convex", "BEST"} {
-		if !repo.Match(query) {
-			t.Fatalf("repo source did not match %q", query)
-		}
-	}
-	for _, query := range []string{"dietrichgebert@ponytail", "@", "research"} {
-		if repo.Match(query) {
-			t.Fatalf("repo source unexpectedly matched %q", query)
-		}
-	}
-
-	site := Source{Name: "archify.si", Repo: "https://archify.si", Skills: []Skill{{Name: "archify"}}}
-	for _, query := range []string{"HTTPS://ARCHIFY", "archify.si"} {
-		if !site.Match(query) {
-			t.Fatalf("url source did not match %q", query)
-		}
-	}
-}
-
 func TestMemoryCatalogIsDetachedAndCannotAuthorizeProjectCleanup(t *testing.T) {
 	store := NewMemory()
 	snapshot := store.Catalog()

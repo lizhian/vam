@@ -21,14 +21,15 @@ type sourceRow struct {
 	toggle                  kit.EnableSwitchSpec
 	update                  kit.IconButtonSpec
 	skills                  []skillRow
+	visible                 bool
 }
 
 type skillRow struct {
 	domain.SkillRef
-	lowerName string
-	id        gfx.ID
-	expired   bool
-	toggle    kit.EnableSwitchSpec
+	lowerName        string
+	id               gfx.ID
+	expired, visible bool
+	toggle           kit.EnableSwitchSpec
 }
 
 func (p *Page) reloadSources() {
@@ -98,6 +99,19 @@ func (p *Page) reloadSources() {
 	}
 	p.chosen = selected
 	p.skillCount = fmt.Sprintf("%d/%d", enabled, total)
+	p.filterSources()
+}
+
+func (p *Page) filterSources() {
+	for i := range p.sources {
+		source := &p.sources[i]
+		source.visible = false
+		for j := range source.skills {
+			skill := &source.skills[j]
+			skill.visible = p.search.MatchesSkill(source.lowerLabel, skill.lowerName)
+			source.visible = source.visible || skill.visible
+		}
+	}
 }
 
 func (p *Page) branchOpen(name string) bool {
@@ -113,10 +127,9 @@ func (p *Page) toggleBranch(name string) {
 	p.collapsed[name] = open
 }
 
-func (p *Page) drawTree(f ui.C, theme gfx.Theme) {
+func (p *Page) drawTree(f ui.C, theme gfx.Theme, resetScroll bool) {
 	scroll := ui.Scroll(f.Key("skill-list")).Grow(1).FillWidth().PadSides(0, 0, 12, 8).Gap(1)
-	if p.search.Update() {
-		p.foldOverride = false
+	if resetScroll {
 		scroll.ScrollState().ScrollTo(0)
 		scroll.N().Scroll = 0
 	}
@@ -124,11 +137,7 @@ func (p *Page) drawTree(f ui.C, theme gfx.Theme) {
 		drawn := false
 		for i := range p.sources {
 			source := &p.sources[i]
-			query := p.search.Query()
-			if strings.Contains(source.lowerLabel, query) {
-				query = ""
-			}
-			if !slices.ContainsFunc(source.skills, func(skill skillRow) bool { return strings.Contains(skill.lowerName, query) }) {
+			if !source.visible {
 				continue
 			}
 			drawn = true
@@ -140,7 +149,7 @@ func (p *Page) drawTree(f ui.C, theme gfx.Theme) {
 				}
 				for j := range source.skills {
 					row := &source.skills[j]
-					if strings.Contains(row.lowerName, query) {
+					if row.visible {
 						p.drawSkill(f, theme, row)
 					}
 				}

@@ -357,6 +357,11 @@ func (p *Page) Dialog(f ui.C, theme gfx.Theme) {
 
 // drawPane paints the page's column at the width the splitter gives it.
 func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
+	changed := p.search.Update()
+	if changed {
+		p.foldOverride = false
+		p.filterSources()
+	}
 	ui.Column(f).Width(width).Background(theme.Card).Children(func() {
 		// The buttons sit in the strip the content toolbar occupies, so the two
 		// columns read as one band. The row is the window's drag region, and the
@@ -369,7 +374,7 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 		ui.Column(f).PadSides(0, searchInset, searchInset, searchInset).Children(func() {
 			ui.TextField(f, &p.search.Field, "搜索 Skills", "搜索来源或技能…", ui.WithID(p.ids.search)).FillWidth()
 		})
-		p.drawTree(f, theme)
+		p.drawTree(f, theme, changed)
 		p.drawNotice(f, theme)
 	})
 }

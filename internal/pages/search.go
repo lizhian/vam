@@ -26,3 +26,9 @@ func (s *SearchField) Update() bool {
 }
 
 func (s *SearchField) Query() string { return s.query }
+
+// MatchesSkill uses the displayed source label and the skill name, never
+// the encoded directory name. Both are normalized when the catalog changes.
+func (s *SearchField) MatchesSkill(lowerLabel, lowerName string) bool {
+	return s.query == "" || strings.Contains(lowerLabel, s.query) || strings.Contains(lowerName, s.query)
+}
