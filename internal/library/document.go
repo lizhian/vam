@@ -18,7 +18,7 @@ func (l *Library) Document(source, skill, file string) (domain.Document, error) 
 	if err != nil {
 		return domain.Document{}, err
 	}
-	f, err := storage.OpenSkillFile(dir, file)
+	f, err := storage.OpenLibraryFile(dir, file)
 	if err != nil {
 		return domain.Document{}, err
 	}

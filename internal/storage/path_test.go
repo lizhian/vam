@@ -49,7 +49,7 @@ func TestSkillFileFollowsOnlyUsableInternalLinks(t *testing.T) {
 	makeSymlink(t, "note.md/", filepath.Join(dir, "broken.md"))
 
 	for _, name := range []string{"alias.md", "section/note", "docs/note", "configured/note.md", "physical/note.md"} {
-		f, err := storage.OpenSkillFile(alias, name)
+		f, err := storage.OpenLibraryFile(alias, name)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -60,7 +60,7 @@ func TestSkillFileFollowsOnlyUsableInternalLinks(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"borrowed.md", "cycle.md", "broken.md", "../../other"} {
-		f, err := storage.OpenSkillFile(alias, name)
+		f, err := storage.OpenLibraryFile(alias, name)
 		if f != nil {
 			f.Close()
 		}

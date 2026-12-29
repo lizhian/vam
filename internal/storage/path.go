@@ -40,9 +40,9 @@ func SkillDirectory(root, source, skill string) (string, error) {
 	return dir, nil
 }
 
-// skillFile returns a path relative to dir. A missing entry is normal during
+// libraryFile returns a path relative to dir. A missing entry is normal during
 // discovery. A broken link must instead mark the scan as incomplete.
-func skillFile(dir, file string) (string, error) {
+func libraryFile(dir, file string) (string, error) {
 	rel := filepath.FromSlash(file)
 	if !filepath.IsLocal(rel) {
 		return "", domain.ErrNoDocument
@@ -56,7 +56,7 @@ func skillFile(dir, file string) (string, error) {
 			return rel, nil
 		}
 	}
-	path, info, err := resolveInSkill(dir, rel)
+	path, info, err := resolveInDirectory(dir, rel)
 	if err != nil {
 		return "", fmt.Errorf("%w：%s (%v)", domain.ErrNoDocument, filepath.Join(dir, rel), err)
 	}
@@ -72,10 +72,10 @@ func skillFile(dir, file string) (string, error) {
 	return path, nil
 }
 
-// A final EvalSymlinks check misses links that leave the skill and return
+// A final EvalSymlinks check misses links that leave the directory and return
 // through a backup that will be deleted. Walk each component in an os.Root.
-// Unlike Root.Stat, this also accepts legacy absolute links within the skill.
-func resolveInSkill(dir, rel string) (string, os.FileInfo, error) {
+// Unlike Root.Stat, this also accepts legacy absolute links within the root.
+func resolveInDirectory(dir, rel string) (string, os.FileInfo, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return "", nil, err
@@ -116,7 +116,7 @@ func resolveInSkill(dir, rel string) (string, os.FileInfo, error) {
 		remaining = filepath.ToSlash(target)
 		if filepath.IsAbs(target) {
 			base = "."
-			remaining, err = absoluteSkillTarget(dir, remaining)
+			remaining, err = absoluteInternalTarget(dir, remaining)
 			if err != nil {
 				return "", nil, err
 			}
@@ -130,7 +130,7 @@ func resolveInSkill(dir, rel string) (string, os.FileInfo, error) {
 
 // Recognize the configured root and its physical spelling. Keep ".."
 // intact until all preceding links have been resolved.
-func absoluteSkillTarget(dir, target string) (string, error) {
+func absoluteInternalTarget(dir, target string) (string, error) {
 	under := func(root string) (string, bool) {
 		root = filepath.ToSlash(root)
 		if target == root {
@@ -153,14 +153,14 @@ func absoluteSkillTarget(dir, target string) (string, error) {
 }
 
 func CheckSkillDocument(dir string) error {
-	_, err := skillFile(dir, domain.SkillFile)
+	_, err := libraryFile(dir, domain.SkillFile)
 	return err
 }
 
-// OpenSkillFile uses the same validation as discovery and pins the read to
-// the skill directory even if a nested path is replaced before opening.
-func OpenSkillFile(dir, file string) (*os.File, error) {
-	name, err := skillFile(dir, file)
+// OpenLibraryFile confines a document to its skill, or URL metadata to its
+// source. Both must remain readable after adjacent backups are removed.
+func OpenLibraryFile(dir, file string) (*os.File, error) {
+	name, err := libraryFile(dir, file)
 	if err != nil {
 		return nil, err
 	}

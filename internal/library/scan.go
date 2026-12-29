@@ -89,7 +89,7 @@ func (l *Library) readSource(name string) installedSource {
 	source.dir = info
 	source.InstalledAt = info.ModTime()
 	source.Repo = l.sourceAddress(name)
-	source.Skills, source.readErr = scanSkills(path)
+	source.Skills, source.readErr = scanSkills(path, storage.CheckSkillDocument)
 	return source
 }
 
@@ -127,7 +127,7 @@ func (l *Library) walkSources(blocked map[string]error, visit func(installedSour
 	return errors.Join(failures...)
 }
 
-func scanSkills(dir string) ([]domain.Skill, error) {
+func scanSkills(dir string, checkEntry func(string) error) ([]domain.Skill, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -138,7 +138,7 @@ func scanSkills(dir string) ([]domain.Skill, error) {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
-		err := storage.CheckSkillDocument(filepath.Join(dir, entry.Name()))
+		err := checkEntry(filepath.Join(dir, entry.Name()))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -163,7 +163,7 @@ func (l *Library) migrateNames() error {
 		if !entry.IsDir() || strings.HasPrefix(old, ".") {
 			continue
 		}
-		skills, err := scanSkills(filepath.Join(l.config.Root, old))
+		skills, err := scanSkills(filepath.Join(l.config.Root, old), storage.CheckSkillDocument)
 		if err != nil {
 			continue
 		}

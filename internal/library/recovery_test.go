@@ -231,36 +231,7 @@ func TestUpdateReplacesAbsoluteEntryWithoutReadingMovedDocuments(t *testing.T) {
 }
 
 func TestRestartFinishesPruningAfterPublication(t *testing.T) {
-	l := newLibrary(t, twoSkills())
-	if err := l.Install(t.Context(), "a/b", nil); err != nil {
-		t.Fatal(err)
-	}
-	makeAbsoluteEntry(t, filepath.Join(l.config.Root, "a@b", "code-review"))
-	if err := l.SetEnabled("a@b", "", true); err != nil {
-		t.Fatal(err)
-	}
-	cfg := l.config
-	if err := l.Close(); err != nil {
-		t.Fatal(err)
-	}
-	work := filepath.Join(cfg.Root, ".vam-swap-123")
-	if err := os.Mkdir(work, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(work, ".address"), []byte("a/b"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	current := filepath.Join(cfg.Root, "a@b")
-	if err := os.Rename(current, filepath.Join(work, "a@b")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(current, "tdd"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(current, "tdd", "SKILL.md"), []byte("new"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	cfg, _, _ := interruptedPublication(t, "a/b")
 	reopened, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -495,5 +466,119 @@ func TestBatchRetriesPendingSourceWithoutBlockingHealthyUpdates(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(l.config.Root, "a@b", "code-review")); !os.IsNotExist(err) {
 		t.Error("pending source was replaced")
+	}
+}
+
+// Simulate a stop immediately after publication. Both previously installed
+// skills are enabled, and the remote now contains only tdd.
+func interruptedPublication(t *testing.T, address string) (cfg Config, current, previous string) {
+	t.Helper()
+	l := newLibrary(t, twoSkills())
+	if err := l.Install(t.Context(), address, nil); err != nil {
+		t.Fatal(err)
+	}
+	name := domain.SafeName(address)
+	// Keep the former absolute link across the simulated stop.
+	makeAbsoluteEntry(t, filepath.Join(l.config.Root, name, "code-review"))
+	if err := l.SetEnabled(name, "", true); err != nil {
+		t.Fatal(err)
+	}
+	cfg = l.config
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(cfg.Root, swapPrefix+"test")
+	current, previous = filepath.Join(cfg.Root, name), filepath.Join(work, name)
+	if err := os.Mkdir(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, swapAddress), []byte(address), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(current, previous); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(current, "tdd"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(current, "tdd", domain.SkillFile), []byte("new"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return cfg, current, previous
+}
+
+func TestRecoveryPreservesUnexpectedPreviousEntriesBeforePruning(t *testing.T) {
+	for _, skill := range []string{"code-review", "tdd"} {
+		t.Run(skill, func(t *testing.T) {
+			cfg, _, previous := interruptedPublication(t, "a/b")
+			bad := filepath.Join(previous, skill, domain.SkillFile)
+			if err := os.Remove(bad); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(bad, 0700); err != nil {
+				t.Fatal(err)
+			}
+			marker := filepath.Join(bad, "mine")
+			if err := os.WriteFile(marker, []byte("unknown"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if opened, err := New(cfg); err == nil {
+				opened.Close()
+				t.Error("unexpected entry did not stop recovery")
+			}
+			if b, err := os.ReadFile(marker); err != nil || string(b) != "unknown" {
+				t.Errorf("lost contents: %q %v", b, err)
+			}
+			if _, err := os.Lstat(filepath.Join(cfg.EnabledDir, "vam@a@b@code-review")); err != nil {
+				t.Errorf("pruned before validating old entries: %v", err)
+			}
+		})
+	}
+}
+
+func TestRecoveryRequiresIndependentURLMetadata(t *testing.T) {
+	const address = "https://archify.si"
+	for _, kind := range []string{"backup", "bridge", "internal"} {
+		t.Run(kind, func(t *testing.T) {
+			cfg, current, old := interruptedPublication(t, address)
+			original := filepath.Join(old, sourceMetadata)
+			target := original
+			if kind != "backup" {
+				path := filepath.Join(current, "address.json")
+				if err := os.Link(original, path); err != nil {
+					t.Fatal(err)
+				}
+				target = path
+				if kind == "bridge" {
+					target = filepath.Join(old, "bridge")
+					if err := os.Symlink(path, target); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if err := os.Symlink(target, filepath.Join(current, sourceMetadata)); err != nil {
+				t.Fatal(err)
+			}
+			l, err := New(cfg)
+			if l != nil {
+				defer l.Close()
+			}
+			if kind == "internal" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				c := l.Catalog()
+				if c.Err != nil || len(c.Sources) != 1 || c.Sources[0].Repo != address {
+					t.Fatalf("lost address: %+v", c)
+				}
+				return
+			}
+			if err == nil {
+				t.Error("accepted address depending on the backup")
+			}
+			if _, err := os.Stat(original); err != nil {
+				t.Errorf("lost address: %v", err)
+			}
+		})
 	}
 }

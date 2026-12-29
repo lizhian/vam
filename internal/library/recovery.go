@@ -109,6 +109,21 @@ func (l *Library) recoverSwap(work, only string) (string, error) {
 	return source, os.RemoveAll(work)
 }
 
+// The old tree has moved. Absolute document links may now resolve into
+// the new version. Validate entry types without following these links, and
+// stop on unknown content even in a skill retained by the new publication.
+func checkPreviousEntry(dir string) error {
+	path := filepath.Join(dir, domain.SkillFile)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+		return fmt.Errorf("无法识别旧版技能入口，保留备份：%s", path)
+	}
+	return nil
+}
+
 // The previous tree is the recovery record for links dropped by this
 // update. Do not discard it until pruning has succeeded.
 func (l *Library) finishUpdate(work, source, address string) error {
@@ -116,8 +131,12 @@ func (l *Library) finishUpdate(work, source, address string) error {
 	if err != nil || current.Repo != address {
 		return fmt.Errorf("无法确认更新结果，保留备份：%s", work)
 	}
+	previous, err := scanSkills(filepath.Join(work, source), checkPreviousEntry)
+	if err != nil {
+		return err
+	}
 	if l.config.EnabledDir != "" {
-		if err := l.pruneEnabled(current.Source, filepath.Join(work, source)); err != nil {
+		if err := l.pruneEnabled(current.Source, previous); err != nil {
 			return fmt.Errorf("技能已更新，清理已移除技能的软链失败: %w", err)
 		}
 	}
