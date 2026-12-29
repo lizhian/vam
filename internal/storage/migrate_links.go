@@ -221,7 +221,7 @@ func (l SkillLinks) MigrateSource(old string, skills []domain.Skill, protected .
 	}
 	// A name inferred solely from legacy spelling must not turn into
 	// permanent address evidence. Only the confirmed current name qualifies.
-	if old == name {
+	if old == name && domain.RepoOf(name) != "" {
 		if err := l.preserveCurrentName(name); err != nil {
 			return err
 		}
@@ -392,27 +392,27 @@ func (l SkillLinks) CurrentSourceAddress(name string, skills []domain.Skill, swa
 // Startup and live scans must agree on which spelling is authoritative.
 // No evidence means the old format. Only startup may perform the rename.
 func (l SkillLinks) resolveLegacy(name, sep string, skills []domain.Skill, swapAddress string) (address string, current bool, err error) {
-	current, err = l.hasLink(name, "@", skills)
-	if err != nil {
-		return "", false, err
-	}
 	address, fileErr := readAddressFile(filepath.Join(l.root, name))
-	switch {
-	case fileErr == nil:
-		current = true
-	case errors.Is(fileErr, errRenamePrepared):
-		if current {
-			return "", false, fmt.Errorf("已准备改名的来源 %s 出现当前格式链接", name)
+	if fileErr != nil {
+		// A current address file already proves the spelling, independently
+		// of other skills' current links. Only consult those links if needed.
+		current, err = l.hasLink(name, "@", skills)
+		if err != nil {
+			return "", false, err
 		}
-		return "", false, nil
-	case os.IsNotExist(fileErr):
-		address, fileErr = domain.RepoOf(name), nil
-		// A validated swap can be the last evidence left by an older
-		// installation. Never use it to override a conflicting file.
-		current = current || (swapAddress != "" && address == swapAddress)
-	}
-	if !current {
-		return "", false, fileErr
+		if errors.Is(fileErr, errRenamePrepared) {
+			if current {
+				return "", false, fmt.Errorf("已准备改名的来源 %s 出现当前格式链接", name)
+			}
+			return "", false, nil
+		}
+		if os.IsNotExist(fileErr) {
+			address, fileErr = domain.RepoOf(name), nil
+			current = current || (swapAddress != "" && address == swapAddress)
+		}
+		if !current {
+			return "", false, fileErr
+		}
 	}
 	legacy, err := l.hasLink(name, sep, skills)
 	if err != nil {

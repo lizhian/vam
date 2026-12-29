@@ -584,3 +584,71 @@ func TestLegacyRenameCannotMoveConfiguredDirectories(t *testing.T) {
 		})
 	}
 }
+
+func TestCurrentLocalNameSurvivesItsLastLink(t *testing.T) {
+	const name = "a___b"
+	cfg := legacyConfig(t, "___")
+	if err := os.Rename(filepath.Join(cfg.EnabledDir, "vam___a___b___tdd"), filepath.Join(cfg.EnabledDir, "vam@a___b@tdd")); err != nil {
+		t.Fatal(err)
+	}
+	installer := &recordingInstaller{fakeInstaller: twoSkills()}
+	cfg.Installer = installer
+	l, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, on := range []bool{false, true} {
+		if err := l.SetEnabled(name, "tdd", on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.SetExpired(name, "tdd", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	l, err = New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	got := l.Catalog()
+	if got.Err != nil || len(got.Sources) != 1 || got.Sources[0].Name != name || got.Sources[0].Repo != "" || len(got.Sources[0].Skills) != 1 || !got.Sources[0].Skills[0].Expired {
+		t.Fatalf("lost local identity: %+v", got)
+	}
+	if err := l.SetExpired(name, "tdd", false); err != nil {
+		t.Fatal(err)
+	}
+	l.UpdateAll(t.Context(), nil)
+	if len(installer.addresses) != 0 {
+		t.Fatalf("updated a local source: %v", installer.addresses)
+	}
+}
+
+func TestVerifiedSourceIgnoresUnrelatedCurrentLinkFailure(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	if err := l.Install(t.Context(), "a_/_b", nil); err != nil {
+		t.Fatal(err)
+	}
+	const name = "a_@_b"
+	source := filepath.Join(l.config.Root, name)
+	if err := os.MkdirAll(l.config.EnabledDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("loop", filepath.Join(source, "loop")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(source+filepath.FromSlash("/loop/../code-review"), filepath.Join(l.config.EnabledDir, "vam@a_@_b@code-review")); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.CanEnable(name, "tdd"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetEnabled(name, "tdd", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetExpired(name, "tdd", true); err != nil {
+		t.Fatal(err)
+	}
+}

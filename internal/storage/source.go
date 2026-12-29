@@ -16,6 +16,7 @@ const sourceMetadata = ".source.json"
 
 type addressRecord struct {
 	Address      string `json:"address,omitempty"`
+	LocalName    string `json:"localName,omitempty"`
 	PreviousName string `json:"previousName,omitempty"`
 }
 
@@ -38,9 +39,17 @@ func recordRename(root, old, name string) error {
 
 // RecordSourceAddress keeps the address only when the directory name
 // alone cannot recover it. An exact, verified address may also come from
-// a swap or a current link. Never replace conflicting metadata.
+// a swap or a current link. An empty address means a confirmed local name.
+// Never replace conflicting metadata.
 func RecordSourceAddress(dir, address string) error {
-	if domain.ValidRepo(address) && !strings.Contains(domain.SafeName(address), legacySeparator) {
+	record := addressRecord{Address: address}
+	if address == "" {
+		name := filepath.Base(dir)
+		if !domain.ValidSkillName(name) || !HasLegacySpelling(name) {
+			return nil
+		}
+		record.LocalName = name
+	} else if domain.ValidRepo(address) && !strings.Contains(domain.SafeName(address), legacySeparator) {
 		return nil
 	}
 	if existing, err := readAddressFile(dir); err == nil {
@@ -51,7 +60,7 @@ func RecordSourceAddress(dir, address string) error {
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("无法确认来源地址，保留原内容 %s：%w", dir, err)
 	}
-	return writeAddressFile(dir, addressRecord{Address: address})
+	return writeAddressFile(dir, record)
 }
 
 func writeAddressFile(dir string, record addressRecord) error {
@@ -98,6 +107,12 @@ func readAddressFile(dir string) (string, error) {
 		return "", err
 	}
 	name := filepath.Base(dir)
+	if local := metadata.LocalName; local != "" {
+		if local != name || !domain.ValidSkillName(local) || !HasLegacySpelling(local) || metadata.Address != "" || metadata.PreviousName != "" {
+			return "", fmt.Errorf("本机来源名称与当前位置或其他记录冲突")
+		}
+		return "", nil
+	}
 	if old := metadata.PreviousName; old != "" {
 		_, repo := legacySource(old)
 		if metadata.Address != "" || !domain.ValidRepo(repo) || !strings.Contains(domain.SafeName(repo), legacySeparator) {

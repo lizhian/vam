@@ -75,7 +75,7 @@ func (l *Library) checkReplacement(source installedSource) error {
 	return nil
 }
 
-func (l *Library) installed(name, marker string) (installedSource, error) {
+func (l *Library) installed(name, swapAddress string) (installedSource, error) {
 	if !domain.ValidSourceName(name) || strings.HasPrefix(name, ".") {
 		return installedSource{}, domain.ErrNoSkills
 	}
@@ -89,7 +89,7 @@ func (l *Library) installed(name, marker string) (installedSource, error) {
 		if entry.Name() != name || !storage.IsLibraryDirectory(entry) {
 			continue
 		}
-		source := l.readSource(name, marker)
+		source := l.readSource(name, swapAddress)
 		// A displayable document does not authorize changes under a name
 		// that may be different on the next startup.
 		if !source.currentName {
@@ -105,7 +105,7 @@ func (l *Library) installed(name, marker string) (installedSource, error) {
 
 // Both targeted mutations and full scans inspect the directory itself before
 // reading its address. A directory that disappears mid-scan is a read error.
-func (l *Library) readSource(name, marker string) installedSource {
+func (l *Library) readSource(name, swapAddress string) installedSource {
 	source := installedSource{Source: domain.Source{Name: name}}
 	path := filepath.Join(l.config.Root, name)
 	info, err := os.Lstat(path)
@@ -121,7 +121,7 @@ func (l *Library) readSource(name, marker string) installedSource {
 	source.InstalledAt = info.ModTime()
 	var scanErr, addressErr error
 	source.Skills, scanErr = scanSkills(path, storage.CheckSkillDocument)
-	source.Repo, source.currentName, addressErr = l.links.CurrentSourceAddress(name, source.Skills, marker)
+	source.Repo, source.currentName, addressErr = l.links.CurrentSourceAddress(name, source.Skills, swapAddress)
 	source.readErr = errors.Join(addressErr, scanErr)
 	return source
 }

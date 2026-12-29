@@ -232,10 +232,7 @@ func statGeneratedName(path string) (os.FileInfo, error) {
 // A current global link can be the last evidence of the remote identity,
 // even if another document prevented migration of the complete source.
 func (l SkillLinks) preserveCurrentName(source string) error {
-	if repo := domain.RepoOf(source); repo != "" {
-		return RecordSourceAddress(filepath.Join(l.root, source), repo)
-	}
-	return nil
+	return RecordSourceAddress(filepath.Join(l.root, source), domain.RepoOf(source))
 }
 
 // If metadata cannot be written, another live current link can still
