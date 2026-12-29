@@ -11,6 +11,11 @@ import (
 	"github.com/vivaui/viva/gfx"
 )
 
+func projectListPage(home string) *Page {
+	tree := new(gfx.Tree)
+	return &Page{tree: tree, scope: tree.Feature("projects"), home: home}
+}
+
 func TestShortenAndLowPriorityPath(t *testing.T) {
 	home := filepath.Join(string(filepath.Separator), "Users", "alice")
 
@@ -55,9 +60,9 @@ func TestBuildSortAndFilterProjects(t *testing.T) {
 	summaries := map[string]model.ProjectSummary{
 		wtConfigured: {Skills: 1},
 	}
-	nodes := buildProjectTree(raw, home, func(path string) model.ProjectSummary {
+	nodes := projectListPage(home).buildProjectTree(raw, func(path string) model.ProjectSummary {
 		return summaries[path]
-	}, func(string) gfx.ID { return gfx.ID{} }, func(string) gfx.ID { return gfx.ID{} })
+	})
 
 	wantOrder := []string{alpha, zeta, root, scratch, wtConfigured, home}
 	if len(nodes) != len(wantOrder) {
@@ -129,9 +134,9 @@ func TestWorktreeTreeGroupingVisibilitySortingAndCount(t *testing.T) {
 		alpha:        {Skills: 1},
 		wtZetaBranch: {Skills: 1},
 	}
-	nodes := buildProjectTree(raw, home, func(path string) model.ProjectSummary {
+	nodes := projectListPage(home).buildProjectTree(raw, func(path string) model.ProjectSummary {
 		return summaries[path]
-	}, nil, nil)
+	})
 
 	// Recency elevates unconfigured zeta (subtree max t3) above configured older alpha (t1),
 	// followed by zero-time orphanWt, and low-priority scratch last despite t3.
@@ -245,7 +250,8 @@ func TestSourceGroupingSortingAndMatching(t *testing.T) {
 		{SkillRef: domain.SkillRef{Source: "b@repo", Name: "plain"}, SourceLabel: "b/repo"},
 	}
 
-	groups, enabled := buildSourceGroups(skills, nil, nil, nil)
+	p := projectListPage("")
+	groups, enabled := p.buildSourceGroups(skills)
 	if enabled != 3 {
 		t.Fatalf("enabled = %d, want 3", enabled)
 	}
@@ -262,7 +268,6 @@ func TestSourceGroupingSortingAndMatching(t *testing.T) {
 		t.Fatalf("SummaryLabel = %q", groups[0].SummaryLabel)
 	}
 
-	p := &Page{}
 	if !p.isGroupOpen(groups[0]) || p.isGroupOpen(groups[1]) || p.isGroupOpen(groups[2]) {
 		t.Fatalf("unexpected default expansion: %v %v %v", p.isGroupOpen(groups[0]), p.isGroupOpen(groups[1]), p.isGroupOpen(groups[2]))
 	}
@@ -290,15 +295,16 @@ func TestSourceGroupingSortingAndMatching(t *testing.T) {
 }
 
 func TestSnippetFilterPreservesOrder(t *testing.T) {
-	items, enabled := buildSnippetItems([]model.Snippet{
+	p := projectListPage("")
+	items, enabled := p.buildSnippetItems([]model.Snippet{
 		{ID: "1", Name: "First", Body: "one"},
 		{ID: "2", Name: "Second", Body: "two", Global: true, Enabled: true},
 		{ID: "3", Name: "Third", Body: "three", Selected: true, Enabled: true},
-	}, nil, nil)
+	})
 	if enabled != 2 {
 		t.Fatalf("enabled = %d, want 2", enabled)
 	}
-	p := Page{tab: tabInstructions, statusFilter: statusFilterEnabled, snippets: items}
+	p.tab, p.statusFilter, p.snippets = tabInstructions, statusFilterEnabled, items
 	p.filterItems()
 	var names []string
 	for _, item := range items {
@@ -310,10 +316,10 @@ func TestSnippetFilterPreservesOrder(t *testing.T) {
 		t.Fatalf("enabled snippet order = %v, want [Second Third]", names)
 	}
 
-	retained := buildRetainedItems([]instructions.Snippet{
+	retained := p.buildRetainedItems([]instructions.Snippet{
 		{ID: "r1", Name: "Original", Body: "body", Enabled: true},
 		{ID: "r2", Name: "External", Body: "ext", Enabled: false},
-	}, nil)
+	})
 	p.retained = retained
 	p.statusFilter = statusFilterAdded
 	p.filterItems()
@@ -349,9 +355,9 @@ func TestTempConversationDirTreeGroupingSortingAndVisibility(t *testing.T) {
 	summaries := map[string]model.ProjectSummary{
 		childA: {Skills: 1},
 	}
-	nodes := buildProjectTree(raw, home, func(path string) model.ProjectSummary {
+	nodes := projectListPage(home).buildProjectTree(raw, func(path string) model.ProjectSummary {
 		return summaries[path]
-	}, nil, nil)
+	})
 
 	// Subtree max recency (t3) elevates dotTemp above normal (t2), followed by zero-time emptyGroup;
 	// LowPriority is false for dotTemp even though it sits under ~/.t3.

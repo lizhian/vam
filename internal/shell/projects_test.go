@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -339,6 +340,15 @@ func TestProjectsSkillsGroupingFilterAndPreview(t *testing.T) {
 	if err = session.ClickLabel("alpha/one"); err != nil {
 		t.Fatal(err)
 	}
+	var ids []gfx.ID
+	labels := []string{"alpha/one", "查看技能 alpha/one/s-one", "项目技能 alpha@one/s-one"}
+	for _, label := range labels {
+		id := hitByLabel(t, session.Driver(), label).ID
+		if id.IsZero() || slices.Contains(ids, id) {
+			t.Fatalf("invalid or shared identity for %q", label)
+		}
+		ids = append(ids, id)
+	}
 	if err = session.ClickLabel("项目技能 alpha@one/s-one"); err != nil {
 		t.Fatal(err)
 	}
@@ -373,6 +383,11 @@ func TestProjectsSkillsGroupingFilterAndPreview(t *testing.T) {
 	writeProjectSeed(t, skillsDir, filepath.Join("alpha@one", "s-two", "SKILL.md"), "Updated body.")
 	if err = session.ClickLabel("刷新项目"); err != nil {
 		t.Fatal(err)
+	}
+	for i, label := range labels {
+		if got := hitByLabel(t, session.Driver(), label).ID; got != ids[i] {
+			t.Errorf("refresh changed identity of %s", label)
+		}
 	}
 	if !hasTextLabel(session, "Updated body.") || hasTextLabel(session, "Body of skill two.") {
 		t.Error("refresh left the old document in the preview")

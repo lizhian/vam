@@ -55,16 +55,8 @@ type Page struct {
 	home        string
 	ids         pageIDs
 
-	projListScope      gfx.Scope
-	projToggleScope    gfx.Scope
-	sourceScope        gfx.Scope
-	skillRowScope      gfx.Scope
-	skillSwitchScope   gfx.Scope
-	snippetRowScope    gfx.Scope
-	snippetSwitchScope gfx.Scope
-	retainedScope      gfx.Scope
-	tempEditScope      gfx.Scope
-	tempDeleteScope    gfx.Scope
+	tempEditScope   gfx.Scope
+	tempDeleteScope gfx.Scope
 
 	loadErr, errorText, discoveryErr string
 	viewErr, syncErr                 string
@@ -148,16 +140,8 @@ func New(tree *gfx.Tree, scope gfx.Scope, m *model.Manager, loadErr error, inval
 			settingsName: tree.ID(scope, "settings-name"),
 			settingsPath: tree.ID(scope, "settings-path"),
 		},
-		projListScope:      tree.Sub(scope, tree.Name("proj-list")),
-		projToggleScope:    tree.Sub(scope, tree.Name("proj-toggles")),
-		sourceScope:        tree.Sub(scope, tree.Name("sources")),
-		skillRowScope:      tree.Sub(scope, tree.Name("skill-rows")),
-		skillSwitchScope:   tree.Sub(scope, tree.Name("skill-switches")),
-		snippetRowScope:    tree.Sub(scope, tree.Name("snippet-rows")),
-		snippetSwitchScope: tree.Sub(scope, tree.Name("snippet-switches")),
-		retainedScope:      tree.Sub(scope, tree.Name("retained-rows")),
-		tempEditScope:      tree.Sub(scope, tree.Name("temp-dir-edit")),
-		tempDeleteScope:    tree.Sub(scope, tree.Name("temp-dir-delete")),
+		tempEditScope:   tree.Sub(scope, tree.Name("temp-dir-edit")),
+		tempDeleteScope: tree.Sub(scope, tree.Name("temp-dir-delete")),
 	}
 	p.modal = p.NewModal(tree, scope, "project-confirm")
 	p.BindFields(&p.projectSearch.Field, &p.itemSearch.Field, &p.settingsName, &p.settingsPath)
@@ -233,13 +217,7 @@ func (p *Page) refresh() {
 	if err != nil {
 		p.discoveryErr = "项目发现部分失败：" + err.Error()
 	}
-	p.nodes = buildProjectTree(
-		list,
-		p.home,
-		p.manager.Summary,
-		func(path string) gfx.ID { return p.tree.ID(p.projListScope, path) },
-		func(path string) gfx.ID { return p.tree.ID(p.projToggleScope, path) },
-	)
+	p.nodes = p.buildProjectTree(list, p.manager.Summary)
 	total := 0
 	for _, node := range p.nodes {
 		total += 1 + len(node.Children)
@@ -336,31 +314,12 @@ func (p *Page) reloadView() {
 		p.viewErr = err.Error()
 		return
 	}
-	groups, enabledSkills := buildSourceGroups(
-		v.Skills,
-		func(source string) gfx.ID { return p.tree.ID(p.sourceScope, source) },
-		func(source, name string) gfx.ID {
-			return p.tree.ID(p.tree.Sub(p.skillRowScope, p.tree.Name(source)), name)
-		},
-		func(source, name string) gfx.ID {
-			return p.tree.ID(p.tree.Sub(p.skillSwitchScope, p.tree.Name(source)), name)
-		},
-	)
-	p.groups = groups
-	p.skillCountLabel = fmt.Sprintf("%d/%d", enabledSkills, len(v.Skills))
-
-	snippets, enabledSnippets := buildSnippetItems(
-		v.Snippets,
-		func(id string) gfx.ID { return p.tree.ID(p.snippetRowScope, id) },
-		func(id string) gfx.ID { return p.tree.ID(p.snippetSwitchScope, id) },
-	)
-	p.snippets = snippets
-	p.snippetCountLabel = fmt.Sprintf("%d/%d", enabledSnippets, len(v.Snippets))
-
-	p.retained = buildRetainedItems(
-		v.Retained,
-		func(id string) gfx.ID { return p.tree.ID(p.retainedScope, id) },
-	)
+	var enabled int
+	p.groups, enabled = p.buildSourceGroups(v.Skills)
+	p.skillCountLabel = fmt.Sprintf("%d/%d", enabled, len(v.Skills))
+	p.snippets, enabled = p.buildSnippetItems(v.Snippets)
+	p.snippetCountLabel = fmt.Sprintf("%d/%d", enabled, len(v.Snippets))
+	p.retained = p.buildRetainedItems(v.Retained)
 	p.filterItems()
 }
 

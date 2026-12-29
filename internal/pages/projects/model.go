@@ -168,10 +168,14 @@ func projectBadge(summary model.ProjectSummary) string {
 	return ""
 }
 
-func buildProjectItem(proj model.Project, home string, summaryOf func(string) model.ProjectSummary, idOf func(string) gfx.ID) projectItem {
-	dirTitle := projectTitle(proj.Path, home)
+func (p *Page) rowScope(name string) gfx.Scope {
+	return p.tree.Sub(p.scope, p.tree.Name(name))
+}
+
+func (p *Page) buildProjectItem(proj model.Project, summary model.ProjectSummary) projectItem {
+	dirTitle := projectTitle(proj.Path, p.home)
 	title := dirTitle
-	lowPriority := isLowPriorityPath(proj.Path, home)
+	lowPriority := isLowPriorityPath(proj.Path, p.home)
 	switch {
 	case proj.TempDirName != "":
 		title = proj.TempDirName
@@ -181,16 +185,8 @@ func buildProjectItem(proj model.Project, home string, summaryOf func(string) mo
 	case proj.MainRepo != "" && proj.Branch != "":
 		title = proj.Branch
 	}
-	shortPath := shortenPath(proj.Path, home)
+	shortPath := shortenPath(proj.Path, p.home)
 	tools := strings.Join(proj.Tools, " · ")
-	var summary model.ProjectSummary
-	if summaryOf != nil {
-		summary = summaryOf(proj.Path)
-	}
-	var id gfx.ID
-	if idOf != nil {
-		id = idOf(proj.Path)
-	}
 	return projectItem{
 		Project:     proj,
 		Title:       title,
@@ -201,15 +197,11 @@ func buildProjectItem(proj model.Project, home string, summaryOf func(string) mo
 		LowPriority: lowPriority,
 		Badge:       projectBadge(summary),
 		SearchBlob:  strings.ToLower(title + "\n" + dirTitle + "\n" + shortPath + "\n" + proj.Path + "\n" + tools),
-		ID:          id,
+		ID:          p.tree.ID(p.rowScope("proj-list"), proj.Path),
 	}
 }
 
-func makeProjectNode(proj model.Project, home string, summaryOf func(string) model.ProjectSummary, idOf, toggleIDOf func(string) gfx.ID) projectNode {
-	var toggleID gfx.ID
-	if toggleIDOf != nil {
-		toggleID = toggleIDOf(proj.Path)
-	}
+func (p *Page) makeProjectNode(proj model.Project, summary model.ProjectSummary) projectNode {
 	expandPrefix := "展开工作树 "
 	collapsePrefix := "收起工作树 "
 	if proj.TempDirName != "" {
@@ -217,8 +209,8 @@ func makeProjectNode(proj model.Project, home string, summaryOf func(string) mod
 		collapsePrefix = "收起分组 "
 	}
 	return projectNode{
-		projectItem:   buildProjectItem(proj, home, summaryOf, idOf),
-		ToggleID:      toggleID,
+		projectItem:   p.buildProjectItem(proj, summary),
+		ToggleID:      p.tree.ID(p.rowScope("proj-toggles"), proj.Path),
 		ExpandLabel:   expandPrefix + proj.Path,
 		CollapseLabel: collapsePrefix + proj.Path,
 	}
@@ -231,7 +223,7 @@ func projectParent(proj model.Project) string {
 	return proj.MainRepo
 }
 
-func buildProjectTree(list []model.Project, home string, summaryOf func(string) model.ProjectSummary, idOf, toggleIDOf func(string) gfx.ID) []projectNode {
+func (p *Page) buildProjectTree(list []model.Project, summaryOf func(string) model.ProjectSummary) []projectNode {
 	nodes := make([]projectNode, 0, len(list))
 	byPath := make(map[string]int, len(list))
 	for _, proj := range list {
@@ -239,7 +231,7 @@ func buildProjectTree(list []model.Project, home string, summaryOf func(string) 
 			continue
 		}
 		byPath[proj.Path] = len(nodes)
-		nodes = append(nodes, makeProjectNode(proj, home, summaryOf, idOf, toggleIDOf))
+		nodes = append(nodes, p.makeProjectNode(proj, summaryOf(proj.Path)))
 	}
 	for _, proj := range list {
 		parent := projectParent(proj)
@@ -247,7 +239,7 @@ func buildProjectTree(list []model.Project, home string, summaryOf func(string) 
 			continue
 		}
 		if parentIdx, ok := byPath[parent]; ok && parent != proj.Path {
-			nodes[parentIdx].Children = append(nodes[parentIdx].Children, buildProjectItem(proj, home, summaryOf, idOf))
+			nodes[parentIdx].Children = append(nodes[parentIdx].Children, p.buildProjectItem(proj, summaryOf(proj.Path)))
 			continue
 		}
 		orphan := proj
@@ -255,7 +247,7 @@ func buildProjectTree(list []model.Project, home string, summaryOf func(string) 
 		orphan.TempDirRel = ""
 		orphan.MainRepo = ""
 		byPath[orphan.Path] = len(nodes)
-		nodes = append(nodes, makeProjectNode(orphan, home, summaryOf, idOf, toggleIDOf))
+		nodes = append(nodes, p.makeProjectNode(orphan, summaryOf(orphan.Path)))
 	}
 	refreshProjectTreeFlags(nodes)
 	sortProjectTree(nodes)
@@ -403,41 +395,24 @@ func computeNodeVisibility(node projectNode, filter projectFilter, query string,
 	}
 }
 
-func buildSourceGroups(skills []model.Skill, headerID func(string) gfx.ID, rowID, switchID func(string, string) gfx.ID) ([]sourceGroup, int) {
-	bySource := map[string]*sourceGroup{}
-	var order []string
-	enabledTotal := 0
+func (p *Page) buildSourceGroups(skills []model.Skill) ([]sourceGroup, int) {
+	headers := p.rowScope("sources")
+	rows, toggles := p.rowScope("skill-rows"), p.rowScope("skill-switches")
+	bySource := make(map[string]int)
+	var groups []sourceGroup
 	for _, sk := range skills {
-		if sk.Enabled {
-			enabledTotal++
+		i, ok := bySource[sk.Source]
+		if !ok {
+			i = len(groups)
+			bySource[sk.Source] = i
+			groups = append(groups, sourceGroup{
+				Key: "src:" + sk.Source, Source: sk.Source,
+				Label: sk.SourceLabel, LowerLabel: strings.ToLower(sk.SourceLabel),
+				HeaderID: p.tree.ID(headers, sk.Source),
+			})
 		}
-		g := bySource[sk.Source]
-		if g == nil {
-			label := sk.SourceLabel
-			if label == "" {
-				label = sk.Source
-			}
-			var hid gfx.ID
-			if headerID != nil {
-				hid = headerID(sk.Source)
-			}
-			g = &sourceGroup{
-				Key:        "src:" + sk.Source,
-				Source:     sk.Source,
-				Label:      label,
-				LowerLabel: strings.ToLower(label),
-				HeaderID:   hid,
-			}
-			bySource[sk.Source] = g
-			order = append(order, sk.Source)
-		}
-		var rid, sid gfx.ID
-		if rowID != nil {
-			rid = rowID(sk.Source, sk.Name)
-		}
-		if switchID != nil {
-			sid = switchID(sk.Source, sk.Name)
-		}
+		g := &groups[i]
+		src := p.tree.Name(sk.Source)
 		if sk.Selected && !sk.Global {
 			g.AddedCount++
 		}
@@ -448,22 +423,22 @@ func buildSourceGroups(skills []model.Skill, headerID func(string) gfx.ID, rowID
 			Key:         "sk:" + sk.Source + "/" + sk.Name,
 			Skill:       sk,
 			LowerName:   strings.ToLower(sk.Name),
-			RowID:       rid,
+			RowID:       p.tree.ID(p.tree.Sub(rows, src), sk.Name),
 			RowLabel:    "查看技能 " + g.Label + "/" + sk.Name,
-			SwitchID:    sid,
+			SwitchID:    p.tree.ID(p.tree.Sub(toggles, src), sk.Name),
 			SwitchLabel: "项目技能 " + sk.Source + "/" + sk.Name,
 		})
 	}
-	groups := make([]sourceGroup, 0, len(order))
-	for _, src := range order {
-		g := bySource[src]
+	enabledTotal := 0
+	for i := range groups {
+		g := &groups[i]
+		enabledTotal += g.EnabledCount
 		slices.SortFunc(g.Skills, compareSkillItems)
 		if g.AddedCount > 0 {
 			g.SummaryLabel = fmt.Sprintf("追加 %d · %d/%d", g.AddedCount, g.EnabledCount, len(g.Skills))
 		} else {
 			g.SummaryLabel = fmt.Sprintf("%d/%d", g.EnabledCount, len(g.Skills))
 		}
-		groups = append(groups, *g)
 	}
 	slices.SortFunc(groups, func(a, b sourceGroup) int {
 		aAdded := a.AddedCount > 0
@@ -538,28 +513,22 @@ func (p *Page) filterItems() {
 	}
 }
 
-func buildSnippetItems(snippets []model.Snippet, rowID, switchID func(string) gfx.ID) ([]snippetItem, int) {
+func (p *Page) buildSnippetItems(snippets []model.Snippet) ([]snippetItem, int) {
+	rows, toggles := p.rowScope("snippet-rows"), p.rowScope("snippet-switches")
 	items := make([]snippetItem, 0, len(snippets))
 	enabled := 0
 	for _, sn := range snippets {
 		if sn.Enabled {
 			enabled++
 		}
-		var rid, sid gfx.ID
-		if rowID != nil {
-			rid = rowID(sn.ID)
-		}
-		if switchID != nil {
-			sid = switchID(sn.ID)
-		}
 		items = append(items, snippetItem{
 			Key:         "sn:" + sn.ID,
 			Snippet:     sn,
 			LowerName:   strings.ToLower(sn.Name),
 			LowerBody:   strings.ToLower(sn.Body),
-			RowID:       rid,
+			RowID:       p.tree.ID(rows, sn.ID),
 			RowLabel:    "查看片段 " + sn.Name,
-			SwitchID:    sid,
+			SwitchID:    p.tree.ID(toggles, sn.ID),
 			SwitchLabel: "项目片段 " + sn.Name,
 		})
 	}
@@ -570,13 +539,10 @@ func matchSnippet(sn snippetItem, filter statusFilter, query string) bool {
 	return filter.accepts(sn.Enabled, sn.Selected && !sn.Global) && (strings.Contains(sn.LowerName, query) || strings.Contains(sn.LowerBody, query))
 }
 
-func buildRetainedItems(retained []instructions.Snippet, rowID func(string) gfx.ID) []retainedItem {
+func (p *Page) buildRetainedItems(retained []instructions.Snippet) []retainedItem {
+	rows := p.rowScope("retained-rows")
 	items := make([]retainedItem, 0, len(retained))
 	for _, n := range retained {
-		var rid gfx.ID
-		if rowID != nil {
-			rid = rowID(n.ID)
-		}
 		status := "未启用"
 		if n.Enabled {
 			status = "已启用"
@@ -586,7 +552,7 @@ func buildRetainedItems(retained []instructions.Snippet, rowID func(string) gfx.
 			Snippet:     n,
 			LowerName:   strings.ToLower(n.Name),
 			LowerBody:   strings.ToLower(n.Body),
-			RowID:       rid,
+			RowID:       p.tree.ID(rows, n.ID),
 			RowLabel:    "查看保留内容 " + n.Name,
 			StatusLabel: status,
 		})
