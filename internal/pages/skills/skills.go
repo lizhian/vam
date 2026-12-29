@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vivaui/viva/app"
@@ -31,24 +31,36 @@ const (
 	noticeDuration = 3 * time.Second
 )
 
-// pendingUpdate is what an update goroutine published for the window thread to
-// apply.
-type pendingUpdate struct {
-	// started is false when nothing was published.
-	started  bool
-	progress domain.UpdateProgress
-	done     bool
-	batch    domain.UpdateBatch
+type transferKind uint8
+
+const (
+	installing transferKind = iota
+	updating
+)
+
+// The window owns the active operation until it consumes completion. The
+// single worker publishes immutable events to this operation only. Progress
+// can be coalesced and the final event never waits for another window frame.
+type transfer struct {
+	kind      transferKind
+	cancel    context.CancelFunc
+	cancelled bool
+	progress  string
+	latest    atomic.Pointer[transferEvent]
 }
 
-// pending is what an install goroutine published for the window thread to apply.
-type pending struct {
-	// started is false when nothing was published, so a wake asked for by another
-	// page costs this one nothing.
-	started  bool
-	progress domain.Progress
-	done     bool
-	err      error
+type transferEvent struct {
+	progress   string
+	done       bool
+	installErr error
+	batch      domain.UpdateBatch
+}
+
+func (op *transfer) stop() {
+	if !op.cancelled {
+		op.cancelled = true
+		op.cancel()
+	}
 }
 
 type notice struct {
@@ -84,12 +96,10 @@ type Page struct {
 	expirySlot                 ui.Box
 	expiryVisible              bool
 
-	// installing is true from the press that starts an install until its result
-	// has been applied; cancel stops the one in flight.
-	installing bool
-	progress   domain.Progress
+	transfer   *transfer
 	installErr string
-	cancel     context.CancelFunc
+	skillCount string
+	notice     notice
 
 	// The skill's own document, and the preview under it. Both draw to the
 	// canvas, so both are painted in Overlay rather than declared in Content.
@@ -102,20 +112,6 @@ type Page struct {
 	// bodyHeight is how tall the skill's own body was the last time it was
 	// painted with no preview under it, so the preview opens at a fair height.
 	bodyHeight float32
-
-	// updating is true from the press that starts an update until its results
-	// have been applied; updateCancel stops the one in flight.
-	updating        bool
-	skillCount      string
-	notice          notice
-	updateProgress  string
-	updateCancelled bool
-	updateCancel    context.CancelFunc
-
-	// mu guards what the goroutines write and Wake reads.
-	mu            sync.Mutex
-	pending       pending
-	pendingUpdate pendingUpdate
 }
 
 type ids struct {
@@ -191,7 +187,9 @@ func (p *Page) Title() string {
 func (p *Page) Pane() *pages.Pane { return &p.pane }
 
 // Busy reports whether a background install or update is currently running.
-func (p *Page) Busy() bool { return p.installing || p.updating }
+func (p *Page) Busy() bool { return p.transfer != nil }
+
+func (p *Page) running(kind transferKind) bool { return p.transfer != nil && p.transfer.kind == kind }
 
 // Content paints what the chosen skill says about itself and reserves the room
 // the bodies take. The bodies are painted in Overlay: the markdown view draws to
@@ -324,8 +322,8 @@ func (p *Page) Dialog(f ui.C, theme gfx.Theme) {
 		func() {
 			ui.Column(f).FillWidth().Gap(8).Children(func() {
 				ui.TextField(f, &p.repo, "技能来源", "owner/repo 或 https://archify.si", ui.WithID(p.ids.repo)).FillWidth()
-				if p.installing {
-					ui.Text(f, progressLabel(p.progress)).FontSize(13).Muted()
+				if p.running(installing) {
+					ui.Text(f, p.transfer.progress).FontSize(13).Muted()
 				} else {
 					ui.Paragraph(f, "填写 owner/repo 或 HTTP(S) 网址，需要本机可运行 npx skills。", 3).
 						FontSize(13).Muted()
@@ -341,14 +339,14 @@ func (p *Page) Dialog(f ui.C, theme gfx.Theme) {
 			}
 			repo := strings.TrimSpace(p.repo.Text())
 			if ui.Button(f, "开始安装").
-				Disabled(p.installing || !domain.ValidInstallSource(repo)).Clicked() {
+				Disabled(p.running(installing) || !domain.ValidInstallSource(repo)).Clicked() {
 				p.startInstall(repo)
 			}
 		})
 	// The scrim and Escape close the dialog the way the button does, so an
 	// install never keeps running behind a dialog the reader has dismissed.
-	if wasOpen && !p.modal.Open && p.installing {
-		p.cancelInstall()
+	if wasOpen && !p.modal.Open && p.running(installing) {
+		p.transfer.stop()
 	}
 }
 
@@ -379,8 +377,8 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 func (p *Page) drawNotice(f ui.C, theme gfx.Theme) {
 	message := p.notice
 	switch {
-	case p.updating:
-		message = notice{text: p.updateProgress}
+	case p.running(updating):
+		message = notice{text: p.transfer.progress}
 	case message.text == "":
 		return
 	case !message.failed:
@@ -413,19 +411,19 @@ func (p *Page) drawNotice(f ui.C, theme gfx.Theme) {
 // buttons draws what can be done to the library as a whole. Each one is a glyph,
 // so its name is what a screen reader announces rather than anything on screen.
 func (p *Page) buttons(f ui.C, theme gfx.Theme) {
-	install := kit.IconButtonSpec{ID: p.ids.install, Label: "安装", Icon: icons.Plus, Disabled: p.updating}
+	install := kit.IconButtonSpec{ID: p.ids.install, Label: "安装", Icon: icons.Plus, Disabled: p.running(updating)}
 	if kit.IconButton(f, theme, install) {
 		p.openDialog()
 	}
 	// While the library updates, the same button stops it: a run that takes half a
 	// minute needs a way out.
-	update := kit.IconButtonSpec{ID: p.ids.update, Label: "更新", Icon: icons.RefreshCw, Disabled: p.installing}
-	if p.updating {
+	update := kit.IconButtonSpec{ID: p.ids.update, Label: "更新", Icon: icons.RefreshCw, Disabled: p.running(installing)}
+	if p.running(updating) {
 		update.Label, update.Icon = "取消", icons.X
 	}
 	if kit.IconButton(f, theme, update) {
-		if p.updating {
-			p.cancelUpdate()
+		if p.running(updating) {
+			p.transfer.stop()
 		} else {
 			p.startUpdate("")
 		}
@@ -456,116 +454,55 @@ func (p *Page) openDialog() {
 
 // dismiss closes the dialog, stopping an install that is still running.
 func (p *Page) dismiss() {
-	if p.installing {
-		p.cancelInstall()
+	if p.running(installing) {
+		p.transfer.stop()
 		return
 	}
 	p.modal.Open = false
 }
 
-// startInstall runs the install off the window thread: fetching a repository
-// takes as long as the network does, and the window must keep drawing while it
-// waits. What it produces comes back through Wake.
 func (p *Page) startInstall(repo string) {
-	if p.Busy() {
-		return
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	p.cancel = cancel
-	p.installing = true
-	p.progress = domain.ProgressPreparing
-	p.installErr = ""
-	go func() {
-		defer cancel()
-		err := p.store.Install(ctx, repo, func(progress domain.Progress) {
-			p.publish(pending{started: true, progress: progress})
-		})
-		p.publish(pending{started: true, progress: domain.ProgressDone, done: true, err: err})
-	}()
-}
-
-// publish hands a result to the window thread and asks for the repaint that
-// applies it.
-func (p *Page) publish(result pending) {
-	p.mu.Lock()
-	p.pending = result
-	p.mu.Unlock()
-	if p.invalidator != nil {
-		p.invalidator.Invalidate()
-	}
-}
-
-// cancelInstall asks the install in flight to stop. It reports back through Wake
-// like any other result, so the page has one place where an install ends.
-func (p *Page) cancelInstall() {
-	if p.cancel != nil {
-		p.cancel()
-	}
+	p.startTransfer(installing, func(ctx context.Context, report func(string)) transferEvent {
+		err := p.store.Install(ctx, repo, func(stage domain.Progress) { report(progressLabel(stage)) })
+		return transferEvent{installErr: err}
+	})
 }
 
 // startUpdate fetches the named source, or all sources if name is empty.
 func (p *Page) startUpdate(name string) {
+	p.startTransfer(updating, func(ctx context.Context, report func(string)) transferEvent {
+		progress := func(update domain.UpdateProgress) { report(updateProgressLabel(update)) }
+		if name == "" {
+			return transferEvent{batch: p.store.UpdateAll(ctx, progress)}
+		}
+		result := p.store.UpdateSource(ctx, name, progress)
+		return transferEvent{batch: domain.UpdateBatch{Results: []domain.UpdateResult{result}}}
+	})
+}
+
+func (p *Page) startTransfer(kind transferKind, run func(context.Context, func(string)) transferEvent) {
 	if p.Busy() {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	p.updateCancel = cancel
-	p.updating = true
-	p.updateCancelled = false
-	p.updateProgress = "正在更新…"
+	op := &transfer{kind: kind, cancel: cancel, progress: "正在更新…"}
+	if kind == installing {
+		p.installErr = ""
+		op.progress = progressLabel(domain.ProgressPreparing)
+	}
+	p.transfer = op
+	publish := func(event *transferEvent) {
+		op.latest.Store(event)
+		if p.invalidator != nil {
+			p.invalidator.Invalidate()
+		}
+	}
 	go func() {
 		defer cancel()
-		report := func(progress domain.UpdateProgress) {
-			p.publishUpdate(pendingUpdate{started: true, progress: progress})
-		}
-		var batch domain.UpdateBatch
-		if name == "" {
-			batch = p.store.UpdateAll(ctx, report)
-		} else {
-			batch.Results = []domain.UpdateResult{p.store.UpdateSource(ctx, name, report)}
-		}
-		p.publishUpdate(pendingUpdate{started: true, done: true, batch: batch})
+		result := run(ctx, func(text string) { publish(&transferEvent{progress: text}) })
+		result.done = true
+		publish(&result)
 	}()
-}
-
-// publishUpdate hands a result to the window thread and asks for the repaint
-// that applies it.
-func (p *Page) publishUpdate(result pendingUpdate) {
-	p.mu.Lock()
-	p.pendingUpdate = result
-	p.mu.Unlock()
-	if p.invalidator != nil {
-		p.invalidator.Invalidate()
-	}
-}
-
-// cancelUpdate asks the update in flight to stop. The sources it already
-// replaced stay replaced.
-func (p *Page) cancelUpdate() {
-	p.updateCancelled = true
-	if p.updateCancel != nil {
-		p.updateCancel()
-	}
-}
-
-// wakeUpdate applies what the update goroutine published.
-func (p *Page) wakeUpdate() {
-	p.mu.Lock()
-	result := p.pendingUpdate
-	p.pendingUpdate = pendingUpdate{}
-	p.mu.Unlock()
-	if !result.started {
-		return
-	}
-	if !result.done {
-		p.updateProgress = updateProgressLabel(result.progress)
-		return
-	}
-	p.updating = false
-	p.updateCancel = nil
-	message, failed := updateResultLabel(result.batch, p.updateCancelled)
-	p.notice = notice{text: message, failed: failed}
-	p.libraryChanged(true)
 }
 
 // updateProgressLabel is what the status line says while the library updates.
@@ -615,31 +552,31 @@ func (p *Page) Wake() {
 	if err := p.folder.Wake(); err != nil {
 		p.notice = notice{text: err.Error(), failed: true}
 	}
-	p.wakeInstall()
-	p.wakeUpdate()
-}
-
-// wakeInstall applies what the install goroutine published.
-func (p *Page) wakeInstall() {
-	p.mu.Lock()
-	result := p.pending
-	p.pending = pending{}
-	p.mu.Unlock()
-	if !result.started {
+	op := p.transfer
+	if op == nil {
 		return
 	}
-	p.progress = result.progress
-	if !result.done {
+	event := op.latest.Swap(nil)
+	if event == nil {
 		return
 	}
-	p.installing = false
-	p.cancel = nil
+	if !event.done {
+		op.progress = event.progress
+		return
+	}
+	p.transfer = nil
+	if op.kind == updating {
+		message, failed := updateResultLabel(event.batch, op.cancelled)
+		p.notice = notice{text: message, failed: failed}
+		// Updates may have changed some sources even when canceled.
+		p.libraryChanged(true)
+		return
+	}
 	switch {
-	case errors.Is(result.err, context.Canceled):
-		// The reader stopped it; there is nothing to report.
+	case errors.Is(event.installErr, context.Canceled):
 		p.modal.Open = false
-	case result.err != nil:
-		p.installErr = failureMessage(result.err)
+	case event.installErr != nil:
+		p.installErr = failureMessage(event.installErr)
 	default:
 		p.modal.Open = false
 		p.repo.SetText("")
