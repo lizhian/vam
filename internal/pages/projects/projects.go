@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lizhian/vam/internal/domain"
 	"github.com/lizhian/vam/internal/icons"
 	"github.com/lizhian/vam/internal/instructions"
 	"github.com/lizhian/vam/internal/kit"
@@ -121,8 +120,7 @@ type Page struct {
 	folder          pages.FolderOpener
 }
 
-func New(tree *gfx.Tree, scope gfx.Scope, config model.Config, library domain.SkillReader, invalidator *app.Invalidator) *Page {
-	m, err := model.Open(config, library)
+func New(tree *gfx.Tree, scope gfx.Scope, m *model.Manager, loadErr error, invalidator *app.Invalidator) *Page {
 	home, _ := os.UserHomeDir()
 	p := &Page{
 		tree:        tree,
@@ -163,8 +161,8 @@ func New(tree *gfx.Tree, scope gfx.Scope, config model.Config, library domain.Sk
 		tempDeleteScope:    tree.Sub(scope, tree.Name("temp-dir-delete")),
 	}
 	p.preview.links = tree.Sub(scope, tree.Name("preview-links"))
-	if err != nil {
-		p.loadErr = err.Error()
+	if loadErr != nil {
+		p.loadErr = loadErr.Error()
 	} else {
 		p.results = m.Sync()
 	}

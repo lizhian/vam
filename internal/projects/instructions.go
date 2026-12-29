@@ -25,6 +25,16 @@ func (m *Manager) output(path string) (*instructions.Store, error) {
 	})
 }
 
+// UsesSharedSnippets includes projects that are currently offline.
+func (m *Manager) UsesSharedSnippets() bool {
+	for _, s := range m.data.Projects {
+		if len(s.Snippets) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // Project generation consumes saved data only. A missing file is normal
 // before first use, but cannot authorize removing previously selected IDs.
 type sharedLibrary struct {

@@ -85,8 +85,12 @@ func New(store domain.Store, config projects.Config, settingsStore *settings.Sto
 		s.projectsDirty = true
 		s.invalidator.Invalidate()
 	}
+	manager, projectErr := projects.Open(config, store)
+	s.projectPage = projectpage.New(&s.tree, s.tree.Sub(root, s.tree.Name("projects")), manager, projectErr, &s.invalidator)
 	options := agentsmd.Options{Storage: config.Instructions, OnChange: changed, Invalidator: &s.invalidator}
-	s.projectPage = projectpage.New(&s.tree, s.tree.Sub(root, s.tree.Name("projects")), config, store, &s.invalidator)
+	if projectErr == nil {
+		options.Storage.InUse = manager.UsesSharedSnippets
+	}
 	s.pages = []pages.Page{
 		skills.New(&s.tree, s.tree.Sub(root, s.tree.Name("skills")), store, &s.invalidator, changed),
 		agentsmd.New(&s.tree, s.tree.Sub(root, s.tree.Name("agentsmd")), options),
