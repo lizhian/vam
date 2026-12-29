@@ -1,6 +1,6 @@
 // Package library is the skill library: the folder installed skills live in, and
-// the SQLite index derived from it. The folder is the truth; the index is
-// rebuilt from it, so it can never disagree with what is on disk.
+// the SQLite index derived from it. The folder is the truth; only a successfully
+// rebuilt index can be used to list it.
 package library
 
 import (
@@ -37,9 +37,11 @@ type Config struct {
 type Library struct {
 	config Config
 	links  storage.SkillLinks
-	// db is the index, nil when it could not be opened. The library lists and
-	// installs without it; only the read path gets slower.
+	// db holds both the disposable index and the user's expiration marks.
 	db *sql.DB
+	// Catalog reads need not wait for network I/O on the mutation lock.
+	catalogMu  sync.RWMutex
+	indexReady bool
 	// mu serializes installs, updates and link changes.
 	mu sync.Mutex
 }
@@ -75,8 +77,7 @@ func New(config Config) (*Library, error) {
 	}
 	db, err := openIndex(config.DBPath)
 	if err != nil {
-		// The index is derived, so losing it costs a slower listing, not data.
-		log.Printf("library: 打开索引失败，改用磁盘扫描: %v", err)
+		log.Printf("library: 打开数据库失败，改用磁盘扫描，无法启用或标记过期: %v", err)
 		db = nil
 	}
 	library.db = db
@@ -95,14 +96,30 @@ func (l *Library) Close() error {
 // Catalog lists the library. It reads the index, which the library keeps in step
 // with the disk; without one it reads the disk itself.
 func (l *Library) Catalog() domain.Catalog {
-	if l.db != nil {
+	l.catalogMu.RLock()
+	defer l.catalogMu.RUnlock()
+	if l.indexReady {
 		sources, err := l.indexed()
 		if err == nil {
 			return domain.Catalog{Sources: l.withEnabled(sources)}
 		}
 		log.Printf("library: 读取索引失败，改用磁盘扫描: %v", err)
 	}
-	return domain.Catalog{Sources: l.withEnabled(l.scan())}
+	sources := l.scan()
+	if l.db != nil {
+		for _, source := range sources {
+			for i := range source.Skills {
+				skill := &source.Skills[i]
+				expired, err := l.expired(source.Name, skill.Name)
+				if err != nil {
+					log.Printf("library: 读取过期标记失败: %v", err)
+					return domain.Catalog{Sources: l.withEnabled(sources)}
+				}
+				skill.Expired = expired
+			}
+		}
+	}
+	return domain.Catalog{Sources: l.withEnabled(sources)}
 }
 
 // OpenFolder locates the enabled skills directory in the system file manager.

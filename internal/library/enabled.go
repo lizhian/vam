@@ -3,7 +3,6 @@ package library
 import (
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 
@@ -11,17 +10,10 @@ import (
 )
 
 func (l *Library) withEnabled(sources []domain.Source) []domain.Source {
-	reported := false
-	for i := range sources {
-		for j := range sources[i].Skills {
-			skill := &sources[i].Skills[j]
-			expired, err := l.expired(sources[i].Name, skill.Name)
-			if err != nil && !reported {
-				log.Printf("library: 读取过期标记失败: %v", err)
-				reported = true
-			}
-			skill.Expired = expired
-			skill.Enabled = !skill.Expired && l.links.Enabled(sources[i].Name, skill.Name)
+	for _, source := range sources {
+		for i := range source.Skills {
+			skill := &source.Skills[i]
+			skill.Enabled = !skill.Expired && l.links.Enabled(source.Name, skill.Name)
 		}
 	}
 	return sources

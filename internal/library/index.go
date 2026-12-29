@@ -9,17 +9,10 @@ import (
 	"github.com/lizhian/vam/internal/domain"
 )
 
-// schemaVersion is how many migrations have been applied. It lives in SQLite's
-// own user_version, so the file itself says which shape it is in.
-const schemaVersion = 2
-
-// migrations are applied in order, each raising user_version by one. They only
-// ever add: an older application opening a newer file refuses to run it rather
-// than rewriting it.
-var migrations = []func(*sql.DB) error{
-	func(db *sql.DB) error {
-		_, err := db.Exec(`
-CREATE TABLE skill_sources (
+// The array position is the SQLite user_version before each migration.
+// Existing entries are append-only. Schema changes and version advance commit together.
+var migrations = [...]string{
+	`CREATE TABLE skill_sources (
 	id INTEGER PRIMARY KEY,
 	safe TEXT NOT NULL UNIQUE,
 	installed_at INTEGER NOT NULL
@@ -30,17 +23,12 @@ CREATE TABLE skills (
 	name TEXT NOT NULL,
 	installed_at INTEGER NOT NULL,
 	UNIQUE(source_id, name)
-);`)
-		return err
-	},
-	func(db *sql.DB) error {
-		_, err := db.Exec(`CREATE TABLE expired_skills (
-   source TEXT NOT NULL,
-   skill TEXT NOT NULL,
-   PRIMARY KEY(source, skill)
-  );`)
-		return err
-	},
+);`,
+	`CREATE TABLE expired_skills (
+	source TEXT NOT NULL,
+	skill TEXT NOT NULL,
+	PRIMARY KEY(source, skill)
+);`,
 }
 
 // openIndex opens the SQLite file and brings it up to the current schema.
@@ -69,76 +57,84 @@ func openIndex(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-// migrate applies whatever the file is missing, one version at a time.
 func migrate(db *sql.DB) error {
-	var version int
-	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+	tx, err := db.Begin()
+	if err != nil {
 		return err
 	}
-	if version > schemaVersion {
-		return fmt.Errorf("library: 索引版本 %d 比程序认识的 %d 更新", version, schemaVersion)
+	defer tx.Rollback()
+	var version int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
 	}
-	for ; version < schemaVersion; version++ {
-		if err := migrations[version](db); err != nil {
+	if version < 0 || version > len(migrations) {
+		return fmt.Errorf("library: 不支持索引版本 %d（当前版本 %d）", version, len(migrations))
+	}
+	for ; version < len(migrations); version++ {
+		if _, err := tx.Exec(migrations[version]); err != nil {
 			return fmt.Errorf("library: 迁移到 %d 失败: %w", version+1, err)
 		}
-		// PRAGMA takes no parameters; the value is this package's own constant.
-		if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, version+1)); err != nil {
+		// PRAGMA takes no parameters. The value is the migration position.
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", version+1)); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
-// rebuild rewrites only the derived directory index. User expiration marks
-// live in a separate table without foreign keys to these disposable rows.
+// A failed rebuild invalidates the old rows, but leaves expiration data usable.
 func (l *Library) rebuild() {
 	if l.db == nil {
 		return
 	}
-	sources := l.scan()
+	l.catalogMu.Lock()
+	defer l.catalogMu.Unlock()
+	err := l.replaceIndex(l.scan())
+	l.indexReady = err == nil
+	if err != nil {
+		log.Printf("library: 重建索引失败，改用磁盘扫描: %v", err)
+	}
+}
+
+// replaceIndex rewrites only derived rows. Expiration marks have no foreign
+// keys to the disposable index and must survive every replacement.
+func (l *Library) replaceIndex(sources []domain.Source) error {
 	tx, err := l.db.Begin()
 	if err != nil {
-		log.Printf("library: 重建索引失败: %v", err)
-		return
+		return err
 	}
 	defer tx.Rollback()
 	for _, statement := range []string{`DELETE FROM skills`, `DELETE FROM skill_sources`} {
 		if _, err := tx.Exec(statement); err != nil {
-			log.Printf("library: 重建索引失败: %v", err)
-			return
+			return err
 		}
 	}
 	for _, source := range sources {
 		installed := source.InstalledAt.Unix()
 		result, err := tx.Exec(`INSERT INTO skill_sources(safe, installed_at) VALUES(?,?)`, source.Name, installed)
 		if err != nil {
-			log.Printf("library: 重建索引失败: %v", err)
-			return
+			return err
 		}
 		id, err := result.LastInsertId()
 		if err != nil {
-			log.Printf("library: 重建索引失败: %v", err)
-			return
+			return err
 		}
 		for _, skill := range source.Skills {
 			if _, err := tx.Exec(`INSERT INTO skills(source_id, name, installed_at) VALUES(?,?,?)`, id, skill.Name, installed); err != nil {
-				log.Printf("library: 重建索引失败: %v", err)
-				return
+				return err
 			}
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		log.Printf("library: 重建索引失败: %v", err)
-	}
+	return tx.Commit()
 }
 
 // indexed reads the sources back out of the index, in the order the tree shows
 // them: by directory, and by skill name inside one.
 func (l *Library) indexed() ([]domain.Source, error) {
 	rows, err := l.db.Query(`
-SELECT s.safe, s.installed_at, k.name
+SELECT s.safe, s.installed_at, k.name, e.skill IS NOT NULL
 FROM skill_sources s LEFT JOIN skills k ON k.source_id = s.id
+LEFT JOIN expired_skills e ON e.source = s.safe AND e.skill = k.name
 ORDER BY s.safe, k.name`)
 	if err != nil {
 		return nil, err
@@ -151,8 +147,9 @@ ORDER BY s.safe, k.name`)
 			safe        string
 			installedAt int64
 			name        sql.NullString
+			expired     bool
 		)
-		if err := rows.Scan(&safe, &installedAt, &name); err != nil {
+		if err := rows.Scan(&safe, &installedAt, &name, &expired); err != nil {
 			return nil, err
 		}
 		if len(sources) == 0 || sources[len(sources)-1].Name != safe {
@@ -165,7 +162,7 @@ ORDER BY s.safe, k.name`)
 		}
 		if name.Valid {
 			last := &sources[len(sources)-1]
-			last.Skills = append(last.Skills, domain.Skill{Name: name.String})
+			last.Skills = append(last.Skills, domain.Skill{Name: name.String, Expired: expired})
 		}
 	}
 	return sources, rows.Err()

@@ -89,7 +89,7 @@ func TestVersionOneDatabaseUpgradesWithoutLosingExpirationOnRebuild(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := migrations[0](db); err != nil {
+	if _, err := db.Exec(migrations[0]); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`PRAGMA user_version = 1`); err != nil {
