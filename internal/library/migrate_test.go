@@ -42,7 +42,7 @@ func TestStartupMigratesNamesAndEnabledLinks(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						sources := l.Sources()
+						sources := l.Catalog().Sources
 						if len(sources) != 1 || sources[0].Repo != "a/b" || !sources[0].Skills[0].Enabled {
 							t.Fatalf("sources = %+v", sources)
 						}

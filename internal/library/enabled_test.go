@@ -27,7 +27,7 @@ func TestEnabledLinksSurviveReopening(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
-	skills := reopened.Sources()[0].Skills
+	skills := reopened.Catalog().Sources[0].Skills
 	if skills[0].Enabled || !skills[1].Enabled {
 		t.Fatalf("reopened skills = %+v", skills)
 	}
@@ -79,7 +79,7 @@ func TestEnabledConflictsKeepOriginalContent(t *testing.T) {
 				if err != nil || !os.SameFile(before, after) {
 					t.Fatal("conflict was changed")
 				}
-				skills := l.Sources()[0].Skills
+				skills := l.Catalog().Sources[0].Skills
 				if skills[1].Enabled || skills[0].Enabled != on {
 					t.Fatalf("actual states = %+v", skills)
 				}
@@ -104,7 +104,7 @@ func TestUpdateRetainsEnabledSkillsAndPrunesRemovedLinks(t *testing.T) {
 	if len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("update = %+v", results)
 	}
-	skills := l.Sources()[0].Skills
+	skills := l.Catalog().Sources[0].Skills
 	if skills[0].Name != "new-skill" || skills[0].Enabled || !skills[1].Enabled {
 		t.Fatalf("updated states = %+v", skills)
 	}
@@ -138,7 +138,7 @@ func TestRelativeEnabledLinksAndForeignEntriesOnRemove(t *testing.T) {
 	if err := os.Symlink("missing", foreign); err != nil {
 		t.Fatal(err)
 	}
-	if skills := l.Sources()[0].Skills; skills[0].Enabled || !skills[1].Enabled {
+	if skills := l.Catalog().Sources[0].Skills; skills[0].Enabled || !skills[1].Enabled {
 		t.Fatalf("relative link attribution = %+v", skills)
 	}
 	if err := l.Remove("a@b"); err != nil {

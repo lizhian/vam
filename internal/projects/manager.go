@@ -65,24 +65,21 @@ type snapshot struct {
 	Projects             map[string]*selection `json:"projects"`
 	TempConversationDirs []TempConversationDir `json:"tempConversationDirs,omitempty"`
 }
-type SkillLibrary interface{ Sources() []domain.Source }
 
 func (m *Manager) Document(ref SkillRef) (domain.Document, error) {
-	if library, ok := m.library.(interface {
-		Document(string, string, string) (domain.Document, error)
-	}); ok {
-		return library.Document(ref.Source, ref.Name, "SKILL.md")
+	if m.library == nil {
+		return domain.Document{}, domain.ErrUnsupported
 	}
-	return domain.Document{}, domain.ErrUnsupported
+	return m.library.Document(ref.Source, ref.Name, "SKILL.md")
 }
 
 type Manager struct {
 	config  Config
-	library SkillLibrary
+	library domain.SkillReader
 	data    snapshot
 }
 
-func Open(config Config, library SkillLibrary) (*Manager, error) {
+func Open(config Config, library domain.SkillReader) (*Manager, error) {
 	m := &Manager{config: config, library: library, data: snapshot{Version: 1, Projects: map[string]*selection{}}}
 	b, err := os.ReadFile(filepath.Join(config.Root, "projects.json"))
 	if err == nil {
@@ -111,12 +108,6 @@ func Open(config Config, library SkillLibrary) (*Manager, error) {
 		return nil, err
 	}
 	return m, nil
-}
-func (m *Manager) canEnable(ref SkillRef) error {
-	if library, ok := m.library.(interface{ CanEnable(string, string) error }); ok {
-		return library.CanEnable(ref.Source, ref.Name)
-	}
-	return domain.ErrUnsupported
 }
 
 func validRef(ref SkillRef) bool {
@@ -153,12 +144,14 @@ func existing(path string) error {
 	}
 	return nil
 }
-func (m *Manager) sources() []domain.Source {
+
+func (m *Manager) catalog() domain.Catalog {
 	if m.library == nil {
-		return nil
+		return domain.Catalog{Err: domain.ErrLibraryUnavailable}
 	}
-	return m.library.Sources()
+	return m.library.Catalog()
 }
+
 func (m *Manager) Summary(path string) ProjectSummary {
 	if m == nil {
 		return ProjectSummary{}
@@ -183,7 +176,7 @@ func (m *Manager) View(path string) (View, error) {
 			selected[ref] = true
 		}
 	}
-	for _, source := range m.sources() {
+	for _, source := range m.catalog().Sources {
 		label := source.Label()
 		for _, s := range source.Skills {
 			if s.Expired {
@@ -207,8 +200,12 @@ func (m *Manager) SetSkill(path, source, name string, on bool) error {
 	if !validRef(ref) {
 		return errors.New("无效技能")
 	}
+	catalog := m.catalog()
+	if catalog.Err != nil {
+		return catalog.Err
+	}
 	found := false
-	for _, s := range m.sources() {
+	for _, s := range catalog.Sources {
 		for _, skill := range s.Skills {
 			if s.Name == source && skill.Name == name {
 				found = true
@@ -236,7 +233,7 @@ func (m *Manager) SetSkill(path, source, name string, on bool) error {
 		}
 	}
 	if on {
-		if err := m.canEnable(ref); err != nil {
+		if err := m.library.CanEnable(ref.Source, ref.Name); err != nil {
 			return err
 		}
 		next = append(next, ref)
@@ -249,20 +246,41 @@ func (m *Manager) SetSkill(path, source, name string, on bool) error {
 	if err := m.save(); err != nil {
 		return err
 	}
-	return m.syncProject(path, s)
+	return m.syncProject(path, s, catalog)
 }
 
 // Sync reconciles configured projects independently; unavailable roots are never created.
 func (m *Manager) Sync() map[string]error {
 	results := map[string]error{}
+	if len(m.data.Projects) == 0 {
+		return results
+	}
+	catalog := m.catalog()
 	for path, s := range m.data.Projects {
-		results[path] = m.syncProject(path, s)
+		results[path] = m.syncProject(path, s, catalog)
 	}
 	return results
 }
-func (m *Manager) syncProject(path string, s *selection) error {
+
+func (m *Manager) syncProject(path string, s *selection, catalog domain.Catalog) error {
+	var skillErr, instructionErr error
+	if catalog.Err == nil {
+		skillErr = m.syncSkills(path, s, catalog.Sources)
+	} else if len(s.Skills)+len(s.Managed) > 0 {
+		skillErr = catalog.Err
+	}
+	if s.Instructions {
+		if err := existing(path); err != nil {
+			return errors.Join(skillErr, err)
+		}
+		instructionErr = m.syncInstructions(path, s)
+	}
+	return errors.Join(skillErr, instructionErr)
+}
+
+func (m *Manager) syncSkills(path string, s *selection, sources []domain.Source) error {
 	statuses := map[SkillRef]domain.Skill{}
-	for _, source := range m.sources() {
+	for _, source := range sources {
 		for _, skill := range source.Skills {
 			statuses[SkillRef{source.Name, skill.Name}] = skill
 		}
@@ -305,7 +323,7 @@ func (m *Manager) syncProject(path string, s *selection) error {
 		on := selected[ref] && found && !skill.Expired && !skill.Enabled
 		err := error(nil)
 		if on {
-			err = m.canEnable(ref)
+			err = m.library.CanEnable(ref.Source, ref.Name)
 		}
 		if err == nil {
 			err = links.Set(ref.Source, ref.Name, on)
@@ -329,11 +347,6 @@ func (m *Manager) syncProject(path string, s *selection) error {
 	s.Managed = managed
 	if err := m.save(); err != nil {
 		failures = append(failures, err)
-	}
-	if s.Instructions {
-		if err := m.syncInstructions(path, s); err != nil {
-			failures = append(failures, err)
-		}
 	}
 	return errors.Join(failures...)
 }

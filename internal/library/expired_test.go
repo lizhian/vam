@@ -31,7 +31,7 @@ func TestExpiredSkillStaysDisabledAcrossUpdatesAndReopening(t *testing.T) {
 	if err := l.SetEnabled("a@b", "", true); err != nil {
 		t.Fatal(err)
 	}
-	skills := l.Sources()[0].Skills
+	skills := l.Catalog().Sources[0].Skills
 	if !skills[0].Enabled || skills[1].Enabled || !skills[1].Expired {
 		t.Fatalf("bulk state = %+v", skills)
 	}
@@ -44,14 +44,14 @@ func TestExpiredSkillStaysDisabledAcrossUpdatesAndReopening(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
-	skills = reopened.Sources()[0].Skills
+	skills = reopened.Catalog().Sources[0].Skills
 	if !skills[1].Expired || skills[1].Enabled {
 		t.Fatalf("reopened state = %+v", skills)
 	}
 	if err := reopened.SetExpired("a@b", "tdd", false); err != nil {
 		t.Fatal(err)
 	}
-	if skills := reopened.Sources()[0].Skills; skills[1].Enabled || skills[1].Expired {
+	if skills := reopened.Catalog().Sources[0].Skills; skills[1].Enabled || skills[1].Expired {
 		t.Fatalf("clearing mark enabled the skill: %+v", skills)
 	}
 	if err := reopened.SetEnabled("a@b", "tdd", true); err != nil {
@@ -77,7 +77,7 @@ func TestExpirationConflictKeepsOriginalAndDoesNotMarkExpired(t *testing.T) {
 	if data, err := os.ReadFile(link); err != nil || string(data) != "mine" {
 		t.Fatal("original changed")
 	}
-	if l.Sources()[0].Skills[1].Expired {
+	if l.Catalog().Sources[0].Skills[1].Expired {
 		t.Fatal("failed expiration persisted a mark")
 	}
 }
@@ -110,7 +110,7 @@ func TestVersionOneDatabaseUpgradesWithoutLosingExpirationOnRebuild(t *testing.T
 		t.Fatal(err)
 	}
 	l.rebuild()
-	if !l.Sources()[0].Skills[1].Expired {
+	if !l.Catalog().Sources[0].Skills[1].Expired {
 		t.Fatal("index rebuild lost expiration")
 	}
 }

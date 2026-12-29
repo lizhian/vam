@@ -2,11 +2,13 @@ package projects_test
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"errors"
+	"github.com/lizhian/vam/internal/domain"
 	"github.com/lizhian/vam/internal/instructions"
 	"github.com/lizhian/vam/internal/library"
 	"github.com/lizhian/vam/internal/projects"
@@ -853,5 +855,50 @@ func TestProjectSyncAcceptsRelativeLinksAndPreservesRedirectedDirectory(t *testi
 	}
 	if got, err := os.Readlink(link); err != nil || got != rel {
 		t.Fatalf("redirected link changed: %q, %v", got, err)
+	}
+}
+
+func TestUnavailableSkillCatalogDoesNotRevokeSelections(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		lib  domain.SkillReader
+	}{{"missing", nil}, {"memory fallback", domain.NewMemory()}} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			cfg := projects.Config{
+				Root: filepath.Join(root, "projects"), Skills: filepath.Join(root, "skills"),
+				Instructions: instructions.Config{Root: filepath.Join(root, "instructions"), Target: filepath.Join(root, "global", "AGENTS.md")},
+			}
+			project := filepath.Join(root, "project")
+			dir := filepath.Join(project, ".agents", "skills")
+			link := filepath.Join(dir, "vam@source@review")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(cfg.Skills, "source", "review")
+			put(t, filepath.Join(target, "SKILL.md"), "mine")
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			config := filepath.Join(cfg.Root, "projects.json")
+			body := fmt.Sprintf(`{"version":1,"projects":{%q:{"skills":[{"Source":"source","Name":"review"}],"managed":[{"Source":"source","Name":"review"}]}}}`, project)
+			put(t, config, body)
+			m, err := projects.Open(cfg, tc.lib)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := m.Sync()[project]; err == nil {
+				t.Error("missing catalog reported as successful reconciliation")
+			}
+			if m.Summary(project).Skills != 1 {
+				t.Error("revoked selection in memory")
+			}
+			if got, err := os.ReadFile(config); err != nil || string(got) != body {
+				t.Errorf("changed persisted intent: %q, %v", got, err)
+			}
+			if got, err := os.Readlink(link); err != nil || got != target {
+				t.Errorf("removed link: %q, %v", got, err)
+			}
+		})
 	}
 }

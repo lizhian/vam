@@ -32,12 +32,26 @@ type UpdateResult struct {
 	Err    error
 }
 
-// Store is what the application needs from wherever skills live: the local
-// library, and the repositories it was installed from. The interface exists so
-// the interface never learns how a source is fetched.
+// Catalog is a detached snapshot in display order. An incomplete or
+// in-memory catalog can be displayed, but cannot authorize project changes.
+type Catalog struct {
+	Sources []Source
+	Err     error
+}
+
+// SkillReader is the read-only side shared by the Skills and Projects pages.
+type SkillReader interface {
+	Catalog() Catalog
+	// CanEnable checks the authoritative expiration mark before writing a link.
+	CanEnable(source, skill string) error
+	// Document reads one file of a skill's directory: what it declares about
+	// itself, and its body. The skill's own document is "SKILL.md".
+	Document(source, skill, file string) (Document, error)
+}
+
+// Store also allows the Skills page to change the library.
 type Store interface {
-	// Sources lists the sources in the order the tree shows them.
-	Sources() []Source
+	SkillReader
 	// Remove deletes one installed source and its owned enabled links.
 	Remove(source string) error
 	// Install fetches a remote source (owner/repo or HTTP(S)) into the library, reporting
@@ -53,11 +67,8 @@ type Store interface {
 	UpdateAll(ctx context.Context, progress func(UpdateProgress)) []UpdateResult
 	// UpdateSource updates one remote source by its installed directory name.
 	UpdateSource(ctx context.Context, name string, progress func(UpdateProgress)) UpdateResult
-	// Document reads one file of a skill's directory: what it declares about
-	// itself, and its body. The skill's own document is "SKILL.md".
-	Document(source, skill, file string) (Document, error)
 	// SetEnabled enables one skill, or all skills of a source when skill is empty.
-	// Sources reports the actual state after partial failures.
+	// Catalog reports the actual state after partial failures.
 	SetEnabled(source, skill string, enabled bool) error
 	// SetExpired marks a skill as expired and disables it; clearing the mark
 	// does not enable it. Marks survive source updates.

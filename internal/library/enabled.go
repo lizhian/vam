@@ -29,7 +29,7 @@ func (l *Library) withEnabled(sources []domain.Source) []domain.Source {
 
 // SetEnabled changes only links owned by this library, never a conflicting
 // file or another program's link. Bulk changes keep successful results and
-// return failures together; the next Sources call reads the actual disk state.
+// return failures together; the next Catalog call reads the actual disk state.
 func (l *Library) SetEnabled(source, skill string, enabled bool) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()

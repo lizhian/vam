@@ -103,7 +103,7 @@ func TestInstallMigratesIntoTheLibrary(t *testing.T) {
 		t.Fatalf("a skill's other files were not copied: %v", err)
 	}
 
-	sources := library.Sources()
+	sources := library.Catalog().Sources
 	if len(sources) != 1 {
 		t.Fatalf("source count = %d, want 1", len(sources))
 	}
@@ -144,7 +144,7 @@ func TestInstallRefusesASecondTime(t *testing.T) {
 	if err := library.Install(context.Background(), "a/b", nil); !errors.Is(err, domain.ErrAlreadyInstalled) {
 		t.Fatalf("second install = %v, want ErrAlreadyInstalled", err)
 	}
-	if sources := library.Sources(); len(sources) != 1 {
+	if sources := library.Catalog().Sources; len(sources) != 1 {
 		t.Fatalf("source count after the refused install = %d, want 1", len(sources))
 	}
 }
@@ -172,7 +172,7 @@ func TestInstallFailureLeavesNothing(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(library.config.Root, "a@b")); !os.IsNotExist(err) {
 		t.Fatal("a failed install left a mirror behind")
 	}
-	if sources := library.Sources(); len(sources) != 0 {
+	if sources := library.Catalog().Sources; len(sources) != 0 {
 		t.Fatalf("a failed install left %d sources", len(sources))
 	}
 }
@@ -226,7 +226,7 @@ func TestScanFindsLocalFolders(t *testing.T) {
 	}
 	library.rebuild()
 
-	sources := library.Sources()
+	sources := library.Catalog().Sources
 	if len(sources) != 1 {
 		t.Fatalf("source count = %d, want 1", len(sources))
 	}
@@ -245,7 +245,7 @@ func TestScanSkipsFoldersWithNoSkill(t *testing.T) {
 		}
 	}
 	library.rebuild()
-	if sources := library.Sources(); len(sources) != 0 {
+	if sources := library.Catalog().Sources; len(sources) != 0 {
 		t.Fatalf("source count = %d, want none", len(sources))
 	}
 }
@@ -277,7 +277,7 @@ func TestIndexFollowsTheDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { second.Close() })
-	if sources := second.Sources(); len(sources) != 1 {
+	if sources := second.Catalog().Sources; len(sources) != 1 {
 		t.Fatalf("source count = %d, want 1 after reopening", len(sources))
 	}
 
@@ -292,7 +292,7 @@ func TestIndexFollowsTheDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { third.Close() })
-	if sources := third.Sources(); len(sources) != 0 {
+	if sources := third.Catalog().Sources; len(sources) != 0 {
 		t.Fatalf("a folder deleted by hand is still listed: %d sources", len(sources))
 	}
 }

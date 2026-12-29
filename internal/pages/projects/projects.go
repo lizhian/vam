@@ -125,7 +125,7 @@ type Page struct {
 	folderErr       error
 }
 
-func New(tree *gfx.Tree, scope gfx.Scope, config model.Config, library domain.Store, invalidator *app.Invalidator) *Page {
+func New(tree *gfx.Tree, scope gfx.Scope, config model.Config, library domain.SkillReader, invalidator *app.Invalidator) *Page {
 	m, err := model.Open(config, library)
 	home, _ := os.UserHomeDir()
 	p := &Page{

@@ -33,7 +33,7 @@ func TestUpdateSourceOnlyReplacesTheTarget(t *testing.T) {
 			if !slices.Equal(installer.addresses, []string{target}) {
 				t.Fatalf("fetched %v, want just %q", installer.addresses, target)
 			}
-			sources := library.Sources()
+			sources := library.Catalog().Sources
 			if len(sources) != len(addresses) {
 				t.Fatalf("sources after updating %q = %+v", target, sources)
 			}
@@ -95,7 +95,7 @@ func TestUpdateBringsTheSourceInLineWithTheRemote(t *testing.T) {
 	if string(data) != "# tdd, rewritten" {
 		t.Fatalf("SKILL.md = %q, want what the repository has now", data)
 	}
-	if sources := library.Sources(); len(sources) != 1 || len(sources[0].Skills) != 1 {
+	if sources := library.Catalog().Sources; len(sources) != 1 || len(sources[0].Skills) != 1 {
 		t.Fatalf("sources = %+v, want one source holding one skill", sources)
 	}
 }
@@ -114,7 +114,7 @@ func TestUpdateKeepsASourceThatFailed(t *testing.T) {
 	if len(results) != 1 || !errors.Is(results[0].Err, failure) {
 		t.Fatalf("results = %+v, want the failure", results)
 	}
-	if sources := library.Sources(); len(sources) != 1 || len(sources[0].Skills) != 2 {
+	if sources := library.Catalog().Sources; len(sources) != 1 || len(sources[0].Skills) != 2 {
 		t.Fatalf("sources = %+v, want the source untouched", sources)
 	}
 }
@@ -179,7 +179,7 @@ func TestUpdateStopsWhenCancelled(t *testing.T) {
 	if len(results) != 1 || !errors.Is(results[0].Err, context.Canceled) {
 		t.Fatalf("results = %+v, want the source reported as cancelled", results)
 	}
-	if sources := library.Sources(); len(sources) != 1 || len(sources[0].Skills) != 2 {
+	if sources := library.Catalog().Sources; len(sources) != 1 || len(sources[0].Skills) != 2 {
 		t.Fatalf("sources = %+v, want the source untouched", sources)
 	}
 }

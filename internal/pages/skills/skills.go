@@ -240,7 +240,7 @@ func (p *Page) libraryChanged() {
 }
 
 func (p *Page) reloadSources() {
-	p.sources = slices.Clone(p.store.Sources())
+	p.sources = p.store.Catalog().Sources
 	enabled, total := 0, 0
 	for _, source := range p.sources {
 		total += len(source.Skills)
@@ -252,7 +252,6 @@ func (p *Page) reloadSources() {
 	}
 	p.skillCount = fmt.Sprintf("%d/%d", enabled, total)
 	for i := range p.sources {
-		p.sources[i].Skills = slices.Clone(p.sources[i].Skills)
 		slices.SortFunc(p.sources[i].Skills, compareSkills)
 	}
 	branches := p.tree.Sub(p.scope, p.tree.Name("branches"))

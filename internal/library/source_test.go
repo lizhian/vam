@@ -54,7 +54,7 @@ func TestURLSourceLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer reopened.Close()
-			sources := reopened.Sources()
+			sources := reopened.Catalog().Sources
 			if len(sources) != 1 || sources[0].Repo != address || sources[0].Label() != address {
 				t.Fatalf("after restart: %+v", sources)
 			}
@@ -77,14 +77,14 @@ func TestURLSourceLifecycle(t *testing.T) {
 			if installer.addresses[len(installer.addresses)-1] != address {
 				t.Fatalf("update lost original address: %v", installer.addresses)
 			}
-			sources = reopened.Sources()
+			sources = reopened.Catalog().Sources
 			if len(sources) != 1 || sources[0].Repo != address || len(sources[0].Skills) != 1 || !sources[0].Skills[0].Enabled {
 				t.Fatalf("after update: %+v", sources)
 			}
 			if err := reopened.Remove(name); err != nil {
 				t.Fatal(err)
 			}
-			if len(reopened.Sources()) != 0 {
+			if len(reopened.Catalog().Sources) != 0 {
 				t.Fatal("removed source remains indexed")
 			}
 			for _, path := range []string{filepath.Join(config.Root, name), filepath.Join(config.EnabledDir, "vam@"+name+"@tdd")} {
@@ -115,7 +115,7 @@ func TestURLPrefixDoesNotHideRepository(t *testing.T) {
 	if err := lib.Install(context.Background(), "url-owner/skills", nil); err != nil {
 		t.Fatal(err)
 	}
-	sources := lib.Sources()
+	sources := lib.Catalog().Sources
 	if len(sources) != 1 || sources[0].Repo != "url-owner/skills" {
 		t.Fatalf("existing repository lost identity: %+v", sources)
 	}
@@ -156,7 +156,7 @@ func TestLegacyURLNamesStayInstalled(t *testing.T) {
 			if results := reopened.UpdateAll(ctx, nil); len(results) != 1 || results[0].Err != nil {
 				t.Fatalf("legacy update = %+v", results)
 			}
-			sources := reopened.Sources()
+			sources := reopened.Catalog().Sources
 			if len(sources) != 1 || sources[0].Name != legacy || sources[0].Repo != address {
 				t.Fatalf("legacy source changed: %+v", sources)
 			}

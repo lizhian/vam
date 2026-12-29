@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,8 +61,8 @@ func newWindowWith(t *testing.T, store domain.Store) (*Shell, *app.Driver) {
 // emptyStore is a store with nothing installed, which is what a first run sees.
 type emptyStore struct{ *domain.Memory }
 
-// Sources reports an empty library.
-func (emptyStore) Sources() []domain.Source { return nil }
+// Catalog reports an empty library.
+func (emptyStore) Catalog() domain.Catalog { return domain.Catalog{} }
 
 // stubInstaller fetches a repository the way the skills CLI would, without a
 // network: two skills, one of which declares itself and is long enough to need
@@ -964,12 +965,12 @@ func BenchmarkSkillsPaint(b *testing.B) {
 // overflowingSkills keeps the fixture independent of network and user files.
 type overflowingSkills struct{ *domain.Memory }
 
-func (overflowingSkills) Sources() []domain.Source {
+func (overflowingSkills) Catalog() domain.Catalog {
 	skills := make([]domain.Skill, 60)
 	for i := range skills {
 		skills[i].Name = fmt.Sprintf("skill-%02d", i)
 	}
-	return []domain.Source{{Name: "many", Skills: skills}}
+	return domain.Catalog{Sources: []domain.Source{{Name: "many", Skills: skills}}}
 }
 
 func TestSkillsListScrollsWithoutMovingSearch(t *testing.T) {
@@ -1283,8 +1284,8 @@ func TestSkillSwitchRightMarginAlignsWithSearchAndIsClickable(t *testing.T) {
 
 type searchFixtureStore struct{ *domain.Memory }
 
-func (searchFixtureStore) Sources() []domain.Source {
-	return []domain.Source{
+func (searchFixtureStore) Catalog() domain.Catalog {
+	return domain.Catalog{Sources: []domain.Source{
 		{
 			Name: "DietrichGebert@ponytail",
 			Repo: "DietrichGebert/ponytail",
@@ -1314,7 +1315,7 @@ func (searchFixtureStore) Sources() []domain.Source {
 				{Name: "Convex Best Practices"},
 			},
 		},
-	}
+	}}
 }
 
 func TestSearchMatchesSourceLabels(t *testing.T) {
@@ -1450,7 +1451,13 @@ func newStickyFixtureStore() *stickyFixtureStore {
 	}
 }
 
-func (s *stickyFixtureStore) Sources() []domain.Source { return s.sources }
+func (s *stickyFixtureStore) Catalog() domain.Catalog {
+	sources := slices.Clone(s.sources)
+	for i := range sources {
+		sources[i].Skills = slices.Clone(sources[i].Skills)
+	}
+	return domain.Catalog{Sources: sources}
+}
 
 func (s *stickyFixtureStore) Document(source, skill, file string) (domain.Document, error) {
 	return domain.Document{Name: skill, Body: "# " + skill + "\n\nDetail body for " + skill + "\n"}, nil

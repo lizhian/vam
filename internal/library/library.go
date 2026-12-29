@@ -92,17 +92,17 @@ func (l *Library) Close() error {
 	return l.db.Close()
 }
 
-// Sources lists the library. It reads the index, which the library keeps in step
+// Catalog lists the library. It reads the index, which the library keeps in step
 // with the disk; without one it reads the disk itself.
-func (l *Library) Sources() []domain.Source {
+func (l *Library) Catalog() domain.Catalog {
 	if l.db != nil {
 		sources, err := l.indexed()
 		if err == nil {
-			return l.withEnabled(sources)
+			return domain.Catalog{Sources: l.withEnabled(sources)}
 		}
 		log.Printf("library: 读取索引失败，改用磁盘扫描: %v", err)
 	}
-	return l.withEnabled(l.scan())
+	return domain.Catalog{Sources: l.withEnabled(l.scan())}
 }
 
 // OpenFolder locates the enabled skills directory in the system file manager.
