@@ -78,7 +78,7 @@ func New(tree *gfx.Tree, scope gfx.Scope, opts Options) *Page {
 	for _, name := range []string{"search", "list", "add", "body", "name", "tags", "tag-query", "root", "resolve", "retry", "preview", "source", "split", "format", "find", "find-prev", "find-next", "find-close", "source-scroll", "preview-scroll", "preview-thumb", "preview-text", "load-images", "links", "copy-code", "title", "splitter"} {
 		p.ids[name] = tree.ID(scope, name)
 	}
-	p.modal = kit.NewModal(tree, scope, "dialog")
+	p.modal = p.NewModal(tree, scope, "dialog")
 	p.split.Pos = 244
 	p.pane = pages.Pane{Split: &p.split, Min: 196, Draw: p.drawPane}
 	p.editor = newEditor(p, scope)
@@ -284,27 +284,19 @@ func (p *Page) autosave(c *gfx.Canvas) {
 		}
 	}
 }
-func (p *Page) BeforeLeave() bool {
+func (p *Page) BeforeLeave() bool { return p.BeforeClose(nil) }
+
+func (p *Page) BeforeClose(resume func()) bool {
 	if p.flush() {
 		p.persistView()
 		return true
 	}
-	p.showClose(nil)
-	return false
-}
-func (p *Page) RequestClose(allow func()) {
-	if p.flush() {
-		p.persistView()
-		allow()
-		return
-	}
-	p.showClose(allow)
-}
-func (p *Page) showClose(allow func()) {
-	p.pendingClose = allow
+	p.pendingClose = resume
 	p.action = "close"
 	p.modal.Open = true
+	return false
 }
+
 func (p *Page) persistView() {
 	if p.store == nil || p.loadErr != "" {
 		return
@@ -495,7 +487,6 @@ func (p *Page) Dialog(f ui.C, theme gfx.Theme) {
 	}, func() {
 		if ui.Button(f.Key("dialog-cancel"), "取消").Outline().Clicked() {
 			p.modal.Open = false
-			p.pendingClose = nil
 		}
 		switch p.action {
 		case "create":
@@ -518,28 +509,25 @@ func (p *Page) Dialog(f ui.C, theme gfx.Theme) {
 				p.resolve(false)
 			}
 		case "close":
-			if ui.Button(f, "放弃修改").Outline().Clicked() {
+			discard := ui.Button(f, "放弃修改").Outline().Clicked()
+			retry := ui.Button(f.Key("dialog-primary"), "重试保存").Clicked()
+			if discard {
 				p.discard()
-				p.modal.Open = false
-				if p.pendingClose != nil {
-					allow := p.pendingClose
-					p.pendingClose = nil
-					allow()
-				}
 			}
-			if ui.Button(f.Key("dialog-primary"), "重试保存").Clicked() {
-				if p.flush() {
-					p.modal.Open = false
-					if p.pendingClose != nil {
-						allow := p.pendingClose
-						p.pendingClose = nil
-						allow()
-					}
+			if discard || (retry && p.flush()) {
+				p.modal.Open = false
+				if resume := p.pendingClose; resume != nil {
+					p.pendingClose = nil
+					resume()
 				}
 			}
 		}
 	})
+	if !p.modal.Open {
+		p.pendingClose = nil
+	}
 }
+
 func (p *Page) resolve(keep bool) {
 	if !p.flush() {
 		return
@@ -584,6 +572,3 @@ func (p *Page) toggleTag(tag string) {
 	n.Tags = append(n.Tags, tag)
 	p.save(false)
 }
-
-// NeedsAttention reports a failed close whose dialog must be brought into view.
-func (p *Page) NeedsAttention() bool { return p.modal.Open && p.action == "close" }

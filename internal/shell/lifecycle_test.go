@@ -14,13 +14,13 @@ type closeGuardProbe struct {
 	continueClose func()
 }
 
-func (g *closeGuardProbe) RequestClose(allow func()) {
+func (g *closeGuardProbe) BeforeClose(allow func()) bool {
 	g.called++
 	if g.deferClose {
 		g.continueClose = allow
-		return
+		return false
 	}
-	allow()
+	return true
 }
 
 func (g *closeGuardProbe) NeedsAttention() bool { return g.continueClose != nil }

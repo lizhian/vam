@@ -19,6 +19,8 @@ type Page interface {
 	BeforeLeave() bool
 	// Busy defers idle close while work is still in progress.
 	Busy() bool
+	// NeedsAttention holds idle exit while the page awaits a decision.
+	NeedsAttention() bool
 	Key(gfx.KeyEvent) gfx.EventResult
 	// Pane is the page's own column beside the content, or nil.
 	Pane() *Pane
@@ -47,11 +49,10 @@ type Page interface {
 	Wake()
 }
 
-// CloseGuard lets a page hold the close request until the user addresses
-// unsaved work. Invoke allow once when ready, or discard it on cancellation.
+// CloseGuard returns true if closing can proceed immediately. If blocked,
+// a later user approval calls resume once. Dismissal discards it.
 type CloseGuard interface {
-	RequestClose(allow func())
-	NeedsAttention() bool
+	BeforeClose(resume func()) bool
 }
 
 // Pane is a page's own column beside the content. The page owns the width, the
@@ -68,6 +69,7 @@ type Pane struct {
 type Base struct {
 	fields  app.TextInputProvider
 	readers []*Reader
+	modals  []*kit.Modal
 }
 
 func (Base) Enter()                           {}
@@ -77,6 +79,23 @@ func (Base) Key(gfx.KeyEvent) gfx.EventResult { return gfx.EventResult{} }
 
 // Pane reports that the page has no column of its own.
 func (Base) Pane() *Pane { return nil }
+
+// NewModal registers a page dialog with idle exit. Manual close still goes
+// through BeforeClose, which can save a draft or request confirmation.
+func (b *Base) NewModal(tree *gfx.Tree, scope gfx.Scope, name string) *kit.Modal {
+	m := kit.NewModal(tree, scope, name)
+	b.modals = append(b.modals, m)
+	return m
+}
+
+func (b *Base) NeedsAttention() bool {
+	for _, m := range b.modals {
+		if m.Open {
+			return true
+		}
+	}
+	return false
+}
 
 // BindFields registers this page's Viva fields once during construction.
 func (b *Base) BindFields(fields ...*ui.Field) { b.fields = ui.Fields(fields...) }

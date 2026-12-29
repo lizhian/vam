@@ -45,6 +45,8 @@ var read = disk.Readlink`, "SkillLinks"},
 		{"internal/settings/root.go", `package settings;import "os";func save(){dir,_:=os.OpenRoot(".");dir.WriteFile("settings.json",nil,0600)}`, "storage"},
 		{"main_process.go", `package main;import system "os";var launch=system.StartProcess`, "skillinstall"},
 		{"internal/pages/skills/doc.go", `package skills;import c "github.com/vivaui/viva/components";var view c.MarkdownView`, "pages.Reader"},
+		{"internal/pages/projects/modal.go", `package projects;import kit "example/internal/kit";var create=kit.NewModal`, "Base.NewModal"},
+		{"internal/pages/skills/dialog.go", `package skills;import "github.com/vivaui/viva/ui";var dialog=ui.Dialog`, "Base.NewModal"},
 		{"internal/projects/read.go", `package projects;import "os";var read=os.Open`, ""},
 		{"internal/projects/save_test.go", `package projects;import "os";var write=os.WriteFile`, ""},
 	}
@@ -169,6 +171,14 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 				"io/ioutil.WriteFile", "io/ioutil.TempFile", "io/ioutil.TempDir":
 				if pkg != "internal/storage" && pkg != "internal/library" {
 					report("%s: use storage for file mutations, or os.Open for reading", files.Position(n.Pos()))
+				}
+			case prefix + "internal/kit.NewModal":
+				if pkg != "internal/pages" {
+					report("%s: register page dialogs with pages.Base.NewModal", files.Position(n.Pos()))
+				}
+			case "github.com/vivaui/viva/ui.Dialog":
+				if pkg != "internal/kit" {
+					report("%s: register page dialogs with pages.Base.NewModal", files.Position(n.Pos()))
 				}
 			case "github.com/vivaui/viva/components.MarkdownView":
 				if pkg != "internal/pages" && pkg != "internal/pages/agentsmd" {

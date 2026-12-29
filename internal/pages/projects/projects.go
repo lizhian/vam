@@ -125,7 +125,6 @@ func New(tree *gfx.Tree, scope gfx.Scope, m *model.Manager, loadErr error, inval
 		invalidator: invalidator,
 		home:        home,
 		results:     map[string]model.SyncResult{},
-		modal:       kit.NewModal(tree, scope, "project-confirm"),
 		ids: pageIDs{
 			settings:      tree.ID(scope, "settings"),
 			refreshPane:   tree.ID(scope, "refresh-pane"),
@@ -160,6 +159,7 @@ func New(tree *gfx.Tree, scope gfx.Scope, m *model.Manager, loadErr error, inval
 		tempEditScope:      tree.Sub(scope, tree.Name("temp-dir-edit")),
 		tempDeleteScope:    tree.Sub(scope, tree.Name("temp-dir-delete")),
 	}
+	p.modal = p.NewModal(tree, scope, "project-confirm")
 	p.BindFields(&p.projectSearch.Field, &p.itemSearch.Field, &p.settingsName, &p.settingsPath)
 	p.preview.Reader = p.NewReader(tree.Sub(scope, tree.Name("preview-links")))
 	if loadErr != nil {

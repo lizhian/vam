@@ -371,12 +371,11 @@ func (s *Shell) closeFrom(start int, allow func()) {
 		if !ok {
 			continue
 		}
-		guard.RequestClose(func() { s.closeFrom(i+1, allow) })
-		if guard.NeedsAttention() {
+		if !guard.BeforeClose(func() { s.closeFrom(i+1, allow) }) {
 			s.current = i
 			s.invalidator.Invalidate()
+			return
 		}
-		return
 	}
 	allow()
 }
@@ -448,7 +447,7 @@ func (s *Shell) anyPageBusy() bool {
 
 func (s *Shell) anyNeedsAttention() bool {
 	for _, page := range s.pages {
-		if guard, ok := page.(pages.CloseGuard); ok && guard.NeedsAttention() {
+		if page.NeedsAttention() {
 			return true
 		}
 	}

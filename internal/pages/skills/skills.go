@@ -158,8 +158,8 @@ func New(tree *gfx.Tree, scope gfx.Scope, store domain.Store, invalidator *app.I
 	}
 	p.main = p.NewReader(tree.Sub(scope, tree.Name("links")))
 	p.preview = p.NewReader(tree.Sub(scope, tree.Name("preview-links")))
-	p.modal = kit.NewModal(tree, scope, "install")
-	p.removeModal = kit.NewModal(tree, scope, "remove")
+	p.modal = p.NewModal(tree, scope, "install")
+	p.removeModal = p.NewModal(tree, scope, "remove")
 	p.pane = pages.Pane{Split: &p.split, Min: paneMin, Draw: p.drawPane}
 	p.collapsed = make(map[string]bool)
 	p.reloadSources()

@@ -14,6 +14,7 @@ import (
 	"github.com/lizhian/vam/internal/domain"
 	"github.com/lizhian/vam/internal/instructions"
 	"github.com/lizhian/vam/internal/library"
+	"github.com/lizhian/vam/internal/projects"
 	"github.com/lizhian/vam/internal/settings"
 )
 
@@ -584,5 +585,75 @@ func TestSettingsSaveErrorPreservesTheActiveSessionAndCanRecover(t *testing.T) {
 	cfg, err := settings.NewStore(path).Load()
 	if err != nil || !cfg.AutoCloseEnabled || cfg.IdleCloseMinutes != 23 {
 		t.Fatal("failed to persist after recovery", cfg, err)
+	}
+}
+
+func TestIdleDoesNotDismissAnInstructionDecision(t *testing.T) {
+	for _, scope := range []string{"global", "project"} {
+		t.Run(scope, func(t *testing.T) {
+			root := t.TempDir()
+			cfg := projects.Config{Root: filepath.Join(root, "data"), Pi: filepath.Join(root, "pi"),
+				Instructions: instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "AGENTS.md")}}
+			lib, err := instructions.Open(cfg.Instructions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := lib.Initialize(); err != nil {
+				t.Fatal(err)
+			}
+			id := lib.Data.Add("Shared", "Shared body")
+			if err := lib.Save(); err != nil {
+				t.Fatal(err)
+			}
+			dir, page, action, discard := root, "AGENTS.md", "处理外部修改", "丢弃修改并重新生成"
+			if scope == "project" {
+				dir, page, action, discard = filepath.Join(root, "repo"), "Projects", "处理项目外部修改", "丢弃项目外部修改"
+				writeProjectSeed(t, dir, "AGENTS.md", "Original")
+				seedPiSession(t, cfg.Pi, "project", dir)
+				m, err := projects.Open(cfg, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				o, err := m.Observe(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := m.TakeoverSnippet(dir, o, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeProjectSeed(t, dir, "AGENTS.md", "External")
+			w := New(domain.NewMemory(), cfg, nil)
+			var sched fakeScheduler
+			closed := 0
+			w.SetIdleLifecycle(sched.after, func() { closed++ })
+			w.onSettingsChange(settings.Settings{AutoCloseEnabled: true, IdleCloseMinutes: 5})
+			d, err := app.NewDriver(w.Config(), new(gfx.Canvas))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			clickLabel(t, d, page)
+			clickLabel(t, d, action)
+			hitByLabel(t, d, discard)
+			sched.fireLatest(t)
+			if closed != 0 {
+				t.Fatal("idle timeout closed a pending conflict dialog")
+			}
+			hitByLabel(t, d, discard)
+			manual := 0
+			w.requestClose(func() { manual++ })
+			if manual != 1 {
+				t.Fatal("conflict blocked a deliberate close with no dirty draft")
+			}
+			clickLabel(t, d, "取消")
+			sched.fireLatest(t)
+			if closed != 1 {
+				t.Fatal("idle timeout did not resume after dismissal")
+			}
+			if b, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")); err != nil || string(b) != "External" {
+				t.Fatalf("lost external edit: %q %v", b, err)
+			}
+		})
 	}
 }
