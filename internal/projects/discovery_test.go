@@ -456,3 +456,36 @@ func TestDiscoverReportsDamagedIndexRowsAndKeepsOtherProjects(t *testing.T) {
 		t.Fatalf("lost healthy projects or priority: %+v", got)
 	}
 }
+
+func TestDiscoverChoosesValidTimeBeforeGroupingThreads(t *testing.T) {
+	root := t.TempDir()
+	cfg := projects.Config{Root: filepath.Join(root, "data"), Codex: filepath.Join(root, "codex")}
+	grouped, fallback, jsonOnly := filepath.Join(root, "grouped"), filepath.Join(root, "fallback"), filepath.Join(root, "json")
+	for _, dir := range []string{grouped, fallback, jsonOnly} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	createSQLiteThreads(t, filepath.Join(cfg.Codex, "state_5.sqlite"), "CREATE TABLE threads (cwd TEXT, recency_at_ms INTEGER, updated_at INTEGER)",
+		func(db *sql.DB) error {
+			_, err := db.Exec("INSERT INTO threads VALUES (?, 21, 30), (?, 'bad', 0), (?, -1, 40), (?, 'bad', NULL)", grouped, grouped, fallback, jsonOnly)
+			return err
+		})
+	fallbackTime := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
+	for _, path := range []string{grouped, fallback, jsonOnly} {
+		seedCodexJSONL(t, cfg.Codex, filepath.Join("sessions", filepath.Base(path)+".jsonl"), path, fallbackTime)
+	}
+	m, err := projects.Open(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.Discover()
+	if err == nil || !strings.Contains(err.Error(), "Codex 会话索引") {
+		t.Errorf("missing timestamp diagnostic: %v", err)
+	}
+	for path, want := range map[string]time.Time{grouped: time.UnixMilli(21), fallback: time.Unix(40, 0), jsonOnly: fallbackTime} {
+		if got, ok := findDiscovered(t, list, path); !ok || !got.LastActive.Equal(want) {
+			t.Errorf("%s time = %v want %v", path, got.LastActive, want)
+		}
+	}
+}

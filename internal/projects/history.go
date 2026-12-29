@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,7 +97,7 @@ func (h history) readCodexIndex(path string) error {
 }
 
 func (h history) readThreads(db *sql.DB) error {
-	expr, err := threadTimeExpression(db)
+	expr, err := threadTimeColumns(db)
 	if err != nil {
 		return err
 	}
@@ -109,9 +110,13 @@ func (h history) readThreads(db *sql.DB) error {
 	for rows.Next() {
 		var cwd string
 		var ms int64
-		if err := rows.Scan(&cwd, &ms); err != nil {
+		var invalid bool
+		if err := rows.Scan(&cwd, &ms, &invalid); err != nil {
 			firstBadRow = cmp.Or(firstBadRow, err)
 			continue
+		}
+		if invalid && firstBadRow == nil {
+			firstBadRow = fmt.Errorf("项目 %s 有无效的会话时间", cwd)
 		}
 		var at time.Time
 		if ms > 0 {
@@ -124,7 +129,7 @@ func (h history) readThreads(db *sql.DB) error {
 
 // Use a fixed, ordered list of supported columns, never raw schema text.
 // Old databases can have seconds, milliseconds, or only cwd.
-func threadTimeExpression(db *sql.DB) (string, error) {
+func threadTimeColumns(db *sql.DB) (string, error) {
 	rows, err := db.Query("SELECT lower(name) FROM pragma_table_info('threads')")
 	if err != nil {
 		return "", err
@@ -141,21 +146,26 @@ func threadTimeExpression(db *sql.DB) (string, error) {
 	if err := rows.Err(); err != nil {
 		return "", err
 	}
-	var candidates []string
+	// SQLite MAX prefers text to numbers. Check each field before choosing
+	// a row's time, then aggregate valid times and damage flags separately.
+	var candidates, invalid []string
 	for _, column := range []string{"recency_at_ms", "recency_at", "updated_at_ms", "updated_at"} {
 		if !columns[column] {
 			continue
 		}
-		expr := "NULLIF(" + column + ", 0)"
-		if !strings.HasSuffix(column, "_ms") {
-			expr += " * 1000"
+		scale := int64(1000)
+		if strings.HasSuffix(column, "_ms") {
+			scale = 1
 		}
-		candidates = append(candidates, expr)
+		value := "CAST(" + column + " AS INTEGER)"
+		valid := fmt.Sprintf("(%s = %s AND %s BETWEEN 0 AND %d)", column, value, value, math.MaxInt64/scale)
+		candidates = append(candidates, fmt.Sprintf("CASE WHEN %s THEN NULLIF(%s, 0) * %d END", valid, value, scale))
+		invalid = append(invalid, "("+column+" IS NOT NULL AND NOT "+valid+")")
 	}
 	if len(candidates) == 0 {
-		return "0", nil
+		return "0, 0", nil
 	}
-	return "MAX(COALESCE(" + strings.Join(candidates, ", ") + ", 0))", nil
+	return "MAX(COALESCE(" + strings.Join(candidates, ", ") + ", 0)), MAX(" + strings.Join(invalid, " OR ") + ")", nil
 }
 
 func (h history) readSessions(root, tool string) error {
