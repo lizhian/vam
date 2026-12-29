@@ -37,14 +37,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { target: darwin, arch: amd64, runner: macos-15-intel, formats: 'dmg,zip' }
-          - { target: darwin, arch: arm64, runner: macos-15-intel, formats: 'dmg,zip' }
-          - { target: linux, arch: amd64, runner: ubuntu-24.04, formats: 'tar.gz,deb' }
-          - { target: linux, arch: arm64, runner: ubuntu-24.04, formats: 'tar.gz,deb' }
-          - { target: windows, arch: amd64, runner: ubuntu-24.04, formats: 'nsis,zip' }
-          - { target: windows, arch: arm64, runner: ubuntu-24.04, formats: 'nsis,zip' }
+      matrix: ${{ fromJSON(needs.check.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -64,24 +57,17 @@ jobs:
           TARGET: ${{ matrix.target }}
           ARCH: ${{ matrix.arch }}
           FORMATS: ${{ matrix.formats }}
+          DIRECTORY: ${{ matrix.directory }}
+          OUTPUT: ${{ matrix.output }}
         run: |
-          output=bin/packages
-          if [ "$TARGET" = darwin ]; then
-            output="$output/vam.app"
-          fi
-          viva package --target "$TARGET" --arch "$ARCH" --format "$FORMATS" --no-sign -o "$output"
-          python3 tools/release.py verify "$RELEASE_TAG" --target "$TARGET" --arch "$ARCH" --dir bin/packages
+          viva package --target "$TARGET" --arch "$ARCH" --format "$FORMATS" --no-sign -o "$OUTPUT"
+          python3 tools/release.py verify "$RELEASE_TAG" --target "$TARGET" --arch "$ARCH" --dir "$DIRECTORY"
       - uses: actions/upload-artifact@v7
         with:
           name: packages-${{ matrix.target }}-${{ matrix.arch }}
           if-no-files-found: error
           retention-days: 7
-          path: |
-            bin/packages/*.dmg
-            bin/packages/*.zip
-            bin/packages/*.deb
-            bin/packages/*.tar.gz
-            bin/packages/*-setup.exe
+          path: ${{ matrix.artifacts }}
 
   publish:
     name: Publish verified release

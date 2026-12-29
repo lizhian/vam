@@ -1,5 +1,6 @@
 """Offline release contract. Run with python3 -m unittest discover -s tools."""
 import hashlib
+import json
 import shutil
 import subprocess
 import sys
@@ -88,6 +89,30 @@ class ReleaseTest(unittest.TestCase):
                 self.command("prepare", "v2.3.4", success=False)
                 self.assertEqual(manifest.read_text(), body)
                 self.assertEqual(version.read_text(), "1.0.0\n")
+
+    def test_matrix_drives_six_builds_and_exact_uploads(self):
+        output = self.command("matrix", "v2.3.4")
+        self.assertEqual(len(output.splitlines()), 1, "GITHUB_OUTPUT needs a single line")
+        rows = json.loads(output)["include"]
+        self.assertEqual(len(rows), 6)
+        uploaded = []
+        expected = {
+            "darwin": ("macos-15-intel", "dmg,zip", "bin/packages/vam.app"),
+            "linux": ("ubuntu-24.04", "tar.gz,deb", "bin/packages"),
+            "windows": ("ubuntu-24.04", "nsis,zip", "bin/packages"),
+        }
+        for row in rows:
+            target, arch = row["target"], row["arch"]
+            self.assertIn(arch, ("amd64", "arm64"))
+            self.assertEqual((row["runner"], row["formats"], row["output"]), expected[target])
+            paths = row["artifacts"].splitlines()
+            self.assertEqual(len(paths), 2)
+            self.assertTrue(all(str(Path(path).parent) == "bin/packages" for path in paths))
+            names = {Path(path).name for path in paths}
+            self.assertEqual(names, release.expected("2.3.4", target, arch))
+            uploaded.extend(names)
+        self.assertCountEqual(uploaded, DOWNLOADS)
+        self.command("matrix", "v2.3.4\nextra=malformed", success=False)
 
     def test_verify_target_and_reject_partial_selection(self):
         for ext in ("zip", "dmg"):

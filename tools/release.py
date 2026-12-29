@@ -2,15 +2,18 @@
 """Prepare a tag build, validate its package matrix, and write SHA256SUMS."""
 import argparse
 import hashlib
+import json
 import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 STEM = "vam"
-FORMATS = {
-    "darwin": ("{stem}-{version}-darwin-{arch}.dmg", "{stem}-{version}-darwin-{arch}.zip"),
-    "windows": ("{stem}-{version}-windows-{arch}-setup.exe", "{stem}-{version}-windows-{arch}.zip"),
-    "linux": ("{stem}-{version}-linux-{arch}.tar.gz", "{stem}_{version}_{arch}.deb"),
+ARCHES = ("amd64", "arm64")
+# Runner and Viva format order for each supported target.
+PLATFORMS = {
+    "darwin": ("macos-15-intel", ("dmg", "zip")),
+    "linux": ("ubuntu-24.04", ("tar.gz", "deb")),
+    "windows": ("ubuntu-24.04", ("nsis", "zip")),
 }
 
 
@@ -47,13 +50,42 @@ def prepare(version):
     embedded.write_bytes((version + "\n").encode())
 
 
+def packages(version, target, arch):
+    base = f"{STEM}-{version}-{target}-{arch}"
+    for fmt in PLATFORMS[target][1]:
+        if fmt == "deb":
+            yield f"{STEM}_{version}_{arch}.deb"
+        elif fmt == "nsis":
+            yield f"{base}-setup.exe"
+        else:
+            yield f"{base}.{fmt}"
+
+
 def expected(version, target=None, arch=None):
     return {
-        pattern.format(stem=STEM, version=version, arch=architecture)
-        for platform in ([target] if target else FORMATS)
-        for architecture in ([arch] if arch else ("amd64", "arm64"))
-        for pattern in FORMATS[platform]
+        name
+        for platform in ([target] if target else PLATFORMS)
+        for architecture in ([arch] if arch else ARCHES)
+        for name in packages(version, platform, architecture)
     }
+
+
+def matrix(version):
+    directory = "bin/packages"
+    builds = []
+    for target, (runner, formats) in PLATFORMS.items():
+        for arch in ARCHES:
+            names = packages(version, target, arch)
+            builds.append({
+                "target": target,
+                "arch": arch,
+                "runner": runner,
+                "formats": ",".join(formats),
+                "directory": directory,
+                "output": f"{directory}/{STEM}.app" if target == "darwin" else directory,
+                "artifacts": "\n".join(f"{directory}/{name}" for name in names),
+            })
+    return {"include": builds}
 
 
 def verify(directory, names):
@@ -72,13 +104,16 @@ def verify(directory, names):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("prepare", "verify", "checksums"))
+    parser.add_argument("command", choices=("prepare", "matrix", "verify", "checksums"))
     parser.add_argument("tag")
     parser.add_argument("--dir", type=pathlib.Path)
-    parser.add_argument("--target", choices=FORMATS)
-    parser.add_argument("--arch", choices=("amd64", "arm64"))
+    parser.add_argument("--target", choices=PLATFORMS)
+    parser.add_argument("--arch", choices=ARCHES)
     args = parser.parse_args()
     version = version_of(args.tag)
+    if args.command == "matrix":
+        print(json.dumps(matrix(version), separators=(",", ":")))
+        return
     if args.command == "prepare":
         prepare(version)
         print(f"Preparing {args.tag}")

@@ -9,6 +9,9 @@ on:
       release_tag:
         type: string
         required: true
+    outputs:
+      matrix:
+        value: ${{ jobs.check.outputs.matrix }}
 
 permissions:
   contents: read
@@ -17,6 +20,8 @@ jobs:
   check:
     name: Go checks
     runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.release.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -24,11 +29,16 @@ jobs:
           go-version-file: go.mod
       - name: Test release contracts and checked-in version
         run: python3 -B -m unittest discover -s tools
-      - name: Prepare tag version
+      - name: Prepare tag version and package matrix
+        id: release
         if: inputs.release_tag != ''
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
-        run: python3 tools/release.py prepare "$RELEASE_TAG"
+        shell: bash
+        run: |
+          python3 tools/release.py prepare "$RELEASE_TAG"
+          matrix=$(python3 tools/release.py matrix "$RELEASE_TAG")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
       - name: Check formatting
         shell: bash
         run: |
