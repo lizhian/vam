@@ -30,7 +30,11 @@ func (l *Library) Install(ctx context.Context, repo string, progress func(domain
 		repo = strings.TrimSpace(repo)
 	}
 	// Directory names may use the old or new scheme; compare address identity.
-	for _, source := range l.scan() {
+	catalog := l.scan("")
+	if catalog.Err != nil {
+		return catalog.Err
+	}
+	for _, source := range catalog.Sources {
 		if identity, err := domain.NormalizeSource(source.Repo); err == nil && identity == normalized {
 			return fmt.Errorf("%w: %s", domain.ErrAlreadyInstalled, repo)
 		}

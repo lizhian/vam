@@ -116,3 +116,62 @@ func TestMigrationRejectsUnknownVersionsWithoutRewritingThem(t *testing.T) {
 		})
 	}
 }
+
+func TestIncompleteScanCannotPublishAnEmptyCatalog(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	if err := l.Install(t.Context(), "a/b", nil); err != nil {
+		t.Fatal(err)
+	}
+	saved := l.config.Root + "-offline"
+	if err := os.Rename(l.config.Root, saved); err != nil {
+		t.Fatal(err)
+	}
+	l.rebuild()
+	if got := l.Catalog(); got.Err == nil {
+		t.Fatalf("missing directory is not an authoritative empty library: %+v", got)
+	}
+	if err := os.Rename(saved, l.config.Root); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.Catalog(); got.Err != nil || len(got.Sources) != 1 || got.Sources[0].Repo != "a/b" {
+		t.Fatalf("did not recover after directory returned: %+v", got)
+	}
+}
+
+func TestUnreadableSourceCannotBeReplacedOrHideOtherSources(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	for _, repo := range []string{"a/b", "c/d"} {
+		if err := l.Install(t.Context(), repo, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(l.config.Root, "a@b", "tdd", "SKILL.md")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	// A loop reliably produces a read error even for a privileged test process.
+	if err := os.Symlink("SKILL.md", file); err != nil {
+		t.Fatal(err)
+	}
+	l.rebuild()
+	catalog := l.Catalog()
+	if catalog.Err == nil || len(catalog.Sources) == 0 || catalog.Sources[len(catalog.Sources)-1].Name != "c@d" {
+		t.Errorf("partial listing must report the error and keep readable sources: %+v", catalog)
+	}
+	if err := l.UpdateSource(t.Context(), "a@b", nil).Err; err == nil {
+		t.Fatal("replaced unreadable source")
+	}
+	if err := l.SetEnabled("c@d", "tdd", true); err != nil {
+		t.Fatalf("unrelated source blocked: %v", err)
+	}
+	results := l.UpdateAll(t.Context(), nil)
+	if len(results) != 2 || results[0].Err == nil || results[1].Source != "c/d" || results[1].Err != nil {
+		t.Fatalf("batch must report the scan failure and update the readable source: %+v", results)
+	}
+	if err := l.Remove("a@b"); err == nil {
+		t.Fatal("removed unreadable source")
+	}
+	if _, err := os.Readlink(file); err != nil {
+		t.Fatal("damaged source lost", err)
+	}
+}

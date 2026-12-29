@@ -4,26 +4,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-
-	"github.com/lizhian/vam/internal/domain"
 )
 
 // Remove deletes one source and only the enabled links owned by this library.
 func (l *Library) Remove(name string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !domain.ValidSourceName(name) {
-		return domain.ErrNoSkills
-	}
-	var selected *domain.Source
-	for _, source := range l.scan() {
-		if source.Name == name {
-			selected = &source
-			break
-		}
-	}
-	if selected == nil {
-		return domain.ErrNoSkills
+	selected, err := l.installed(name)
+	if err != nil {
+		return err
 	}
 	for _, skill := range selected.Skills {
 		if err := l.links.RemoveIfOwned(name, skill.Name); err != nil {

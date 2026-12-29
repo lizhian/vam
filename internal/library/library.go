@@ -101,25 +101,19 @@ func (l *Library) Catalog() domain.Catalog {
 	if l.indexReady {
 		sources, err := l.indexed()
 		if err == nil {
-			return domain.Catalog{Sources: l.withEnabled(sources)}
+			l.readEnabled(sources)
+			return domain.Catalog{Sources: sources}
 		}
 		log.Printf("library: 读取索引失败，改用磁盘扫描: %v", err)
 	}
-	sources := l.scan()
+	catalog := l.scan("")
 	if l.db != nil {
-		for _, source := range sources {
-			for i := range source.Skills {
-				skill := &source.Skills[i]
-				expired, err := l.expired(source.Name, skill.Name)
-				if err != nil {
-					log.Printf("library: 读取过期标记失败: %v", err)
-					return domain.Catalog{Sources: l.withEnabled(sources)}
-				}
-				skill.Expired = expired
-			}
+		if err := l.readExpiration(catalog.Sources); err != nil {
+			log.Printf("library: 读取过期标记失败: %v", err)
 		}
 	}
-	return domain.Catalog{Sources: l.withEnabled(sources)}
+	l.readEnabled(catalog.Sources)
+	return catalog
 }
 
 // OpenFolder locates the enabled skills directory in the system file manager.

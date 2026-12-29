@@ -21,12 +21,16 @@ func (l *Library) UpdateAll(ctx context.Context, progress func(domain.UpdateProg
 	defer l.mu.Unlock()
 
 	var sources []domain.Source
-	for _, source := range l.scan() {
+	catalog := l.scan("")
+	for _, source := range catalog.Sources {
 		if source.Repo != "" {
 			sources = append(sources, source)
 		}
 	}
 	results := make([]domain.UpdateResult, 0, len(sources))
+	if catalog.Err != nil {
+		results = append(results, domain.UpdateResult{Source: l.config.Root, Err: catalog.Err})
+	}
 	for i, source := range sources {
 		if ctx.Err() != nil {
 			return results
@@ -41,12 +45,14 @@ func (l *Library) UpdateSource(ctx context.Context, name string, progress func(d
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	for _, source := range l.scan() {
-		if source.Name == name && source.Repo != "" {
-			return l.update(ctx, source, 0, 1, progress)
-		}
+	source, err := l.installed(name)
+	if err != nil {
+		return domain.UpdateResult{Source: name, Err: err}
 	}
-	return domain.UpdateResult{Source: name, Err: domain.ErrNoSkills}
+	if source.Repo == "" {
+		return domain.UpdateResult{Source: name, Err: domain.ErrNoSkills}
+	}
+	return l.update(ctx, source, 0, 1, progress)
 }
 
 func (l *Library) update(ctx context.Context, source domain.Source, done, total int, progress func(domain.UpdateProgress)) domain.UpdateResult {

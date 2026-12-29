@@ -9,14 +9,13 @@ import (
 	"github.com/lizhian/vam/internal/domain"
 )
 
-func (l *Library) withEnabled(sources []domain.Source) []domain.Source {
+func (l *Library) readEnabled(sources []domain.Source) {
 	for _, source := range sources {
 		for i := range source.Skills {
 			skill := &source.Skills[i]
 			skill.Enabled = !skill.Expired && l.links.Enabled(source.Name, skill.Name)
 		}
 	}
-	return sources
 }
 
 // SetEnabled changes only links owned by this library, never a conflicting
@@ -28,44 +27,36 @@ func (l *Library) SetEnabled(source, skill string, enabled bool) error {
 	if l.config.EnabledDir == "" {
 		return domain.ErrUnsupported
 	}
-	if !domain.ValidSourceName(source) || (skill != "" && !domain.ValidSkillName(skill)) {
+	if skill != "" && !domain.ValidSkillName(skill) {
 		return domain.ErrNoSkills
 	}
-	var selected []domain.Skill
-	foundSource := false
-	for _, candidate := range l.scan() {
-		if candidate.Name != source {
+	item, err := l.installed(source)
+	if err != nil {
+		return err
+	}
+	var selected []string
+	for _, candidate := range item.Skills {
+		if skill != "" && candidate.Name != skill {
 			continue
 		}
-		foundSource = true
-		for _, item := range candidate.Skills {
-			if skill == "" || item.Name == skill {
-				if enabled {
-					expired, err := l.expired(source, item.Name)
-					if err != nil {
-						return err
-					}
-					if expired {
-						if skill != "" {
-							return domain.ErrExpired
-						}
-						continue
-					}
-				}
-				selected = append(selected, item)
+		if enabled {
+			err := l.CanEnable(source, candidate.Name)
+			if skill == "" && errors.Is(err, domain.ErrExpired) {
+				continue
+			}
+			if err != nil {
+				return err
 			}
 		}
+		selected = append(selected, candidate.Name)
 	}
-	if len(selected) == 0 {
-		if skill == "" && foundSource {
-			return nil
-		}
+	if len(selected) == 0 && skill != "" {
 		return domain.ErrNoSkills
 	}
 	var failures []error
-	for _, item := range selected {
-		if err := l.links.Set(source, item.Name, enabled); err != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", item.Name, err))
+	for _, name := range selected {
+		if err := l.links.Set(source, name, enabled); err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", name, err))
 		}
 	}
 	return errors.Join(failures...)

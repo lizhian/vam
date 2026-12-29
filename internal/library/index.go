@@ -89,7 +89,11 @@ func (l *Library) rebuild() {
 	}
 	l.catalogMu.Lock()
 	defer l.catalogMu.Unlock()
-	err := l.replaceIndex(l.scan())
+	catalog := l.scan("")
+	err := catalog.Err
+	if err == nil {
+		err = l.replaceIndex(catalog.Sources)
+	}
 	l.indexReady = err == nil
 	if err != nil {
 		log.Printf("library: 重建索引失败，改用磁盘扫描: %v", err)

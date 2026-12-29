@@ -1,72 +1,89 @@
 package library
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/lizhian/vam/internal/domain"
 )
 
-// scan reads the library folder: every directory in it is a source, and every
-// directory inside that holds a SKILL.md is one of its skills. A source with no
-// skill is left out, because there is nothing the tree could show for it.
-//
-// A name that does not read back as a repository is a local source, which is how
-// a folder someone put here by hand stays visible.
-func (l *Library) scan() []domain.Source {
+// scan lists complete sources, optionally limiting work to one directory.
+// ReadDir sorts both levels. An unreadable entry is not evidence of removal.
+func (l *Library) scan(only string) domain.Catalog {
 	entries, err := os.ReadDir(l.config.Root)
 	if err != nil {
-		return nil
+		return domain.Catalog{Err: err}
 	}
-	sources := make([]domain.Source, 0, len(entries))
+	var catalog domain.Catalog
 	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+		name := entry.Name()
+		if !entry.IsDir() || strings.HasPrefix(name, ".") || (only != "" && name != only) {
 			continue
 		}
-		skills := scanSkills(filepath.Join(l.config.Root, entry.Name()))
+		skills, err := scanSkills(filepath.Join(l.config.Root, name))
+		if err != nil {
+			catalog.Err = errors.Join(catalog.Err, err)
+			continue
+		}
 		if len(skills) == 0 {
 			continue
 		}
 		info, err := entry.Info()
 		if err != nil {
+			catalog.Err = errors.Join(catalog.Err, err)
 			continue
 		}
-		sources = append(sources, domain.Source{
-			Name:        entry.Name(),
-			Repo:        l.sourceAddress(entry.Name()),
-			InstalledAt: info.ModTime(),
-			Skills:      skills,
+		catalog.Sources = append(catalog.Sources, domain.Source{
+			Name: name, Repo: l.sourceAddress(name),
+			InstalledAt: info.ModTime(), Skills: skills,
 		})
 	}
-	sort.Slice(sources, func(i, j int) bool { return sources[i].Name < sources[j].Name })
-	return sources
+	return catalog
 }
 
-// scanSkills lists the skills in one source's directory. ReadDir sorts by name,
-// so the leaves come out in the order the tree draws them.
-func scanSkills(dir string) []domain.Skill {
+// installed checks the actual directory before a mutation. A stale index or
+// a same-named symlink must never authorize removal or replacement.
+func (l *Library) installed(name string) (domain.Source, error) {
+	if !domain.ValidSourceName(name) {
+		return domain.Source{}, domain.ErrNoSkills
+	}
+	catalog := l.scan(name)
+	if catalog.Err != nil {
+		return domain.Source{}, catalog.Err
+	}
+	if len(catalog.Sources) == 0 {
+		return domain.Source{}, domain.ErrNoSkills
+	}
+	return catalog.Sources[0], nil
+}
+
+func scanSkills(dir string) ([]domain.Skill, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	skills := make([]domain.Skill, 0, len(entries))
 	for _, entry := range entries {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(dir, entry.Name(), "SKILL.md")); err != nil {
+		_, err := os.Stat(filepath.Join(dir, entry.Name(), "SKILL.md"))
+		if errors.Is(err, os.ErrNotExist) {
 			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 		skills = append(skills, domain.Skill{Name: entry.Name()})
 	}
-	return skills
+	return skills, nil
 }
 
-// migrateNames runs before the index is rebuilt. Preflight each source before
-// changing it; conflicts are errors, never permission to replace user data.
+// Preflight complete sources before changing names. Unreadable directories
+// are also excluded from indexing and reported by the catalog.
 func (l *Library) migrateNames() error {
 	entries, err := os.ReadDir(l.config.Root)
 	if err != nil {
@@ -77,7 +94,10 @@ func (l *Library) migrateNames() error {
 		if !entry.IsDir() || strings.HasPrefix(old, ".") {
 			continue
 		}
-		skills := scanSkills(filepath.Join(l.config.Root, old))
+		skills, err := scanSkills(filepath.Join(l.config.Root, old))
+		if err != nil {
+			continue
+		}
 		if err := l.links.MigrateSource(old, skills); err != nil {
 			return fmt.Errorf("迁移来源 %s 失败，保留冲突内容：%w", old, err)
 		}

@@ -240,7 +240,11 @@ func (p *Page) libraryChanged() {
 }
 
 func (p *Page) reloadSources() {
-	p.sources = p.store.Catalog().Sources
+	catalog := p.store.Catalog()
+	p.sources = catalog.Sources
+	if catalog.Err != nil && !errors.Is(catalog.Err, domain.ErrLibraryUnavailable) {
+		p.notice = notice{text: "读取技能库失败：" + catalog.Err.Error(), failed: true}
+	}
 	enabled, total := 0, 0
 	for _, source := range p.sources {
 		total += len(source.Skills)
