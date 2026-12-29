@@ -46,9 +46,7 @@ jobs:
       - name: Prepare tag version
         run: python3 tools/release.py prepare "$RELEASE_TAG"
       - name: Install pinned Viva packager
-        run: |
-          viva_version=$(go list -m -f '{{.Version}}' github.com/vivaui/viva)
-          go install "github.com/vivaui/viva/cmd/viva@${viva_version}"
+        run: sh tools/install-viva.sh
       - name: Install NSIS
         if: matrix.target == 'windows'
         run: sudo apt-get update && sudo apt-get install -y nsis

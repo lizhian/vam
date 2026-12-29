@@ -19,7 +19,6 @@ jobs:
       - name: Compile Viva CLI and both macOS targets
         shell: bash
         run: |
-          viva_version=$(go list -m -f '{{.Version}}' github.com/vivaui/viva)
-          go install "github.com/vivaui/viva/cmd/viva@${viva_version}"
+          sh tools/install-viva.sh
           viva build --target darwin --arch amd64 -o "$RUNNER_TEMP/vam-amd64"
           viva build --target darwin --arch arm64 -o "$RUNNER_TEMP/vam-arm64"
