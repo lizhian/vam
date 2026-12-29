@@ -3,8 +3,10 @@ package main
 import (
 	"fmt"
 	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io/fs"
 	"os"
 	"path"
@@ -42,7 +44,7 @@ var read = disk.Readlink`, "SkillLinks"},
 		{"storage/write.go", `package storage;import "os";var write=os.WriteFile`, "declare"},
 		{"internal/domain/alias.go", `package domain;import _ "example/storage"`, "disallowed dependency"},
 		{"internal/projects/legacy.go", `package projects;import old "io/ioutil";var write=old.WriteFile`, "storage"},
-		{"internal/settings/root.go", `package settings;import "os";func save(){dir,_:=os.OpenRoot(".");dir.WriteFile("settings.json",nil,0600)}`, "storage"},
+		{"internal/settings/root.go", `package settings;import "os";var root=os.OpenRoot`, "storage"},
 		{"main_process.go", `package main;import system "os";var launch=system.StartProcess`, "skillinstall"},
 		{"internal/pages/skills/doc.go", `package skills;import c "github.com/vivaui/viva/components";var view c.MarkdownView`, "pages.Reader"},
 		{"internal/pages/projects/modal.go", `package projects;import kit "example/internal/kit";var create=kit.NewModal`, "Base.NewModal"},
@@ -60,6 +62,20 @@ var read = disk.Readlink`, "SkillLinks"},
 		{"internal/pages/projects/check.go", `package projects;import "os";var stat=os.Stat`, "cannot import os"},
 		{"internal/storage/env.go", `package storage;import "os";var env=os.Getenv`, "environment"},
 		{"internal/skillinstall/env.go", `package skillinstall;import "os";var env=os.Environ`, ""},
+		{"internal/projects/chmod.go", `package projects;import "os";func save(path string){f,_:=os.Open(path); f.Chmod(0600)}`, "storage"},
+		{"internal/projects/truncate.go", `package projects;import "os";func save(f *os.File){f.Truncate(0)}`, "storage"},
+		{"internal/settings/chown.go", `package settings;import disk "os";var write=(*disk.File).Chown`, "storage"},
+		{"internal/settings/writer.go", `package settings;import "os";var write=(*os.Root).WriteFile`, "storage"},
+		{"internal/projects/lookup.go", `package projects;import "os";func inspect(root *os.Root){root.Readlink("x")}`, "SkillLinks"},
+		{"internal/library/root.go", `package library;import "os";var inspect=(*os.Root).Readlink`, "SkillLinks"},
+		{"internal/projects/local.go", `package projects;import "os";type log struct{};func(log) Truncate(int){};func f(file log){file.Truncate(0);_=os.Getpid()}`, ""},
+		{"internal/pages/skills/alert.go", `package skills;import "github.com/vivaui/viva/ui";var create=ui.AlertDialog`, "Base.NewModal"},
+		{"internal/pages/skills/modal.go", `package skills;import "github.com/vivaui/viva/ui";var create=ui.Modal`, "Base.NewModal"},
+		{"internal/pages/skills/dialog_base.go", `package skills;import "github.com/vivaui/viva/base";var create=base.Dialog`, "Base.NewModal"},
+		{"internal/pages/skills/alert_base.go", `package skills;import "github.com/vivaui/viva/base";var create=base.AlertDialog`, "Base.NewModal"},
+		{"internal/pages/skills/modal_base.go", `package skills;import "github.com/vivaui/viva/base";var create=base.Modal`, "Base.NewModal"},
+		{"internal/projects/reader.go", `package projects;import "io/fs";func read(root fs.ReadLinkFS){root.ReadLink("x")}`, "SkillLinks"},
+		{"internal/settings/overwrite.go", `package settings;import "os";func save(f *os.File){f.Write(nil)}`, "storage"},
 		{"internal/projects/read.go", `package projects;import "os";var read=os.Open`, ""},
 		{"internal/projects/save_test.go", `package projects;import "os";var write=os.WriteFile`, ""},
 	}
@@ -131,6 +147,7 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 		if err != nil {
 			return err
 		}
+		checkMethods := false
 		imports := map[string]string{}
 		for _, spec := range file.Imports {
 			target, err := strconv.Unquote(spec.Path.Value)
@@ -159,6 +176,9 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 			}
 			id, ok := sel.X.(*ast.Ident)
 			if !ok || id.Obj != nil {
+				if selectorIssue(pkg, prefix, "os", sel.Sel.Name) != "" || sel.Sel.Name == "ReadLink" {
+					checkMethods = true
+				}
 				return true
 			}
 			if problem := selectorIssue(pkg, prefix, imports[id.Name], sel.Sel.Name); problem != "" {
@@ -166,12 +186,60 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 			}
 			return true
 		})
+		if !checkMethods {
+			return nil
+		}
+		for sel, method := range filesystemMethods(t, files, file) {
+			owner := method.Obj().Pkg()
+			if owner == nil || owner.Path() != "os" && owner.Path() != "io/fs" {
+				continue
+			}
+			if problem := selectorIssue(pkg, prefix, owner.Path(), sel.Sel.Name); problem != "" {
+				report("%s: %s", files.Position(sel.Pos()), problem)
+			}
+		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return issues
+}
+
+// Resolve direct os.File / os.Root methods and method expressions without
+// guessing from names such as Remove or Truncate. Only use the standard
+// library's filesystem types. Platform-specific files can contain references
+// that are unavailable in this build, so rely on resolved selections only.
+type fileImports map[string]*types.Package
+
+func (imports fileImports) Import(path string) (*types.Package, error) {
+	if pkg := imports[path]; pkg != nil {
+		return pkg, nil
+	}
+	return nil, fmt.Errorf("not a filesystem package: %s", path)
+}
+
+func filesystemMethods(t *testing.T, files *token.FileSet, file *ast.File) map[*ast.SelectorExpr]*types.Selection {
+	t.Helper()
+	std := importer.Default()
+	imports := fileImports{}
+	for _, spec := range file.Imports {
+		path, _ := strconv.Unquote(spec.Path.Value)
+		if path == "os" || path == "io/fs" {
+			pkg, err := std.Import(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			imports[path] = pkg
+		}
+	}
+	if len(imports) == 0 {
+		return nil
+	}
+	cfg := types.Config{Importer: imports, Error: func(error) {}}
+	info := &types.Info{Selections: make(map[*ast.SelectorExpr]*types.Selection)}
+	_, _ = cfg.Check(file.Name.Name, files, []*ast.File{file}, info)
+	return info.Selections
 }
 
 // Inspect references as well as direct calls. Assigning a function to a
@@ -205,7 +273,7 @@ func selectorIssue(pkg, prefix, target, name string) string {
 		if pkg != "internal/storage" {
 			return "use storage.SkillLinks for link ownership"
 		}
-	case "os.OpenFile", "os.OpenRoot", "os.Create", "os.CreateTemp", "os.WriteFile", "os.Truncate",
+	case "os.Write", "os.WriteString", "os.WriteAt", "os.ReadFrom", "os.OpenFile", "os.OpenRoot", "os.Create", "os.CreateTemp", "os.WriteFile", "os.Truncate",
 		"os.Rename", "os.Remove", "os.RemoveAll", "os.Mkdir", "os.MkdirAll", "os.MkdirTemp", "os.Symlink", "os.Link",
 		"os.CopyFS", "os.Chmod", "os.Chown", "os.Lchown", "os.Chtimes",
 		"io/ioutil.WriteFile", "io/ioutil.TempFile", "io/ioutil.TempDir":
@@ -216,6 +284,9 @@ func selectorIssue(pkg, prefix, target, name string) string {
 		if pkg != "internal/pages" {
 			return "register page dialogs with pages.Base.NewModal"
 		}
+	case "github.com/vivaui/viva/ui.Modal", "github.com/vivaui/viva/ui.AlertDialog",
+		"github.com/vivaui/viva/base.Dialog", "github.com/vivaui/viva/base.Modal", "github.com/vivaui/viva/base.AlertDialog":
+		return "register page dialogs with pages.Base.NewModal"
 	case "github.com/vivaui/viva/ui.Dialog":
 		if pkg != "internal/kit" {
 			return "register page dialogs with pages.Base.NewModal"
