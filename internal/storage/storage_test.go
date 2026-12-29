@@ -308,3 +308,34 @@ func TestMigrateIgnoresCorruptProjectsConfigWhileRewritingGlobalLinks(t *testing
 		t.Fatalf("global link = %q, %v; want %q", got, err, wantTarget)
 	}
 }
+
+func TestMigrateChecksParentsInTheMovedRootAndIgnoresForeignEntries(t *testing.T) {
+	home := t.TempDir()
+	paths := storage.Paths(home)
+	writeFile(t, filepath.Join(paths.LegacySkills, "a@b", "tdd", "SKILL.md"), "skill")
+	old := paths.LegacySkills + filepath.FromSlash("/a@b/../a@b/tdd")
+	link := filepath.Join(paths.Enabled, "vam@a@b@tdd")
+	makeSymlink(t, old, link)
+	if _, err := os.Stat(link); err != nil {
+		t.Fatal("original was not enabled", err)
+	}
+	ordinary := filepath.Join(home, "file")
+	writeFile(t, ordinary, "foreign")
+	raw := ordinary + filepath.FromSlash("/../skill")
+	for _, name := range []string{"vampire", "vam@other@name"} {
+		makeSymlink(t, raw, filepath.Join(paths.Enabled, name))
+	}
+	for range 2 {
+		if err := storage.Migrate(home); err != nil {
+			t.Error("foreign traversal blocked migration", err)
+		}
+		if got, err := os.ReadFile(filepath.Join(link, "SKILL.md")); err != nil || string(got) != "skill" {
+			t.Errorf("lost live link during migration: %q %v", got, err)
+		}
+		for _, name := range []string{"vampire", "vam@other@name"} {
+			if got, err := os.Readlink(filepath.Join(paths.Enabled, name)); err != nil || got != raw {
+				t.Errorf("foreign link changed: %q %v", got, err)
+			}
+		}
+	}
+}

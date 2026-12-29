@@ -89,6 +89,37 @@ func TestRetryRepairsAnOwnedBrokenLinkOnly(t *testing.T) {
 	}
 }
 
+func TestMissingPathOutsideLibraryIsNeverRepairable(t *testing.T) {
+	for _, route := range []string{"bridge/./../", "bridge/gone/../../"} {
+		t.Run(route, func(t *testing.T) {
+			base := t.TempDir()
+			root := filepath.Join(base, "skills")
+			dir := filepath.Join(base, "enabled")
+			writeFile(t, filepath.Join(root, "source", "review", "SKILL.md"), "skill")
+			external := filepath.Join(base, "other", "via")
+			if route == "bridge/gone/../../" {
+				if err := os.MkdirAll(external, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			makeSymlink(t, external, filepath.Join(root, "bridge"))
+			raw := root + filepath.FromSlash("/"+route+"source/review")
+			link := filepath.Join(dir, "vam@source@review")
+			makeSymlink(t, raw, link)
+			links := storage.GlobalLinks(root, dir)
+			if err := links.Set("source", "review", true); err == nil {
+				t.Error("replaced a foreign broken link")
+			}
+			if err := links.RemoveIfOwned("source", "review"); err != nil {
+				t.Error(err)
+			}
+			if got, err := os.Readlink(link); err != nil || got != raw {
+				t.Errorf("foreign link changed: %q %v", got, err)
+			}
+		})
+	}
+}
+
 func TestRewriteRootRequiresTheExactSkillTarget(t *testing.T) {
 	base := t.TempDir()
 	old := filepath.Join(base, "old")

@@ -886,3 +886,29 @@ func TestStartupPreservesIntermediateLinksUsedByWorkRoots(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoveryAllowsIndependentRelativeEnabledDirectory(t *testing.T) {
+	cfg, _, _ := interruptedPublication(t, "a/b")
+	base := filepath.Dir(cfg.EnabledDir)
+	alias := filepath.Join(base, ".agents", "skills")
+	if err := os.Mkdir(filepath.Dir(alias), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.FromSlash("../enabled"), alias); err != nil {
+		t.Fatal(err)
+	}
+	cfg.EnabledDir = alias
+	for range 2 {
+		l, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		catalog := l.Catalog()
+		if err := l.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if catalog.Err != nil || len(catalog.Sources) != 1 || len(catalog.Sources[0].Skills) != 1 || !catalog.Sources[0].Skills[0].Enabled {
+			t.Fatalf("relative enabled directory: %+v", catalog)
+		}
+	}
+}

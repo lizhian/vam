@@ -19,6 +19,25 @@ func RelativeTo(root, path string) string {
 	return rel
 }
 
+// parentSteps lists the directories removed by each ".." in an absolute
+// path. Simply cleaning the whole path would hide those dependencies.
+func parentSteps(path string) []string {
+	if !strings.Contains(path, "..") {
+		return nil
+	}
+	raw := filepath.ToSlash(path) + "/"
+	var dirs []string
+	for offset := 0; ; {
+		i := strings.Index(raw[offset:], "/../")
+		if i < 0 {
+			return dirs
+		}
+		i += offset
+		dirs = append(dirs, filepath.Clean(filepath.FromSlash(raw[:i+1])))
+		offset = i + 3
+	}
+}
+
 // DirectoryUnused permits cleanup only when no configured path depends
 // on dir. Examine the ancestors of both the original paths and each link
 // target: a final EvalSymlinks can hide a required intermediate directory.
@@ -47,15 +66,15 @@ func DirectoryUnused(dir os.FileInfo, paths ...string) bool {
 			if _, err := os.Stat(path); err != nil {
 				return false
 			}
-			// A parent traversal can depend on an intermediate alias.
-			// Preserve the tree if cleaning the target would lose evidence.
-			target, err := os.Readlink(path)
-			if err != nil || strings.Contains("/"+filepath.ToSlash(target)+"/", "/../") {
+			target, err := rawLinkTarget(path)
+			if err != nil {
 				return false
 			}
-			if !filepath.IsAbs(target) {
-				target = filepath.Join(filepath.Dir(path), target)
+			dirs := parentSteps(target)
+			if state, err := checkParents(dirs); err != nil || state != linkOwned {
+				return false
 			}
+			paths = append(paths, dirs...)
 			paths = append(paths, target)
 		}
 	}

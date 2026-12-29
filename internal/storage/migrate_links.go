@@ -42,16 +42,30 @@ func (l SkillLinks) RewriteRoot(oldRoot string) error {
 			continue
 		}
 		linkPath := filepath.Join(l.dir, entry.Name())
-		resolved, traversable, err := linkTarget(linkPath)
+		raw, err := rawLinkTarget(linkPath)
 		if err != nil {
 			failures = append(failures, err)
 			continue
 		}
-		if !traversable {
-			continue
-		}
+		resolved := filepath.Clean(raw)
 		rel := RelativeTo(oldRoot, resolved)
 		if !matchesLink(entry.Name(), rel) {
+			continue
+		}
+		// The old root has already moved. Check traversal inside the
+		// relocated tree, and never inspect unrelated applications' targets.
+		dirs := parentSteps(raw)
+		for i, dir := range dirs {
+			if sub := RelativeTo(oldRoot, dir); sub != "" {
+				dirs[i] = filepath.Join(l.root, sub)
+			}
+		}
+		state, err := checkParents(dirs)
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		if state != linkOwned {
 			continue
 		}
 		link := skillLink{path: linkPath, target: resolved}

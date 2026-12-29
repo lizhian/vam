@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	"github.com/lizhian/vam/internal/domain"
@@ -70,58 +69,48 @@ func (l SkillLinks) link(source, skill, sep string) skillLink {
 	return skillLink{path: filepath.Join(l.dir, linkName(source, skill, sep)), target: filepath.Join(l.root, source, skill)}
 }
 
-// Ownership must survive a missing skill, but lexical cleaning must
-// never turn a redirected parent into an owned path. Check each ".."
-// against the OS before losing that information. Ordinary direct targets
-// require no additional lookups.
-func linkTarget(link string) (target string, traversable bool, err error) {
+// Keep ".." intact until ownership has been checked against the OS.
+func rawLinkTarget(link string) (string, error) {
 	raw, err := os.Readlink(link)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	if !filepath.IsAbs(raw) {
 		raw = filepath.Dir(link) + string(filepath.Separator) + raw
 	}
-	target = filepath.Clean(raw)
-	if !strings.Contains(raw, "..") {
-		return target, true, nil
-	}
-	path := filepath.ToSlash(raw) + "/"
-	for offset := 0; ; {
-		i := strings.Index(path[offset:], "/../")
-		if i < 0 {
-			return target, true, nil
-		}
-		i += offset
-		offset = i + 3
-		step := filepath.FromSlash(path[:offset])
-		reached, err := os.Stat(step)
+	return raw, nil
+}
+
+// Each traversed parent must agree with lexical cleaning. Even after a
+// missing step we must inspect later steps: an ancestor can be redirected.
+func checkParents(dirs []string) (linkState, error) {
+	state := linkOwned
+	for _, dir := range dirs {
+		actual, err := os.Stat(dir + string(filepath.Separator) + "..")
 		if errors.Is(err, os.ErrNotExist) {
-			// A missing intermediate component does not make a link
-			// usable evidence for migration. A dangling redirect is foreign.
-			before, statErr := os.Lstat(filepath.FromSlash(path[:i]))
-			if statErr == nil && before.Mode()&os.ModeSymlink != 0 {
-				return "", false, nil
+			if err := checkLinkParent(dir); errors.Is(err, os.ErrNotExist) {
+				return linkForeign, nil
+			} else if err != nil {
+				return 0, err
 			}
-			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-				return "", false, statErr
-			}
-			return target, false, nil
+			state = linkBroken
+			continue
 		}
 		if err != nil {
-			return "", false, err
+			return 0, err
 		}
-		expected, err := os.Stat(filepath.Clean(step))
+		expected, err := os.Stat(filepath.Dir(dir))
 		if errors.Is(err, os.ErrNotExist) {
-			return "", false, nil
+			return linkForeign, nil
 		}
 		if err != nil {
-			return "", false, err
+			return 0, err
 		}
-		if !os.SameFile(reached, expected) {
-			return "", false, nil
+		if !os.SameFile(actual, expected) {
+			return linkForeign, nil
 		}
 	}
+	return state, nil
 }
 
 type linkState uint8
@@ -174,15 +163,15 @@ func (link skillLink) inspect() (linkState, error) {
 // A lexically owned link can be broken (missing/..) or reach a different
 // tree. Broken links are still ours to repair or remove. Redirects are not.
 func (link skillLink) destination() (linkState, error) {
-	actual, traversable, err := linkTarget(link.path)
+	raw, err := rawLinkTarget(link.path)
 	if err != nil {
 		return 0, err
 	}
-	if actual != link.target {
+	if filepath.Clean(raw) != link.target {
 		return linkForeign, nil
 	}
-	if !traversable {
-		return linkBroken, nil
+	if state, err := checkParents(parentSteps(raw)); err != nil || state != linkOwned {
+		return state, err
 	}
 	reached, err := os.Stat(link.path)
 	if errors.Is(err, os.ErrNotExist) {
