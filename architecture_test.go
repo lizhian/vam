@@ -7,13 +7,16 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 )
@@ -78,6 +81,12 @@ var read = disk.Readlink`, "SkillLinks"},
 		{"internal/settings/overwrite.go", `package settings;import "os";func save(f *os.File){f.Write(nil)}`, "storage"},
 		{"internal/pages/agentsmd/http.go", `package agentsmd;import "net/http";var load=http.Get`, "cannot import net/http"},
 		{"internal/previewimage/render.go", `package previewimage;import "github.com/vivaui/viva/gfx"`, "cannot import"},
+		{"internal/pages/settings/dialog.go", `package settings;import c "github.com/vivaui/viva/components";var draw=c.BeginDialog`, "Base.NewModal"},
+		{"internal/pages/settings/alert.go", `package settings;import c "github.com/vivaui/viva/components";var draw=c.BeginAlertDialog`, "Base.NewModal"},
+		{"internal/pages/settings/frame.go", `package settings;import "github.com/vivaui/viva/ui";var draw=(*ui.Frame).Dialog`, "Base.NewModal"},
+		{"internal/pages/settings/frame_alert.go", `package settings;import "github.com/vivaui/viva/base";var draw=(*base.Frame).AlertDialog`, "Base.NewModal"},
+		{"internal/pages/settings/direct.go", `package settings;import "github.com/vivaui/viva/ui";func show(c ui.C){c.GetF().AlertDialog(ui.AlertDialogSpec{})}`, "Base.NewModal"},
+		{"internal/pages/settings/local.go", `package settings;import "github.com/vivaui/viva/ui";type page struct{};func(page)Dialog(ui.C){};func show(p page,c ui.C){p.Dialog(c)}`, ""},
 		{"internal/projects/read.go", `package projects;import "os";var read=os.Open`, ""},
 		{"internal/projects/save_test.go", `package projects;import "os";var write=os.WriteFile`, ""},
 	}
@@ -162,6 +171,9 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 				alias = spec.Name.Name
 			}
 			imports[alias] = target
+			if slices.Contains(methodPackages, target) {
+				checkMethods = true
+			}
 			dep, local := strings.CutPrefix(target, prefix)
 			switch {
 			case alias == ".":
@@ -178,10 +190,7 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 				return true
 			}
 			id, ok := sel.X.(*ast.Ident)
-			if !ok || id.Obj != nil {
-				if selectorIssue(pkg, prefix, "os", sel.Sel.Name) != "" || sel.Sel.Name == "ReadLink" {
-					checkMethods = true
-				}
+			if !ok || id.Obj != nil || imports[id.Name] == "" {
 				return true
 			}
 			if problem := selectorIssue(pkg, prefix, imports[id.Name], sel.Sel.Name); problem != "" {
@@ -192,9 +201,9 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 		if !checkMethods {
 			return nil
 		}
-		for sel, method := range filesystemMethods(t, files, file) {
+		for sel, method := range boundaryMethods(t, files, file) {
 			owner := method.Obj().Pkg()
-			if owner == nil || owner.Path() != "os" && owner.Path() != "io/fs" {
+			if owner == nil {
 				continue
 			}
 			if problem := selectorIssue(pkg, prefix, owner.Path(), sel.Sel.Name); problem != "" {
@@ -209,35 +218,41 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 	return issues
 }
 
-// Resolve direct os.File / os.Root methods and method expressions without
-// guessing from names such as Remove or Truncate. Only use the standard
-// library's filesystem types. Platform-specific files can contain references
-// that are unavailable in this build, so rely on resolved selections only.
-type fileImports map[string]*types.Package
+var methodPackages = []string{"os", "io/fs", "github.com/vivaui/viva/ui", "github.com/vivaui/viva/base"}
 
-func (imports fileImports) Import(path string) (*types.Package, error) {
-	if pkg := imports[path]; pkg != nil {
-		return pkg, nil
+// Obtain actual Go export data from the pinned module graph once. The
+// default importer alone only resolves the standard library and GOPATH.
+var boundaryImports = sync.OnceValues(func() (types.Importer, error) {
+	args := []string{"list", "-deps", "-export", "-f", "{{.ImportPath}}\t{{.Export}}"}
+	cmd := exec.Command("go", append(args, methodPackages...)...)
+	cmd.Env = append(os.Environ(), "GOPROXY=off")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("load boundary types: %w: %s", err, out)
 	}
-	return nil, fmt.Errorf("not a filesystem package: %s", path)
-}
-
-func filesystemMethods(t *testing.T, files *token.FileSet, file *ast.File) map[*ast.SelectorExpr]*types.Selection {
-	t.Helper()
-	std := importer.Default()
-	imports := fileImports{}
-	for _, spec := range file.Imports {
-		path, _ := strconv.Unquote(spec.Path.Value)
-		if path == "os" || path == "io/fs" {
-			pkg, err := std.Import(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			imports[path] = pkg
+	files := map[string]string{}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		name, file, ok := strings.Cut(line, "\t")
+		if ok && file != "" {
+			files[name] = file
 		}
 	}
-	if len(imports) == 0 {
-		return nil
+	return importer.ForCompiler(token.NewFileSet(), "gc", func(path string) (io.ReadCloser, error) {
+		file, ok := files[path]
+		if !ok {
+			return nil, fmt.Errorf("not a boundary import: %s", path)
+		}
+		return os.Open(file)
+	}), nil
+})
+
+// Check only methods whose declaring package can be resolved in this
+// file. A different platform's symbols may be unavailable in this build.
+func boundaryMethods(t *testing.T, files *token.FileSet, file *ast.File) map[*ast.SelectorExpr]*types.Selection {
+	t.Helper()
+	imports, err := boundaryImports()
+	if err != nil {
+		t.Fatal(err)
 	}
 	cfg := types.Config{Importer: imports, Error: func(error) {}}
 	info := &types.Info{Selections: make(map[*ast.SelectorExpr]*types.Selection)}
@@ -287,7 +302,8 @@ func selectorIssue(pkg, prefix, target, name string) string {
 		if pkg != "internal/pages" {
 			return "register page dialogs with pages.Base.NewModal"
 		}
-	case "github.com/vivaui/viva/ui.Modal", "github.com/vivaui/viva/ui.AlertDialog",
+	case "github.com/vivaui/viva/components.BeginDialog", "github.com/vivaui/viva/components.BeginAlertDialog",
+		"github.com/vivaui/viva/ui.Modal", "github.com/vivaui/viva/ui.AlertDialog",
 		"github.com/vivaui/viva/base.Dialog", "github.com/vivaui/viva/base.Modal", "github.com/vivaui/viva/base.AlertDialog":
 		return "register page dialogs with pages.Base.NewModal"
 	case "github.com/vivaui/viva/ui.Dialog":
