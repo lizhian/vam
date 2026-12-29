@@ -7,6 +7,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// SkillFile is the entry document within each skill directory.
+const SkillFile = "SKILL.md"
+
 // Document is one skill's SKILL.md: what it declares about itself, and its body.
 type Document struct {
 	// CharacterCount counts non-whitespace Unicode characters in the full file.

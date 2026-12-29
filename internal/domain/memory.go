@@ -113,7 +113,7 @@ func (m *Memory) Document(source, skill, file string) (Document, error) {
 				continue
 			}
 			name, description := skill, "内存存储里的示例技能。"
-			if file != "SKILL.md" {
+			if file != SkillFile {
 				name, description = path.Base(file), ""
 			}
 			return Document{

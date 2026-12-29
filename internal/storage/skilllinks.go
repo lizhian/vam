@@ -90,8 +90,7 @@ func (l SkillLinks) Enabled(source, skill string) bool {
 	if !ownsLink(link, filepath.Join(l.root, source, skill)) {
 		return false
 	}
-	info, err := os.Stat(filepath.Join(link, "SKILL.md"))
-	return err == nil && info.Mode().IsRegular()
+	return CheckSkillDocument(link) == nil
 }
 
 // Set reports conflicts even when disabling. Repeating a successful change is safe.
@@ -111,7 +110,7 @@ func (l SkillLinks) Set(source, skill string, on bool) error {
 		}
 		// A project can be working from an older library snapshot.
 		if l.project {
-			if _, err := os.Stat(filepath.Join(target, "SKILL.md")); err != nil {
+			if err := CheckSkillDocument(target); err != nil {
 				return err
 			}
 		}

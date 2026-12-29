@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/lizhian/vam/internal/domain"
+	"github.com/lizhian/vam/internal/storage"
 )
 
 // Install fetches a repository into the temporary folder and migrates what it
@@ -136,8 +137,8 @@ func stageSkills(prepared []domain.PreparedSkill, stage string) error {
 		if err := copyTree(item.Path, target); err != nil {
 			return fmt.Errorf("复制技能 %s 失败: %w", item.Name, err)
 		}
-		if _, err := os.Stat(filepath.Join(target, "SKILL.md")); err != nil {
-			return fmt.Errorf("技能 %s 没有 SKILL.md", item.Name)
+		if err := storage.CheckSkillDocument(target); err != nil {
+			return fmt.Errorf("技能 %s 文档无效: %w", item.Name, err)
 		}
 	}
 	return nil

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lizhian/vam/internal/domain"
+	"github.com/lizhian/vam/internal/storage"
 )
 
 // Retain directory identity from discovery through publication. A later
@@ -101,7 +102,7 @@ func scanSkills(dir string) ([]domain.Skill, error) {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
-		_, err := os.Stat(filepath.Join(dir, entry.Name(), "SKILL.md"))
+		err := storage.CheckSkillDocument(filepath.Join(dir, entry.Name()))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}

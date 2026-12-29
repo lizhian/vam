@@ -3,8 +3,6 @@ package library
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/lizhian/vam/internal/domain"
 )
@@ -69,19 +67,17 @@ func (l *Library) SetEnabled(source, skill string, enabled bool) error {
 }
 
 // pruneEnabled removes only owned links for skills a successful update removed.
-func (l *Library) pruneEnabled(source string, previous []domain.Skill) error {
+func (l *Library) pruneEnabled(current domain.Source, previous []domain.Skill) error {
+	kept := make(map[string]bool, len(current.Skills))
+	for _, skill := range current.Skills {
+		kept[skill.Name] = true
+	}
 	var failures []error
 	for _, skill := range previous {
-		_, err := os.Stat(filepath.Join(l.config.Root, source, skill.Name, "SKILL.md"))
-		if err == nil {
-			continue
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			failures = append(failures, err)
-			continue
-		}
-		if err := l.links.RemoveIfOwned(source, skill.Name); err != nil {
-			failures = append(failures, err)
+		if !kept[skill.Name] {
+			if err := l.links.RemoveIfOwned(current.Name, skill.Name); err != nil {
+				failures = append(failures, err)
+			}
 		}
 	}
 	return errors.Join(failures...)

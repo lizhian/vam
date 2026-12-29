@@ -550,7 +550,7 @@ func (p *Page) load() {
 		p.main = reader{links: p.main.links}
 		return
 	}
-	p.main.read(p.store, p.chosen.source, p.chosen.skill, "SKILL.md", p.chosen.skill)
+	p.main.read(p.store, p.chosen.source, p.chosen.skill, domain.SkillFile, p.chosen.skill)
 	p.main.render(true)
 	p.characterLabel = fmt.Sprintf("总字数 %d", p.main.document.CharacterCount)
 }

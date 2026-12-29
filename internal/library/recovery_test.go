@@ -238,6 +238,7 @@ func TestRecoveryPreservesUnverifiedBackups(t *testing.T) {
 		{"unrecognized", "local", ""},
 		{"wrong source", "a@b", "some/other"},
 		{"empty destination", "a@b", "a/b"},
+		{"document is a directory", "a@b", "a/b"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -246,6 +247,11 @@ func TestRecoveryPreservesUnverifiedBackups(t *testing.T) {
 			backup := filepath.Join(work, tc.source, "skill")
 			for _, path := range []string{backup, filepath.Join(cfg.Root, tc.source)} {
 				if err := os.MkdirAll(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.name == "document is a directory" {
+				if err := os.MkdirAll(filepath.Join(cfg.Root, tc.source, "bad", "SKILL.md"), 0700); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -266,5 +272,27 @@ func TestRecoveryPreservesUnverifiedBackups(t *testing.T) {
 				t.Fatalf("lost backup: %q, %v", got, err)
 			}
 		})
+	}
+}
+
+func TestRejectDirectoryInPlaceOfSkillBeforePublication(t *testing.T) {
+	bad := fakeInstaller{skills: []fakeSkill{{Name: "bad", Files: map[string]string{"SKILL.md/not-a-document": "contents"}}}}
+	l := newLibrary(t, bad)
+	if err := l.Install(t.Context(), "a/b", nil); err == nil {
+		t.Error("accepted a directory as a document")
+	}
+	if _, err := os.Stat(filepath.Join(l.config.Root, "a@b")); !os.IsNotExist(err) {
+		t.Errorf("published invalid source: %v", err)
+	}
+	l = newLibrary(t, twoSkills())
+	if err := l.Install(t.Context(), "a/b", nil); err != nil {
+		t.Fatal(err)
+	}
+	l.config.Installer = bad
+	if err := l.UpdateSource(t.Context(), "a@b", nil).Err; err == nil {
+		t.Error("updated a source with a directory as its document")
+	}
+	if body, err := os.ReadFile(filepath.Join(l.config.Root, "a@b", "tdd", "SKILL.md")); err != nil || string(body) != "# tdd" {
+		t.Fatalf("lost the previous version: %q %v", body, err)
 	}
 }

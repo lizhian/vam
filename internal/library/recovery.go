@@ -118,7 +118,7 @@ func (l *Library) finishUpdate(work, source, address string) error {
 		if err != nil {
 			return err
 		}
-		if err := l.pruneEnabled(source, previous); err != nil {
+		if err := l.pruneEnabled(current.Source, previous); err != nil {
 			return fmt.Errorf("技能已更新，清理已移除技能的软链失败: %w", err)
 		}
 	}

@@ -70,7 +70,7 @@ func (m *Manager) Document(ref SkillRef) (domain.Document, error) {
 	if m.library == nil {
 		return domain.Document{}, domain.ErrUnsupported
 	}
-	return m.library.Document(ref.Source, ref.Name, "SKILL.md")
+	return m.library.Document(ref.Source, ref.Name, domain.SkillFile)
 }
 
 func existing(path string) error {
