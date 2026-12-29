@@ -15,7 +15,6 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
-	"github.com/vivaui/viva/markdown"
 	"github.com/vivaui/viva/ui"
 
 	"github.com/lizhian/vam/internal/domain"
@@ -142,8 +141,8 @@ type Page struct {
 
 	// The skill's own document, and the preview under it. Both draw to the
 	// canvas, so both are painted in Overlay rather than declared in Content.
-	main    reader
-	preview reader
+	main    *pages.Reader
+	preview *pages.Reader
 	// previewFile is what the preview shows, relative to the skill's directory,
 	// and empty when the preview is closed.
 	previewFile  string
@@ -202,8 +201,8 @@ func New(tree *gfx.Tree, scope gfx.Scope, store domain.Store, invalidator *app.I
 		previewSplit: tree.ID(scope, "preview-split"),
 		previewClose: tree.ID(scope, "preview-close"),
 	}
-	p.main.links = tree.Sub(scope, tree.Name("links"))
-	p.preview.links = tree.Sub(scope, tree.Name("preview-links"))
+	p.main = p.NewReader(tree.Sub(scope, tree.Name("links")))
+	p.preview = p.NewReader(tree.Sub(scope, tree.Name("preview-links")))
 	p.modal = kit.NewModal(tree, scope, "install")
 	p.removeModal = kit.NewModal(tree, scope, "remove")
 	p.pane = pages.Pane{Split: &p.split, Min: paneMin, Draw: p.drawPane}
@@ -333,13 +332,11 @@ func (p *Page) Busy() bool { return p.installing || p.updating }
 // the bodies take. The bodies are painted in Overlay: the markdown view draws to
 // the canvas, and its rectangle is only known once the page is laid out.
 func (p *Page) Content(f ui.C, theme gfx.Theme) {
-	p.main.slotted = false
-	p.preview.slotted = false
 	ui.Column(f).FillWidth().Grow(1).PadSides(8, 28, 28, 28).Gap(14).Children(func() {
 		switch {
-		case p.main.err != nil:
+		case p.main.ErrorText != "":
 			ui.Text(f, "读取技能文档失败").FontSize(22).Bold()
-			ui.Paragraph(f, p.main.err.Error(), 3).FontSize(13).Color(theme.Danger)
+			ui.Paragraph(f, p.main.ErrorText, 3).FontSize(13).Color(theme.Danger)
 		case p.chosen.skill == "":
 			ui.Text(f, p.Title()).FontSize(22).Bold()
 			ui.Paragraph(f, "从左边选一个技能。", 2).FontSize(13).Muted()
@@ -353,189 +350,37 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 // preview under it.
 func (p *Page) drawDocuments(f ui.C, theme gfx.Theme) {
 	if p.previewFile == "" {
-		p.main.slot = ui.Slot(f).Grow(1).FillWidth()
-		p.main.slotted = true
+		p.main.Place(ui.Slot(f).Grow(1).FillWidth())
 		return
 	}
-	p.main.slot = ui.Slot(f).Height(p.previewSplit.Pos).FillWidth()
-	p.main.slotted = true
+	p.main.Place(ui.Slot(f).Height(p.previewSplit.Pos).FillWidth())
 	ui.Splitter(f, &p.previewSplit).Mins(previewMin, previewMin)
 	ui.Column(f).Grow(1).FillWidth().Gap(8).Children(func() {
 		ui.Row(f).FillWidth().Items(ui.Center).Gap(8).Children(func() {
-			ui.Text(f, p.preview.document.Name).FontSize(13).Bold().Ellipsis()
+			ui.Text(f, p.preview.Title).FontSize(13).Bold().Ellipsis()
 			ui.Spacer(f)
 			if ui.Button(f, "关闭").Outline().XSmall().Clicked() {
 				p.closePreview()
 			}
 		})
-		if p.preview.err != nil {
-			ui.Paragraph(f, p.preview.err.Error(), 3).FontSize(13).Color(theme.Danger)
+		if p.preview.ErrorText != "" {
+			ui.Paragraph(f, p.preview.ErrorText, 3).FontSize(13).Color(theme.Danger)
 			return
 		}
-		p.preview.slot = ui.Slot(f).Grow(1).FillWidth()
-		p.preview.slotted = true
+		p.preview.Place(ui.Slot(f).Grow(1).FillWidth())
 	})
 }
 
 // Overlay paints the documents into the room Content reserved for them.
 func (p *Page) Overlay(canvas *gfx.Canvas, theme gfx.Theme) {
-	if p.main.slotted {
-		p.main.paint(canvas, theme)
-		if p.previewFile == "" {
-			p.bodyHeight = p.main.area.Height
-		}
+	file := p.PaintReaders(canvas, theme)
+	if p.previewFile == "" {
+		p.bodyHeight = p.main.Height()
 	}
-	if p.preview.slotted {
-		p.preview.paint(canvas, theme)
+	if file != "" {
+		p.openPreview(file)
 	}
-	p.followLinks(canvas)
 	p.paintExpiry(canvas, theme)
-}
-
-// followLinks opens what a reader's link points at: a file of the skill in the
-// preview, anything else in the browser.
-func (p *Page) followLinks(canvas *gfx.Canvas) {
-	for _, r := range []*reader{&p.preview, &p.main} {
-		target, ok := r.clicked(canvas)
-		if !ok {
-			continue
-		}
-		if file, local := domain.LinkTarget(target); local {
-			p.openPreview(file)
-			return
-		}
-		_ = app.OpenURL(target)
-		return
-	}
-}
-
-// Scroll moves the document the pointer is over.
-func (p *Page) Scroll(event gfx.ScrollEvent) gfx.EventResult {
-	if p.preview.slotted && covers(p.preview.area, event.X, event.Y) {
-		return p.preview.scroll.Wheel(event)
-	}
-	if !p.main.slotted || !covers(p.main.area, event.X, event.Y) {
-		return gfx.EventResult{}
-	}
-	return p.main.scroll.Wheel(event)
-}
-
-// Pointer selects the text of a document: a press starts a selection, a drag
-// extends it, and a release that chose something swallows the click so a link
-// under the pointer does not open.
-func (p *Page) Pointer(event gfx.PointerEvent) gfx.EventResult {
-	point := gfx.Point{X: event.X, Y: event.Y}
-	switch event.Kind {
-	case gfx.PointerDown:
-		r := p.readerAt(event.X, event.Y)
-		if r == nil {
-			return gfx.EventResult{}
-		}
-		p.clearSelections(r)
-		if !r.selectAt(point) {
-			return gfx.EventResult{}
-		}
-		return gfx.EventResult{Repaint: true}
-	case gfx.PointerMove:
-		r := p.selectingReader()
-		if r == nil {
-			return gfx.EventResult{}
-		}
-		r.extendTo(point)
-		return gfx.EventResult{Repaint: true}
-	case gfx.PointerUp:
-		r := p.selectingReader()
-		if r == nil {
-			return gfx.EventResult{}
-		}
-		r.extendTo(point)
-		if r.finish() {
-			// A drag is not a click: it must not open the link it ended on.
-			return gfx.EventResult{Handled: true, Repaint: true}
-		}
-		return gfx.EventResult{Repaint: true}
-	}
-	return gfx.EventResult{}
-}
-
-// Shortcut copies the text the reader has chosen.
-func (p *Page) Shortcut(event gfx.KeyEvent) gfx.EventResult {
-	if event.Text != "c" || event.Modifiers&(gfx.ModifierMeta|gfx.ModifierControl) == 0 {
-		return gfx.EventResult{}
-	}
-	for _, r := range []*reader{&p.main, &p.preview} {
-		if text := r.selected(); text != "" {
-			return gfx.EventResult{Handled: true, ClipboardText: text}
-		}
-	}
-	return gfx.EventResult{}
-}
-
-// readerAt is the document under a window point, or nil.
-func (p *Page) readerAt(x, y float32) *reader {
-	if p.preview.slotted && covers(p.preview.area, x, y) {
-		return &p.preview
-	}
-	if p.main.slotted && covers(p.main.area, x, y) {
-		return &p.main
-	}
-	return nil
-}
-
-// selectingReader is the document whose selection is being dragged out.
-func (p *Page) selectingReader() *reader {
-	for _, r := range []*reader{&p.preview, &p.main} {
-		if r.selecting {
-			return r
-		}
-	}
-	return nil
-}
-
-// clearSelections drops what the other document had chosen.
-func (p *Page) clearSelections(keep *reader) {
-	for _, r := range []*reader{&p.main, &p.preview} {
-		if r == keep {
-			continue
-		}
-		r.selection = ui.TextRange{}
-		r.selecting = false
-	}
-}
-
-// selectAt begins a selection at a window point.
-func (r *reader) selectAt(point gfx.Point) bool {
-	offset, ok := r.view.OffsetAt(point)
-	if !ok {
-		return false
-	}
-	r.selection = ui.TextRange{Anchor: offset, Focus: offset}
-	r.selecting = true
-	return true
-}
-
-// extendTo moves the end of the selection to a window point.
-func (r *reader) extendTo(point gfx.Point) {
-	if !r.selecting {
-		return
-	}
-	if offset, ok := r.view.OffsetAt(point); ok {
-		r.selection.Focus = offset
-	}
-}
-
-// finish ends the selection, reporting whether it holds any text.
-func (r *reader) finish() bool {
-	r.selecting = false
-	return r.selection.Anchor != r.selection.Focus
-}
-
-// selected is the text the selection holds.
-func (r *reader) selected() string {
-	if r.selection.Anchor == r.selection.Focus {
-		return ""
-	}
-	return r.view.SelectedText(r.selection)
 }
 
 // load reads the chosen skill's own document. It runs when the choice changes and
@@ -544,12 +389,12 @@ func (r *reader) selected() string {
 func (p *Page) load() {
 	p.closePreview()
 	if p.chosen.skill == "" {
-		p.main = reader{links: p.main.links}
+		p.main.Clear()
 		return
 	}
-	p.main.read(p.store, p.chosen.source, p.chosen.skill, domain.SkillFile, p.chosen.skill)
-	p.main.render(true)
-	p.characterLabel = fmt.Sprintf("总字数 %d", p.main.document.CharacterCount)
+	doc, err := p.store.Document(p.chosen.source, p.chosen.skill, domain.SkillFile)
+	p.main.Show(doc.Name, doc.WithHeading(p.chosen.skill), err)
+	p.characterLabel = fmt.Sprintf("总字数 %d", doc.CharacterCount)
 }
 
 // openPreview shows a file of the chosen skill under its own document.
@@ -558,8 +403,11 @@ func (p *Page) openPreview(file string) {
 		return
 	}
 	p.previewFile = file
-	p.preview.read(p.store, p.chosen.source, p.chosen.skill, file, path.Base(file))
-	p.preview.render(false)
+	doc, err := p.store.Document(p.chosen.source, p.chosen.skill, file)
+	if doc.Name == "" && err == nil {
+		doc.Name = path.Base(file)
+	}
+	p.preview.Show(doc.Name, doc.Body, err)
 	p.previewSplit.Pos = p.mainTop()
 }
 
@@ -574,114 +422,14 @@ func (p *Page) mainTop() float32 {
 // closePreview gives the skill's own document the whole height back.
 func (p *Page) closePreview() {
 	p.previewFile = ""
-	p.preview = reader{links: p.preview.links}
+	p.preview.Clear()
 	p.previewSplit.Pos = 0
 }
 
-// reader is one document column: what it shows, how far it is scrolled, and the
-// view that paints it.
-type reader struct {
-	document domain.Document
-	err      error
-	parsed   markdown.Document
-	view     components.MarkdownView
-	scroll   ui.ScrollState
-	links    gfx.Scope
-	// slot is where the body goes, and slotted says Content reserved it this
-	// frame: a Box from an older frame must never be read.
-	slot    ui.Box
-	slotted bool
-	// width is the width the body was last laid out at, height the height it came
-	// out at, and area where it was painted.
-	width  float32
-	height float32
-	area   gfx.Rect
-	// selection is the text the reader has chosen, and selecting says a drag is
-	// still choosing it.
-	selection ui.TextRange
-	selecting bool
-}
-
-// read loads one file of the skill into the reader.
-func (r *reader) read(store domain.Store, source, skill, file, fallback string) {
-	*r = reader{links: r.links}
-	document, err := store.Document(source, skill, file)
-	if err != nil {
-		r.err = err
-		return
-	}
-	if document.Name == "" {
-		document.Name = fallback
-	}
-	r.document = document
-}
-
-// render lays the document out as markdown. With heading, what the document
-// declares about itself goes on top as its own title and summary, so they scroll
-// and select with the body instead of standing still above it.
-func (r *reader) render(heading bool) {
-	var source strings.Builder
-	if heading {
-		source.WriteString("# " + r.document.Name + "\n\n")
-		if r.document.Description != "" {
-			source.WriteString(r.document.Description + "\n\n")
-		}
-	}
-	source.WriteString(r.document.Body)
-	r.parsed.Parse(domain.RewriteLinks(source.String()))
-}
-
-// paint draws the body into the room Content reserved for it.
-func (r *reader) paint(canvas *gfx.Canvas, theme gfx.Theme) {
-	area := r.slot.Rect()
-	if area.Width <= 0 || area.Height <= 0 {
-		return
-	}
-	r.area = area
-	r.scroll.Viewport = area.Height
-	// Laying the body out measures its text, which is the expensive half: it is
-	// only worth doing when the width changed.
-	if r.width != area.Width {
-		r.height, r.width = r.view.Layout(canvas, markdownStyle(), &r.parsed, area.Width), area.Width
-	}
-	r.scroll.Content = r.height
-	if r.scroll.Offset > r.scroll.Max() {
-		r.scroll.Offset = r.scroll.Max()
-	}
-	r.view.Paint(canvas, components.MarkdownPaint{
-		Look: components.MarkdownLookFor(theme),
-		X:    area.X, Y: area.Y - r.scroll.Offset,
-		Clip: area, Links: r.links, Selection: r.selection,
-	})
-}
-
-// clicked is the destination of the link this paint delivered a click on.
-func (r *reader) clicked(canvas *gfx.Canvas) (string, bool) {
-	index, ok := canvas.ClickedIn(r.links)
-	if !ok {
-		return "", false
-	}
-	target := r.view.Link(index)
-	return target, target != ""
-}
-
-// covers reports whether the point is inside the rectangle.
-func covers(area gfx.Rect, x, y float32) bool {
-	return x >= area.X && x < area.X+area.Width && y >= area.Y && y < area.Y+area.Height
-}
-
-// The sizes the documents are set in, and the room the preview takes.
 const (
-	bodySize      = 13
-	bodyLeading   = 19
 	previewHeight = 260
 	previewMin    = 120
 )
-
-// markdownStyle is how a skill's body is typeset.
-func markdownStyle() components.MarkdownStyle {
-	return components.MarkdownStyle{Size: bodySize, LineHeight: bodyLeading}
-}
 
 // Dialog paints the install dialog while it is open. An install runs for as long
 // as the network takes, so the dialog stays open with the stage it has reached
@@ -1194,7 +942,7 @@ func (p *Page) setEnabled(source, skill string, enabled bool) {
 // Header stays above the independent document and preview scroll areas.
 func (p *Page) Header(f ui.C, theme gfx.Theme) {
 	p.expiryVisible = false
-	name := p.main.document.Name
+	name := p.main.Title
 	if name == "" {
 		name = p.Title()
 	}
@@ -1208,7 +956,7 @@ func (p *Page) Header(f ui.C, theme gfx.Theme) {
 				return p.store.SkillFolder(chosen.source, chosen.skill)
 			})
 		}
-		if p.main.err == nil {
+		if p.main.ErrorText == "" {
 			ui.Text(f, p.characterLabel).FontSize(11).Muted().Shrink(0)
 		}
 		// Keep the label with its control; the switch already reserves a generous hit area.

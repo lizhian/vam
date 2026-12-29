@@ -101,7 +101,7 @@ type Page struct {
 	previewSplit ui.SplitterState
 	bodyBox      ui.Box
 	bodyHeight   float32
-	preview      previewReader
+	preview      projectPreview
 
 	modal        *kit.Modal
 	confirmation projectConfirmation
@@ -164,7 +164,7 @@ func New(tree *gfx.Tree, scope gfx.Scope, m *model.Manager, loadErr error, inval
 		tempDeleteScope:    tree.Sub(scope, tree.Name("temp-dir-delete")),
 	}
 	p.BindFields(&p.projectSearch.Field, &p.itemSearch.Field, &p.settingsName, &p.settingsPath)
-	p.preview.links = tree.Sub(scope, tree.Name("preview-links"))
+	p.preview.Reader = p.NewReader(tree.Sub(scope, tree.Name("preview-links")))
 	if loadErr != nil {
 		p.loadErr = loadErr.Error()
 	} else {
@@ -655,7 +655,6 @@ func (p *Page) Header(f ui.C, theme gfx.Theme) {
 }
 
 func (p *Page) Content(f ui.C, theme gfx.Theme) {
-	p.preview.slotted = false
 	p.bodyBox = ui.Box{}
 	if p.settingsOpen {
 		p.drawSettingsContent(f, theme)
@@ -736,7 +735,7 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 		})
 
 		body := ui.Column(f).Grow(1).FillWidth().Children(func() {
-			if !p.preview.open {
+			if p.preview.key == "" {
 				p.drawListScroll(f, theme, false)
 				return
 			}
@@ -785,7 +784,7 @@ func (p *Page) drawListScroll(f ui.C, theme gfx.Theme, split bool) {
 func (p *Page) drawPreviewPanel(f ui.C, theme gfx.Theme) {
 	ui.Column(f).Grow(1).FillWidth().Gap(6).PadSides(6, 0, 0, 0).Children(func() {
 		ui.Row(f).FillWidth().Items(ui.Center).Gap(8).Children(func() {
-			ui.Text(f, p.preview.title).FontSize(12).Bold().Shrink(1).Ellipsis()
+			ui.Text(f, p.preview.Title).FontSize(12).Bold().Shrink(1).Ellipsis()
 			if p.preview.subtitle != "" {
 				ui.Text(f, p.preview.subtitle).FontSize(11).Muted().Basis(0).Grow(1).Ellipsis()
 			} else {
@@ -795,12 +794,11 @@ func (p *Page) drawPreviewPanel(f ui.C, theme gfx.Theme) {
 				p.preview.close()
 			}
 		})
-		if p.preview.err != nil {
-			ui.Paragraph(f, p.preview.err.Error(), 4).FontSize(12).Color(theme.Danger).FillWidth()
+		if p.preview.ErrorText != "" {
+			ui.Paragraph(f, p.preview.ErrorText, 4).FontSize(12).Color(theme.Danger).FillWidth()
 			return
 		}
-		p.preview.slot = ui.Slot(f).Grow(1).FillWidth()
-		p.preview.slotted = true
+		p.preview.Place(ui.Slot(f).Grow(1).FillWidth())
 	})
 }
 
@@ -1109,7 +1107,7 @@ func (p *Page) openSkillPreview(sourceLabel string, skill skillItem) {
 	} else if skill.Selected {
 		subtitle += " · 项目追加"
 	}
-	p.preview.show(skill.Key, skill.Name, subtitle, formatSkillMarkdown(doc, skill.Name), err)
+	p.preview.show(skill.Key, skill.Name, subtitle, doc.WithHeading(skill.Name), err)
 }
 
 // A takeover chooses one snippet. An empty snippet means the project
@@ -1142,31 +1140,10 @@ func (p *Page) Overlay(canvas *gfx.Canvas, theme gfx.Theme) {
 	if p.settingsOpen {
 		return
 	}
-	if !p.preview.open && p.bodyBox.Valid() {
+	if p.preview.key == "" && p.bodyBox.Valid() {
 		p.bodyHeight = p.bodyBox.Rect().Height
 	}
-	p.preview.paint(canvas, theme)
-}
-
-func (p *Page) Scroll(event gfx.ScrollEvent) gfx.EventResult {
-	if p.settingsOpen {
-		return gfx.EventResult{}
-	}
-	return p.preview.handleScroll(event)
-}
-
-func (p *Page) Pointer(event gfx.PointerEvent) gfx.EventResult {
-	if p.settingsOpen {
-		return gfx.EventResult{}
-	}
-	return p.preview.handlePointer(event)
-}
-
-func (p *Page) Shortcut(event gfx.KeyEvent) gfx.EventResult {
-	if p.settingsOpen {
-		return gfx.EventResult{}
-	}
-	return p.preview.handleShortcut(event)
+	p.PaintReaders(canvas, theme)
 }
 
 func (p *Page) Dialog(f ui.C, theme gfx.Theme) {

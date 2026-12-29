@@ -11,9 +11,10 @@ main → storage, library, skillinstall, domain, instructions, projects, setting
 shell → pages, pages/{skills,agentsmd,projects,settings}, kit, domain, projects, settings
 pages/skills    → pages, kit, icons, domain
 pages/agentsmd  → pages, kit, instructions
-pages/projects  → pages, kit, icons, projects, instructions, domain
+pages/projects  → pages, kit, icons, projects, instructions
 pages/settings  → pages, kit, settings
-pages → kit → icons, version
+pages → kit, domain
+kit → icons, version
 projects → instructions, domain, storage, sqlitefile
 library → domain, storage, sqlitefile
 skillinstall → domain, storage
@@ -32,6 +33,7 @@ storage → domain
 | 项目与临时对话目录 | `projects.Manager` 管 `projects/projects.json`、发现、选择、同步和每项目 `outputs` 快照 | 工具元数据只读。全局继承不删除选择，过期或移除撤销选择。离线保留清理责任。项目原有指令仅存在此项目。见 [Projects 契约](projects.md) |
 | 软件设置 | `settings.Store` 持久化 `settings.json`，`settings.Settings` 定义默认值与范围 | 设置页持有本次会话值与输入中间态。窗口只缓存派生的计时时长。保存失败仍在本次会话生效并显示错误。缺省值和显式输入的越界值语义不同 |
 | 设计系统 | `kit` 管主题、导航、开关、树、弹窗和图标按钮，`icons` 管图形，`pages.Page` 与 `pages.CloseGuard` 为窗口约定，见 [ADR 0015](adr/0015-page-lifecycle.md) | 页面持有输入、选中、布局缓存与稳定 ID，并通过 `pages.FolderOpener` 异步打开由业务模块定位的目录。开关保留禁用、混合状态和读屏标签。绘制不做持续轮询 |
+| 只读文档 | `domain.Document.WithHeading` 生成正文和声明。`pages.Reader` 持有布局、滚动、选择和链接 | 每帧消费一次布局位置。Skills 可打开技能内关联文档，Projects 只允许外部跳转。AGENTS.md 编辑器保留独立的编辑、联动滚动和按需图片处理 |
 | 数据目录与迁移 | `storage` 管 `~/.vam`、旧目录和迁移冲突 | 旧名、旧链接及快照版本是已有数据契约。迁移顺序见 ADR 0002、0004、0005、0010 |
 | 打包和版本 | [发布流程](releases.md)、`tools/release.py`、`go.mod` | 标签决定发布版本，清单和内嵌标签同步。目标为 macOS、Linux、Windows 各 amd64、arm64 |
 

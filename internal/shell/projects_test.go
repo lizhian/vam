@@ -1188,3 +1188,62 @@ func BenchmarkProjectsPaint(b *testing.B) {
 		})
 	}
 }
+
+func TestProjectReaderSelectionAndLinkPolicy(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	cfg := projects.Config{Root: filepath.Join(root, "private"), Skills: filepath.Join(root, "skills"), Pi: filepath.Join(root, "pi")}
+	writeProjectSeed(t, project, "marker", "")
+	seedPiSession(t, cfg.Pi, "one", project)
+	writeProjectSeed(t, cfg.Skills, "owner@repo/one/SKILL.md", "[MORE.md](MORE.md) and [external guide](https://example.invalid/docs)\n\n"+strings.Repeat("more text\n\n", 40))
+	writeProjectSeed(t, cfg.Skills, "owner@repo/one/MORE.md", "not a project navigation target")
+	lib, err := library.New(library.Config{Root: cfg.Skills, Tmp: filepath.Join(root, "tmp"), DBPath: filepath.Join(root, "db"), Installer: stubInstaller{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	session, err := headless.Open(New(lib, cfg, nil).Config(), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	driver := session.Driver()
+	for _, label := range []string{"Projects", "全部展开", "查看技能 owner/repo/one"} {
+		clickLabel(t, driver, label)
+	}
+	clickLabel(t, driver, "MORE.md")
+	if dest, ok := driver.LastOpenedURL(); ok || hasTextLabel(session, "not a project navigation target") {
+		t.Fatalf("local file was opened: %q", dest)
+	}
+	link := hitBounds(t, driver, "external guide")
+	y := link.Y + link.Height/2
+	if err := driver.Press(link.X+1, y, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Move(link.X+link.Width-1, y); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Release(link.X+link.Width-1, y, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if dest, ok := driver.LastOpenedURL(); ok {
+		t.Fatalf("drag opened a link: %q", dest)
+	}
+	if handled, err := driver.Shortcut('c'); err != nil || !handled || !strings.Contains(driver.Clipboard(), "guide") {
+		t.Fatalf("copy selected text: %q %v", driver.Clipboard(), err)
+	}
+	clickLabel(t, driver, "external guide")
+	if dest, ok := driver.LastOpenedURL(); !ok || dest != "https://example.invalid/docs" {
+		t.Fatalf("external link: %q", dest)
+	}
+	if err := driver.Scroll(gfx.ScrollEvent{X: link.X + 2, Y: y, DeltaY: 1000, Precise: true}); err != nil {
+		t.Fatal(err)
+	}
+	if hasHitLabel(session, "external guide") {
+		t.Fatal("project preview did not scroll")
+	}
+	clickLabel(t, driver, "关闭预览")
+	if handled, err := driver.Shortcut('c'); err != nil || handled {
+		t.Fatal("closed preview handled copy", err)
+	}
+}

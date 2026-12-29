@@ -66,7 +66,8 @@ type Pane struct {
 // Base answers for the parts a page does not have, so a page declares only what
 // it uses.
 type Base struct {
-	fields app.TextInputProvider
+	fields  app.TextInputProvider
+	readers []*Reader
 }
 
 func (Base) Enter()                           {}
@@ -92,15 +93,6 @@ func (Base) Dialog(ui.C, gfx.Theme) {}
 
 // Overlay reports that the page draws nothing itself.
 func (Base) Overlay(*gfx.Canvas, gfx.Theme) {}
-
-// Scroll reports that the page has nothing of its own to scroll.
-func (Base) Scroll(gfx.ScrollEvent) gfx.EventResult { return gfx.EventResult{} }
-
-// Pointer reports that the page draws nothing that can be selected.
-func (Base) Pointer(gfx.PointerEvent) gfx.EventResult { return gfx.EventResult{} }
-
-// Shortcut reports that the page owns no chords.
-func (Base) Shortcut(gfx.KeyEvent) gfx.EventResult { return gfx.EventResult{} }
 
 // Wake reports that the page has no background work to apply.
 func (Base) Wake() {}

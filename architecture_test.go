@@ -44,6 +44,7 @@ var read = disk.Readlink`, "SkillLinks"},
 		{"internal/projects/legacy.go", `package projects;import old "io/ioutil";var write=old.WriteFile`, "storage"},
 		{"internal/settings/root.go", `package settings;import "os";func save(){dir,_:=os.OpenRoot(".");dir.WriteFile("settings.json",nil,0600)}`, "storage"},
 		{"main_process.go", `package main;import system "os";var launch=system.StartProcess`, "skillinstall"},
+		{"internal/pages/skills/doc.go", `package skills;import c "github.com/vivaui/viva/components";var view c.MarkdownView`, "pages.Reader"},
 		{"internal/projects/read.go", `package projects;import "os";var read=os.Open`, ""},
 		{"internal/projects/save_test.go", `package projects;import "os";var write=os.WriteFile`, ""},
 	}
@@ -79,9 +80,9 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 		"internal/icons":          nil,
 		"internal/version":        nil,
 		"internal/kit":            {"internal/icons", "internal/version"},
-		"internal/pages":          {"internal/kit"},
+		"internal/pages":          {"internal/kit", "internal/domain"},
 		"internal/pages/agentsmd": {"internal/pages", "internal/kit", "internal/instructions"},
-		"internal/pages/projects": {"internal/pages", "internal/kit", "internal/icons", "internal/domain", "internal/instructions", "internal/projects"},
+		"internal/pages/projects": {"internal/pages", "internal/kit", "internal/icons", "internal/instructions", "internal/projects"},
 		"internal/pages/settings": {"internal/pages", "internal/kit", "internal/settings"},
 		"internal/pages/skills":   {"internal/pages", "internal/kit", "internal/icons", "internal/domain"},
 		"internal/shell":          {"internal/pages", "internal/pages/agentsmd", "internal/pages/projects", "internal/pages/settings", "internal/pages/skills", "internal/kit", "internal/domain", "internal/projects", "internal/settings"},
@@ -168,6 +169,10 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 				"io/ioutil.WriteFile", "io/ioutil.TempFile", "io/ioutil.TempDir":
 				if pkg != "internal/storage" && pkg != "internal/library" {
 					report("%s: use storage for file mutations, or os.Open for reading", files.Position(n.Pos()))
+				}
+			case "github.com/vivaui/viva/components.MarkdownView":
+				if pkg != "internal/pages" && pkg != "internal/pages/agentsmd" {
+					report("%s: use pages.Reader for read-only Markdown", files.Position(n.Pos()))
 				}
 			case "github.com/vivaui/viva/app.RevealPath":
 				if pkg != "internal/pages" {
