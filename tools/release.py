@@ -32,14 +32,13 @@ def manifest_with_version(text, version):
     if app["version"] == version:
         return text
 
-    # Limit the edit to the literal current value. The same assignment can
-    # occur in another table or a multiline string. Reparse to prove the
-    # changed span really is app.version. All bytes outside it are untouched.
-    old = re.escape(app["version"])
-    pattern = rf"""(?m)^[ \t]*version[ \t]*=[ \t]*(["'])({old})\1[ \t]*(?:#[^\r\n]*)?\r?$"""
+    # A decoded value need not appear literally in an escaped TOML string.
+    # Locate whole single-line strings, then reparse to distinguish app.version
+    # from lookalikes in another table or a multiline example.
+    pattern = r"""(?m)^[ \t]*version[ \t]*=[ \t]*("(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*')[ \t]*(?:#[^\r\n]*)?\r?$"""
     for match in re.finditer(pattern, text):
-        start, end = match.span(2)
-        candidate = text[:start] + version + text[end:]
+        start, end = match.span(1)
+        candidate = text[:start + 1] + version + text[end - 1:]
         try:
             updated = tomllib.loads(candidate)
         except tomllib.TOMLDecodeError:

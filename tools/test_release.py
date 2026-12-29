@@ -96,6 +96,15 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(tomllib.loads(expected)["app"]["version"], "2.3.4")
                 self.assertEqual(version.read_text(), "2.3.4\n")
 
+    def test_prepare_replaces_escaped_version_without_editing_other_values(self):
+        prefix = '[build]\nversion = "1.4.0"\n[app]\n'
+        original = prefix + r'version = "1.4.\u0030" # release' + "\n"
+        self.assertEqual(tomllib.loads(original)["app"]["version"], "1.4.0")
+        self.assertEqual(
+            release.manifest_with_version(original, "2.3.4"),
+            prefix + 'version = "2.3.4" # release\n',
+        )
+
     def test_unrelated_toml_values_before_app_are_preserved(self):
         for other in ('"""example"""', r'"x\"y"', 'nan', '"1.4.0" # another table'):
             with self.subTest(other=other):
