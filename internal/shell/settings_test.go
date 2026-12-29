@@ -507,3 +507,51 @@ func TestIdleAutoCloseRespectsAgentsMDCloseRequest(t *testing.T) {
 		}
 	})
 }
+
+func TestIdleTrackingKeepsNativeEditingAndObservesTextChanges(t *testing.T) {
+	window, _ := isolatedWindow(t, domain.NewMemory(), t.TempDir())
+	var sched fakeScheduler
+	window.SetIdleLifecycle(sched.after, func() {})
+	window.onSettingsChange(settings.Settings{AutoCloseEnabled: true, IdleCloseMinutes: 5})
+	cfg := window.Config()
+	var canvas gfx.Canvas
+	driver, err := app.NewDriver(cfg, &canvas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer driver.Close()
+	clickLabel(t, driver, "搜索 Skills")
+	field := hitByLabel(t, driver, "搜索 Skills")
+	input := cfg.TextInput(app.TextInputContext{ID: field.ID})
+	if input == nil || input.Editor == nil {
+		t.Error("activity tracking replaced the native editor and its composition handling")
+	}
+	for _, step := range []struct {
+		name string
+		run  func() error
+	}{
+		{"composition", func() error { return driver.Compose("ni") }},
+		{"commit", func() error { return driver.Type("你") }},
+		{"selection", func() error { return driver.SelectText(0, 1) }},
+		{"replace", func() error { return driver.Type("TDD") }},
+	} {
+		before := sched.active()
+		if err := step.run(); err != nil {
+			t.Fatal(err)
+		}
+		if sched.active() == nil || sched.active() == before || !before.stopped {
+			t.Errorf("%s did not reset the timer", step.name)
+		}
+		stable := sched.active()
+		window.invalidator.Invalidate()
+		if err := driver.Pump(); err != nil {
+			t.Fatal(err)
+		}
+		if sched.active() != stable {
+			t.Fatal("an unchanged paint reset the timer")
+		}
+	}
+	if input != nil && input.Editor != nil && input.Editor.String() != "TDD" {
+		t.Error("wrong committed text", input.Editor.String())
+	}
+}

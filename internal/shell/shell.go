@@ -156,15 +156,33 @@ func (s *Shell) Config() app.Config {
 	// Every page's fields are handed to the platform at once, so typing reaches
 	// whichever one has focus.
 	fields := ui.Fields(s.fields()...)
-	config.TextInput = func(context app.TextInputContext) *app.TextInput {
+	var owner gfx.ID
+	var last app.TextState
+	config.TextInput = func(ctx app.TextInputContext) *app.TextInput {
+		provider := fields
 		if s.startupErr == nil && len(s.pages) > 0 {
 			if page, ok := s.page().(interface {
 				TextInput(app.TextInputContext) *app.TextInput
 			}); ok {
-				return s.wrapTextInput(page.TextInput(context))
+				provider = page.TextInput
 			}
 		}
-		return s.wrapTextInput(fields(context))
+		input := provider(ctx)
+		// Leave native editor ownership, IME handoff and paste handling with
+		// Viva. Only a changed presentation for this field is text activity.
+		if input == nil || !s.idleCfg.AutoCloseEnabled {
+			owner, last = gfx.ID{}, app.TextState{}
+			return input
+		}
+		state := input.State
+		if input.Editor != nil {
+			state = app.TextStateOf(input.Editor)
+		}
+		if owner == ctx.ID && last != state {
+			s.noteActivity()
+		}
+		owner, last = ctx.ID, state
+		return input
 	}
 	config.OnCloseRequest = s.requestClose
 	return config
@@ -468,37 +486,6 @@ func (s *Shell) anyNeedsAttention() bool {
 		}
 	}
 	return false
-}
-
-func (s *Shell) wrapTextInput(in *app.TextInput) *app.TextInput {
-	if in == nil {
-		return nil
-	}
-	wrapped := *in
-	if wrapped.Paste != nil {
-		paste := wrapped.Paste
-		wrapped.Paste = func(text string) bool {
-			s.noteActivity()
-			return paste(text)
-		}
-	}
-	if wrapped.Editor != nil {
-		editor := wrapped.Editor
-		wrapped.Editor = nil
-		wrapped.State = app.TextStateOf(editor)
-		wrapped.OnEvent = func(event app.TextEvent) (app.TextState, error) {
-			s.noteActivity()
-			event.Apply(editor)
-			return app.TextStateOf(editor), nil
-		}
-	} else if wrapped.OnEvent != nil {
-		onEvent := wrapped.OnEvent
-		wrapped.OnEvent = func(event app.TextEvent) (app.TextState, error) {
-			s.noteActivity()
-			return onEvent(event)
-		}
-	}
-	return &wrapped
 }
 
 // fit gives the navigation column the width of its widest label the first time
