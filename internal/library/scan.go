@@ -74,6 +74,10 @@ func (l *Library) checkReplacement(source installedSource) error {
 	return nil
 }
 
+func sourceDirectory(entry os.DirEntry) bool {
+	return entry.IsDir() && !strings.HasPrefix(entry.Name(), ".")
+}
+
 func (l *Library) installed(name string) (installedSource, error) {
 	if !domain.ValidSourceName(name) || strings.HasPrefix(name, ".") {
 		return installedSource{}, domain.ErrNoSkills
@@ -85,7 +89,7 @@ func (l *Library) installed(name string) (installedSource, error) {
 		return installedSource{}, err
 	}
 	for _, entry := range entries {
-		if entry.Name() != name || !entry.IsDir() {
+		if entry.Name() != name || !sourceDirectory(entry) {
 			continue
 		}
 		source := l.readSource(name)
@@ -138,11 +142,11 @@ func (l *Library) walkSources(blocked map[string]error, visit func(installedSour
 	}
 	var failures []error
 	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
 		name := entry.Name()
-		if strings.HasPrefix(name, ".") {
+		if !sourceDirectory(entry) {
+			if !entry.IsDir() {
+				continue
+			}
 			pending := blocked == nil && strings.HasPrefix(name, swapPrefix)
 			if strings.HasPrefix(name, previousPrefix) {
 				// A previous version may be the only surviving copy. Even an

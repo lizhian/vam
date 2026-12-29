@@ -484,3 +484,73 @@ func TestConflictingAddressCannotBeReplacedWhileRunning(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyURLMarkerUsesAddressEvidenceBeforeDirectorySpelling(t *testing.T) {
+	const address = "https://archify.si/"
+	for _, kind := range []string{"file", "empty directory", "local skills"} {
+		t.Run(kind, func(t *testing.T) {
+			l := newLibrary(t, twoSkills())
+			for _, repo := range []string{address, "healthy/repo"} {
+				if err := l.Install(t.Context(), repo, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			legacy := fmt.Sprintf("url-%x", sha256.Sum256([]byte(address)))
+			local := filepath.Join(l.config.Root, "archify.si")
+			if err := os.Rename(local, filepath.Join(l.config.Root, legacy)); err != nil {
+				t.Fatal(err)
+			}
+			switch kind {
+			case "file":
+				if err := os.WriteFile(local, []byte("mine"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "empty directory":
+				if err := os.Mkdir(local, 0700); err != nil {
+					t.Fatal(err)
+				}
+			case "local skills":
+				if err := os.MkdirAll(filepath.Join(local, "docs"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(local, "docs", "SKILL.md"), []byte("mine"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := os.Lstat(local)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mark := func() {
+				t.Helper()
+				work, err := os.MkdirTemp(l.config.Root, swapPrefix)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(work, swapAddress), []byte(address), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mark()
+			if err := l.UpdateSource(t.Context(), "healthy@repo", nil).Err; err != nil {
+				t.Error("blocked healthy source", err)
+			}
+			batch := l.UpdateAll(t.Context(), nil)
+			if batch.ScanErr != nil || len(batch.Results) != 2 || batch.Results[0].Err != nil || batch.Results[1].Err != nil {
+				t.Errorf("batch: %+v", batch)
+			}
+			if err := l.Close(); err != nil {
+				t.Fatal(err)
+			}
+			mark()
+			l, err = New(l.config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			if after, err := os.Lstat(local); err != nil || !os.SameFile(before, after) {
+				t.Errorf("changed unrelated item: %v", err)
+			}
+		})
+	}
+}

@@ -99,6 +99,9 @@ func (l *Library) recoverSwap(work, only string) (string, error) {
 			return "", fmt.Errorf("更新备份与来源不匹配：%s", work)
 		}
 	} else {
+		if only != "" && !domain.MatchesSourceName(only, address) {
+			return "", nil
+		}
 		source, err = l.sourceForMarker(address)
 		if err != nil {
 			return "", err
@@ -141,18 +144,27 @@ func (l *Library) sourceForMarker(address string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var found string
+	// A readable URL spelling may also be an unrelated local directory.
+	// Prefer the verified address, retaining an unmatched single candidate
+	// only to report its failure against the right source.
+	var candidates, verified []string
 	for _, entry := range entries {
-		if !domain.MatchesSourceName(entry.Name(), address) {
+		if !sourceDirectory(entry) || !domain.MatchesSourceName(entry.Name(), address) {
 			continue
 		}
-		if found != "" {
-			return "", fmt.Errorf("更新地址对应多个来源：%s 和 %s", found, entry.Name())
+		candidates = append(candidates, entry.Name())
+		if current, err := storage.ReadSourceAddress(filepath.Join(l.config.Root, entry.Name())); err == nil && current == address {
+			verified = append(verified, entry.Name())
 		}
-		found = entry.Name()
 	}
-	if found != "" {
-		return found, nil
+	if len(verified) == 1 {
+		return verified[0], nil
+	}
+	if len(candidates) > 1 {
+		return "", fmt.Errorf("无法确定更新来源：%s", strings.Join(candidates, "、"))
+	}
+	if len(candidates) == 1 {
+		return candidates[0], nil
 	}
 	return name, nil
 }
