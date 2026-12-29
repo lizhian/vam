@@ -824,11 +824,36 @@ func (p *Page) toggleGroup(g sourceGroup) {
 	p.expanded[g.Source] = !open
 }
 
-func projectSwitch(f ui.C, theme gfx.Theme, id gfx.ID, label string, enabled, global bool) bool {
-	toggle := kit.ListSwitch(f, theme, 8, kit.EnableSwitchSpec{
-		ID: id, Label: label, State: kit.EnableStateOf(enabled), Disabled: global,
+// Skills and shared snippets have the same preview and switch behavior.
+// The caller owns the edit, including any takeover or expansion it requires.
+func (p *Page) drawChoice(f ui.C, theme gfx.Theme, item choiceRow, name string, state model.Activation, indent float32) bool {
+	active := p.preview.key == item.Key
+	changed := false
+	ui.Row(f.Key(item.Key)).FillWidth().Items(ui.Center).Gap(4).Children(func() {
+		row := ui.Row(f).Basis(0).Grow(1).PadSides(5, 8, 5, indent).Radius(6).Items(ui.Center).Gap(6).
+			Hover(ui.Look{}.Background(theme.Hover)).
+			HitWith(item.RowID, item.RowLabel, gfx.HitOptions{
+				Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand, Selected: active,
+			})
+		if active {
+			row = row.Background(theme.Secondary)
+		}
+		if row.Children(func() {
+			ui.Text(f, name).FontSize(12).Basis(0).Grow(1).Ellipsis()
+			if state.Global {
+				ui.Text(f, "全局").FontSize(11).Muted().Shrink(0)
+			} else if state.Added() {
+				ui.Text(f, "追加").FontSize(11).Color(theme.Success).Shrink(0)
+			}
+		}).Clicked() {
+			p.openPreview(item.Key)
+		}
+		toggle := kit.ListSwitch(f, theme, 8, kit.EnableSwitchSpec{
+			ID: item.SwitchID, Label: item.SwitchLabel, State: kit.EnableStateOf(state.Enabled), Disabled: state.Global,
+		})
+		changed = !state.Global && toggle.Clicked()
 	})
-	return !global && toggle.Clicked()
+	return changed
 }
 
 func (p *Page) skills(f ui.C, theme gfx.Theme) {
@@ -870,36 +895,13 @@ func (p *Page) skills(f ui.C, theme gfx.Theme) {
 			if !sk.Visible {
 				continue
 			}
-			active := p.preview.key == sk.Key
-			ui.Row(f.Key(sk.Key)).FillWidth().Items(ui.Center).Gap(4).Children(func() {
-				row := ui.Row(f).Basis(0).Grow(1).PadSides(5, 8, 5, 24).Radius(6).Items(ui.Center).Gap(6).
-					Hover(ui.Look{}.Background(theme.Hover)).
-					HitWith(sk.RowID, sk.RowLabel, gfx.HitOptions{
-						Role:     gfx.RoleButton,
-						Cursor:   gfx.PointerCursorHand,
-						Selected: active,
-					})
-				if active {
-					row = row.Background(theme.Secondary)
+			if p.drawChoice(f, theme, sk.choiceRow, sk.Name, sk.Activation, 24) {
+				if p.expanded == nil {
+					p.expanded = map[string]bool{}
 				}
-				if row.Children(func() {
-					ui.Text(f, sk.Name).FontSize(12).Basis(0).Grow(1).Ellipsis()
-					if sk.Global {
-						ui.Text(f, "全局").FontSize(11).Muted().Shrink(0)
-					} else if sk.Selected {
-						ui.Text(f, "追加").FontSize(11).Color(theme.Success).Shrink(0)
-					}
-				}).Clicked() {
-					p.openPreview(sk.Key)
-				}
-				if projectSwitch(f, theme, sk.SwitchID, sk.SwitchLabel, sk.Enabled, sk.Global) {
-					if p.expanded == nil {
-						p.expanded = map[string]bool{}
-					}
-					p.expanded[g.Source] = true
-					p.selectionChanged(tabSkills, p.manager.SetSkill(p.selected.Path, sk.Source, sk.Name, !sk.Enabled))
-				}
-			})
+				p.expanded[g.Source] = true
+				p.selectionChanged(tabSkills, p.manager.SetSkill(p.selected.Path, sk.Source, sk.Name, !sk.Enabled))
+			}
 		}
 	}
 	if drawnGroups == 0 {
@@ -929,37 +931,14 @@ func (p *Page) instructions(f ui.C, theme gfx.Theme) {
 			continue
 		}
 		shownSnippets++
-		active := p.preview.key == sn.Key
-		ui.Row(f.Key(sn.Key)).FillWidth().Items(ui.Center).Gap(4).Children(func() {
-			row := ui.Row(f).Basis(0).Grow(1).PadSides(5, 8, 5, 8).Radius(6).Items(ui.Center).Gap(6).
-				Hover(ui.Look{}.Background(theme.Hover)).
-				HitWith(sn.RowID, sn.RowLabel, gfx.HitOptions{
-					Role:     gfx.RoleButton,
-					Cursor:   gfx.PointerCursorHand,
-					Selected: active,
-				})
-			if active {
-				row = row.Background(theme.Secondary)
+		if p.drawChoice(f, theme, sn.choiceRow, sn.Name, sn.Activation, 8) {
+			err := p.manager.SetSnippet(p.selected.Path, sn.ID, !sn.Enabled)
+			if errors.Is(err, model.ErrTakeover) {
+				p.confirmInstructions(sn.ID)
+			} else {
+				p.selectionChanged(tabInstructions, err)
 			}
-			if row.Children(func() {
-				ui.Text(f, sn.Name).FontSize(12).Basis(0).Grow(1).Ellipsis()
-				if sn.Global {
-					ui.Text(f, "全局").FontSize(11).Muted().Shrink(0)
-				} else if sn.Selected {
-					ui.Text(f, "追加").FontSize(11).Color(theme.Success).Shrink(0)
-				}
-			}).Clicked() {
-				p.openPreview(sn.Key)
-			}
-			if projectSwitch(f, theme, sn.SwitchID, sn.SwitchLabel, sn.Enabled, sn.Global) {
-				err := p.manager.SetSnippet(p.selected.Path, sn.ID, !sn.Enabled)
-				if errors.Is(err, model.ErrTakeover) {
-					p.confirmInstructions(sn.ID)
-				} else {
-					p.selectionChanged(tabInstructions, err)
-				}
-			}
-		})
+		}
 	}
 
 	shownRetained := false

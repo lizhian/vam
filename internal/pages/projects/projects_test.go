@@ -235,10 +235,10 @@ func TestWorktreeTreeGroupingVisibilitySortingAndCount(t *testing.T) {
 func TestSourceGroupingSortingAndMatching(t *testing.T) {
 	skills := []model.Skill{
 		{SkillRef: domain.SkillRef{Source: "z-local", Name: "off"}, SourceLabel: "z-local"},
-		{SkillRef: domain.SkillRef{Source: "z-local", Name: "glob"}, SourceLabel: "z-local", Global: true, Enabled: true},
+		{SkillRef: domain.SkillRef{Source: "z-local", Name: "glob"}, SourceLabel: "z-local", Activation: model.Activation{Global: true, Enabled: true}},
 		{SkillRef: domain.SkillRef{Source: "a@repo", Name: "off"}, SourceLabel: "a/repo"},
-		{SkillRef: domain.SkillRef{Source: "a@repo", Name: "glob"}, SourceLabel: "a/repo", Global: true, Enabled: true},
-		{SkillRef: domain.SkillRef{Source: "a@repo", Name: "added"}, SourceLabel: "a/repo", Selected: true, Enabled: true},
+		{SkillRef: domain.SkillRef{Source: "a@repo", Name: "glob"}, SourceLabel: "a/repo", Activation: model.Activation{Selected: true, Global: true, Enabled: true}},
+		{SkillRef: domain.SkillRef{Source: "a@repo", Name: "added"}, SourceLabel: "a/repo", Activation: model.Activation{Selected: true, Enabled: true}},
 		{SkillRef: domain.SkillRef{Source: "b@repo", Name: "plain"}, SourceLabel: "b/repo"},
 	}
 
@@ -290,8 +290,8 @@ func TestSnippetFilterPreservesOrder(t *testing.T) {
 	p := projectListPage("")
 	items, enabled := p.buildSnippetItems([]model.Snippet{
 		{ID: "1", Name: "First", Body: "one"},
-		{ID: "2", Name: "Second", Body: "two", Global: true, Enabled: true},
-		{ID: "3", Name: "Third", Body: "three", Selected: true, Enabled: true},
+		{ID: "2", Name: "Second", Body: "two", Activation: model.Activation{Global: true, Enabled: true}},
+		{ID: "3", Name: "Third", Body: "three", Activation: model.Activation{Selected: true, Enabled: true}},
 	})
 	if enabled != 2 {
 		t.Fatalf("enabled = %d, want 2", enabled)

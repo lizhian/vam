@@ -46,10 +46,20 @@ func TestProjectSkillAdditionInheritanceAndExpiration(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(link, "SKILL.md")); err != nil || string(b) != "# Review" {
 		t.Fatalf("link %s %v", b, err)
 	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := m.View(project); err != nil || len(v.Skills) != 1 || !v.Skills[0].Added() || v.Skills[0].Enabled {
+		t.Fatalf("missing link must not erase the project choice: %+v %v", v, err)
+	}
+	m.Sync()
 	store.SetEnabled("source", "review", true)
 	m.Sync()
 	if _, err = os.Lstat(link); !os.IsNotExist(err) {
 		t.Fatal("global skill duplicated")
+	}
+	if v, err := m.View(project); err != nil || len(v.Skills) != 1 || !v.Skills[0].Selected || !v.Skills[0].Global || v.Skills[0].Added() || !v.Skills[0].Enabled {
+		t.Fatalf("inherited skill must keep the project choice: %+v %v", v, err)
 	}
 	store.SetEnabled("source", "review", false)
 	m.Sync()
@@ -155,6 +165,9 @@ func TestProjectInstructionsRequireTakeoverAndProtectExternalEdits(t *testing.T)
 	}
 	if b, _ := os.ReadFile(target); string(b) != "# Original\n" {
 		t.Fatalf("global duplicated %q", b)
+	}
+	if v, err := m.View(project); err != nil || len(v.Snippets) != 1 || !v.Snippets[0].Selected || !v.Snippets[0].Global || v.Snippets[0].Added() || !v.Snippets[0].Enabled {
+		t.Fatalf("inherited snippet must keep the project choice: %+v %v", v, err)
 	}
 	library.Data.Enable(id, false)
 	library.Save()

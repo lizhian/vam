@@ -64,15 +64,16 @@ type projectNode struct {
 	childCountLabel string
 }
 
+type choiceRow struct {
+	Visible               bool
+	Key, LowerName        string
+	RowID, SwitchID       gfx.ID
+	RowLabel, SwitchLabel string
+}
+
 type skillItem struct {
-	Visible bool
-	Key     string
 	model.Skill
-	LowerName   string
-	RowID       gfx.ID
-	RowLabel    string
-	SwitchID    gfx.ID
-	SwitchLabel string
+	choiceRow
 }
 
 type sourceGroup struct {
@@ -89,15 +90,9 @@ type sourceGroup struct {
 }
 
 type snippetItem struct {
-	Visible bool
-	Key     string
 	model.Snippet
-	LowerName   string
-	LowerBody   string
-	RowID       gfx.ID
-	RowLabel    string
-	SwitchID    gfx.ID
-	SwitchLabel string
+	choiceRow
+	LowerBody string
 }
 
 type retainedItem struct {
@@ -352,27 +347,31 @@ func (p *Page) buildSourceGroups(skills []model.Skill) ([]sourceGroup, int) {
 			i = len(groups)
 			bySource[sk.Source] = i
 			groups = append(groups, sourceGroup{
-				Key: "src:" + sk.Source, Source: sk.Source,
-				Label: sk.SourceLabel, LowerLabel: strings.ToLower(sk.SourceLabel),
-				HeaderID: p.tree.ID(headers, sk.Source),
+				Key:        "src:" + sk.Source,
+				Source:     sk.Source,
+				Label:      sk.SourceLabel,
+				LowerLabel: strings.ToLower(sk.SourceLabel),
+				HeaderID:   p.tree.ID(headers, sk.Source),
 			})
 		}
 		g := &groups[i]
 		src := p.tree.Name(sk.Source)
-		if sk.Selected && !sk.Global {
+		if sk.Added() {
 			g.AddedCount++
 		}
 		if sk.Enabled {
 			g.EnabledCount++
 		}
 		g.Skills = append(g.Skills, skillItem{
-			Key:         "sk:" + sk.Source + "/" + sk.Name,
-			Skill:       sk,
-			LowerName:   strings.ToLower(sk.Name),
-			RowID:       p.tree.ID(p.tree.Sub(rows, src), sk.Name),
-			RowLabel:    "查看技能 " + g.Label + "/" + sk.Name,
-			SwitchID:    p.tree.ID(p.tree.Sub(toggles, src), sk.Name),
-			SwitchLabel: "项目技能 " + sk.Source + "/" + sk.Name,
+			Skill: sk,
+			choiceRow: choiceRow{
+				Key:         "sk:" + sk.Source + "/" + sk.Name,
+				LowerName:   strings.ToLower(sk.Name),
+				RowID:       p.tree.ID(p.tree.Sub(rows, src), sk.Name),
+				RowLabel:    "查看技能 " + g.Label + "/" + sk.Name,
+				SwitchID:    p.tree.ID(p.tree.Sub(toggles, src), sk.Name),
+				SwitchLabel: "项目技能 " + sk.Source + "/" + sk.Name,
+			},
 		})
 	}
 	enabledTotal := 0
@@ -405,7 +404,7 @@ func (p *Page) buildSourceGroups(skills []model.Skill) ([]sourceGroup, int) {
 
 func compareSkillItems(a, b skillItem) int {
 	rank := func(s model.Skill) int {
-		if s.Selected && !s.Global {
+		if s.Added() {
 			return 0
 		}
 		if s.Global {
@@ -452,7 +451,7 @@ func (p *Page) filterItems() {
 		group.Visible = false
 		for j := range group.Skills {
 			skill := &group.Skills[j]
-			skill.Visible = p.statusFilter.accepts(skill.Enabled, skill.Selected && !skill.Global) &&
+			skill.Visible = p.statusFilter.accepts(skill.Enabled, skill.Added()) &&
 				p.itemSearch.MatchesSkill(group.LowerLabel, skill.LowerName)
 			group.Visible = group.Visible || skill.Visible
 		}
@@ -468,21 +467,23 @@ func (p *Page) buildSnippetItems(snippets []model.Snippet) ([]snippetItem, int) 
 			enabled++
 		}
 		items = append(items, snippetItem{
-			Key:         "sn:" + sn.ID,
-			Snippet:     sn,
-			LowerName:   strings.ToLower(sn.Name),
-			LowerBody:   strings.ToLower(sn.Body),
-			RowID:       p.tree.ID(rows, sn.ID),
-			RowLabel:    "查看片段 " + sn.Name,
-			SwitchID:    p.tree.ID(toggles, sn.ID),
-			SwitchLabel: "项目片段 " + sn.Name,
+			Snippet:   sn,
+			LowerBody: strings.ToLower(sn.Body),
+			choiceRow: choiceRow{
+				Key:         "sn:" + sn.ID,
+				LowerName:   strings.ToLower(sn.Name),
+				RowID:       p.tree.ID(rows, sn.ID),
+				RowLabel:    "查看片段 " + sn.Name,
+				SwitchID:    p.tree.ID(toggles, sn.ID),
+				SwitchLabel: "项目片段 " + sn.Name,
+			},
 		})
 	}
 	return items, enabled
 }
 
 func matchSnippet(sn snippetItem, filter statusFilter, query string) bool {
-	return filter.accepts(sn.Enabled, sn.Selected && !sn.Global) && (strings.Contains(sn.LowerName, query) || strings.Contains(sn.LowerBody, query))
+	return filter.accepts(sn.Enabled, sn.Added()) && (strings.Contains(sn.LowerName, query) || strings.Contains(sn.LowerBody, query))
 }
 
 func (p *Page) buildRetainedItems(retained []instructions.Snippet) []retainedItem {

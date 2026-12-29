@@ -30,10 +30,18 @@ type Project struct {
 	LastActive    time.Time
 }
 
+// Activation keeps the saved project choice separate from its effective
+// state. Inheritance masks a choice. A missing skill link can disable it.
+type Activation struct {
+	Global, Selected, Enabled bool
+}
+
+func (a Activation) Added() bool { return a.Selected && !a.Global }
+
 type Skill struct {
 	domain.SkillRef
-	SourceLabel               string
-	Enabled, Global, Selected bool
+	Activation
+	SourceLabel string
 }
 
 type ProjectSummary struct {
@@ -54,8 +62,8 @@ type View struct {
 }
 
 type Snippet struct {
-	ID, Name, Body            string
-	Enabled, Global, Selected bool
+	ID, Name, Body string
+	Activation
 }
 
 type Manager struct {
@@ -124,7 +132,9 @@ func (m *Manager) View(path string) (View, error) {
 				continue
 			}
 			ref := domain.SkillRef{Source: source.Name, Name: s.Name}
-			v.Skills = append(v.Skills, Skill{SkillRef: ref, SourceLabel: label, Global: s.Enabled, Selected: selected[ref], Enabled: s.Enabled || (selected[ref] && links.Enabled(ref.Source, ref.Name))})
+			state := Activation{Global: s.Enabled, Selected: selected[ref]}
+			state.Enabled = state.Global || (state.Added() && links.Enabled(ref.Source, ref.Name))
+			v.Skills = append(v.Skills, Skill{SkillRef: ref, SourceLabel: label, Activation: state})
 		}
 	}
 	if err := m.instructionView(path, &v); err != nil {

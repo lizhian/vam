@@ -91,8 +91,9 @@ func (m *Manager) instructionView(path string, v *View) error {
 		ids = selectedIDs(s.Snippets)
 	}
 	for _, n := range shared.ordered {
-		selected := ids[n.ID]
-		v.Snippets = append(v.Snippets, Snippet{ID: n.ID, Name: n.Name, Body: n.Body, Global: n.Enabled, Selected: selected, Enabled: n.Enabled || selected})
+		state := Activation{Global: n.Enabled, Selected: ids[n.ID]}
+		state.Enabled = state.Global || state.Selected
+		v.Snippets = append(v.Snippets, Snippet{ID: n.ID, Name: n.Name, Body: n.Body, Activation: state})
 	}
 	out, err := m.output(path)
 	if err != nil {

@@ -1,6 +1,9 @@
 package projects
 
-import "github.com/lizhian/vam/internal/pages"
+import (
+	"github.com/lizhian/vam/internal/pages"
+	model "github.com/lizhian/vam/internal/projects"
+)
 
 const previewMinHeight = 120
 
@@ -25,6 +28,16 @@ func (p *projectPreview) close() {
 	p.Clear()
 }
 
+func activationLabel(state model.Activation) string {
+	if state.Global {
+		return "全局继承"
+	}
+	if state.Added() {
+		return "项目追加"
+	}
+	return ""
+}
+
 // Resolve both clicks and refreshes from the current project snapshot. A
 // removed or expired entry must not leave an old document on screen.
 func (p *Page) openPreview(key string) {
@@ -36,10 +49,8 @@ func (p *Page) openPreview(key string) {
 				}
 				doc, err := p.manager.Document(skill.SkillRef)
 				subtitle := group.Label
-				if skill.Global {
-					subtitle += " · 全局继承"
-				} else if skill.Selected {
-					subtitle += " · 项目追加"
+				if origin := activationLabel(skill.Activation); origin != "" {
+					subtitle += " · " + origin
 				}
 				p.preview.show(key, skill.Name, subtitle, doc.WithHeading(skill.Name), err)
 				return
@@ -50,11 +61,9 @@ func (p *Page) openPreview(key string) {
 			if sn.Key != key {
 				continue
 			}
-			subtitle := "项目片段"
-			if sn.Global {
-				subtitle = "全局继承"
-			} else if sn.Selected {
-				subtitle = "项目追加"
+			subtitle := activationLabel(sn.Activation)
+			if subtitle == "" {
+				subtitle = "项目片段"
 			}
 			p.preview.show(key, sn.Name, subtitle, sn.Body, nil)
 			return
