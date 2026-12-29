@@ -47,6 +47,7 @@ func New(tree *gfx.Tree, scope gfx.Scope, store *model.Store, initial model.Sett
 	if loadErr != nil {
 		p.errText = loadErr.Error()
 	}
+	p.BindFields(&p.intervalField)
 	p.syncIntervalText()
 	return p
 }
@@ -56,9 +57,6 @@ func (p *Page) Name() string { return "软件设置" }
 
 // Settings returns the current persisted settings value.
 func (p *Page) Settings() model.Settings { return p.cfg }
-
-// Fields exposes the page's text fields to the shell.
-func (p *Page) Fields() []*ui.Field { return []*ui.Field{&p.intervalField} }
 
 // BeforeLeave commits or reverts any pending interval text before leaving the page.
 func (p *Page) BeforeLeave() bool {

@@ -1657,3 +1657,31 @@ func TestPartialScanKeepsHealthySkillsAndUpdateResult(t *testing.T) {
 		t.Fatal("healthy skill not disabled")
 	}
 }
+
+func TestOnlyTheVisiblePageCanSupplyTextInput(t *testing.T) {
+	window, _ := isolatedWindow(t, domain.NewMemory(), t.TempDir())
+	cfg := window.Config()
+	var canvas gfx.Canvas
+	driver, err := app.NewDriver(cfg, &canvas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer driver.Close()
+	skill := app.TextInputContext{ID: hitByLabel(t, driver, "搜索 Skills").ID}
+	if cfg.TextInput(skill) == nil {
+		t.Fatal("missing skill search owner")
+	}
+	clickLabel(t, driver, "Projects")
+	project := app.TextInputContext{ID: hitByLabel(t, driver, "搜索项目").ID}
+	if cfg.TextInput(skill) != nil || cfg.TextInput(project) == nil {
+		t.Error("project page accepted hidden skill input")
+	}
+	clickLabel(t, driver, "软件设置")
+	if cfg.TextInput(project) != nil || cfg.TextInput(skill) != nil {
+		t.Error("settings retained hidden input owners")
+	}
+	clickLabel(t, driver, "Skills")
+	if cfg.TextInput(skill) == nil || cfg.TextInput(project) != nil {
+		t.Error("navigation did not restore the right owner")
+	}
+}

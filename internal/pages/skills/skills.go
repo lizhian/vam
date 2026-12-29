@@ -186,6 +186,7 @@ type ids struct {
 // invalidator is how the install goroutine asks the window to repaint.
 func New(tree *gfx.Tree, scope gfx.Scope, store domain.Store, invalidator *app.Invalidator, onChange func()) *Page {
 	p := &Page{tree: tree, scope: scope, store: store, invalidator: invalidator, onChange: onChange}
+	p.BindFields(&p.search.Field, &p.repo)
 	p.split.Pos = paneWidth
 	p.ids = ids{
 		search:       tree.ID(scope, "search"),
@@ -324,9 +325,6 @@ func (p *Page) Title() string {
 
 // Pane is the page's own column: a search box over the tree of sources.
 func (p *Page) Pane() *pages.Pane { return &p.pane }
-
-// Fields are the page's text fields: the search box, and the dialog's source.
-func (p *Page) Fields() []*ui.Field { return []*ui.Field{&p.search.Field, &p.repo} }
 
 // Busy reports whether a background install or update is currently running.
 func (p *Page) Busy() bool { return p.installing || p.updating }

@@ -4,6 +4,7 @@ package pages
 
 import (
 	"github.com/lizhian/vam/internal/kit"
+	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 )
@@ -15,9 +16,8 @@ type Page interface {
 	Name() string
 	// Pane is the page's own column beside the content, or nil.
 	Pane() *Pane
-	// Fields are the page's text fields, which the shell hands to the platform so
-	// typing reaches the focused one.
-	Fields() []*ui.Field
+	// TextInput supplies only this page's controls, including custom editors.
+	TextInput(app.TextInputContext) *app.TextInput
 	Header(f ui.C, theme gfx.Theme)
 	// Content paints the page body in the column the shell opened for it.
 	Content(f ui.C, theme gfx.Theme)
@@ -52,13 +52,22 @@ type Pane struct {
 
 // Base answers for the parts a page does not have, so a page declares only what
 // it uses.
-type Base struct{}
+type Base struct {
+	fields app.TextInputProvider
+}
 
 // Pane reports that the page has no column of its own.
 func (Base) Pane() *Pane { return nil }
 
-// Fields reports that the page has no text fields.
-func (Base) Fields() []*ui.Field { return nil }
+// BindFields registers this page's Viva fields once during construction.
+func (b *Base) BindFields(fields ...*ui.Field) { b.fields = ui.Fields(fields...) }
+
+func (b *Base) TextInput(ctx app.TextInputContext) *app.TextInput {
+	if b.fields == nil {
+		return nil
+	}
+	return b.fields(ctx)
+}
 
 // Dialog reports that the page has no modal.
 func (Base) Dialog(ui.C, gfx.Theme) {}
@@ -77,16 +86,6 @@ func (Base) Shortcut(gfx.KeyEvent) gfx.EventResult { return gfx.EventResult{} }
 
 // Wake reports that the page has no background work to apply.
 func (Base) Wake() {}
-
-// Placeholder is the body a page shows before it has anything to show: a title,
-// one line of explanation and an empty card where the content will go.
-func Placeholder(f ui.C, theme gfx.Theme, title, note string) {
-	ui.Column(f).Grow(1).Pad(28).Gap(14).Children(func() {
-		ui.Text(f, title).FontSize(22).Bold()
-		ui.Paragraph(f, note, 2).FontSize(13).Muted()
-		ui.Column(f).Grow(1).Radius(10).Background(theme.Card).Border(1, theme.Border)
-	})
-}
 
 // Header leaves a drag strip on pages without a toolbar.
 func (Base) Header(f ui.C, _ gfx.Theme) {

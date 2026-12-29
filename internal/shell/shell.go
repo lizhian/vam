@@ -153,21 +153,13 @@ func (s *Shell) Config() app.Config {
 	// paint that reads it.
 	config.Invalidator = &s.invalidator
 	config.OnWake = s.wake
-	// Every page's fields are handed to the platform at once, so typing reaches
-	// whichever one has focus.
-	fields := ui.Fields(s.fields()...)
 	var owner gfx.ID
 	var last app.TextState
 	config.TextInput = func(ctx app.TextInputContext) *app.TextInput {
-		provider := fields
-		if s.startupErr == nil && len(s.pages) > 0 {
-			if page, ok := s.page().(interface {
-				TextInput(app.TextInputContext) *app.TextInput
-			}); ok {
-				provider = page.TextInput
-			}
+		if s.startupErr != nil {
+			return nil
 		}
-		input := provider(ctx)
+		input := s.page().TextInput(ctx)
 		// Leave native editor ownership, IME handoff and paste handling with
 		// Viva. Only a changed presentation for this field is text activity.
 		if input == nil || !s.idleCfg.AutoCloseEnabled {
@@ -357,18 +349,6 @@ func (s *Shell) onKey(event gfx.KeyEvent) gfx.EventResult {
 		return pane.Split.Key(event)
 	}
 	return gfx.EventResult{}
-}
-
-// fields collects every page's text fields for the platform's text service.
-func (s *Shell) fields() []*ui.Field {
-	var fields []*ui.Field
-	for _, page := range s.pages {
-		fields = append(fields, page.Fields()...)
-	}
-	if s.settingsPage != nil {
-		fields = append(fields, s.settingsPage.Fields()...)
-	}
-	return fields
 }
 
 func (s *Shell) selectPage(index int) {

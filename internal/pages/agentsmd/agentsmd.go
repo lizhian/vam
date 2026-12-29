@@ -47,7 +47,6 @@ type Page struct {
 	editor             *editorView
 	drafts             map[string]*draft
 	ids                map[string]gfx.ID
-	fields             app.TextInputProvider
 	rows               []row
 	visible            map[string]bool
 	query              string
@@ -84,7 +83,7 @@ func New(tree *gfx.Tree, scope gfx.Scope, opts Options) *Page {
 	p.pane = pages.Pane{Split: &p.split, Min: 196, Draw: p.drawPane}
 	p.editor = newEditor(p, scope)
 	p.tagQuery.Bind(&p.tagEditor)
-	p.fields = ui.Fields(p.Fields()...)
+	p.BindFields(&p.search, &p.name, &p.tagQuery, &p.editor.titleField, &p.editor.findField)
 	p.acceptDrop = p.canDrop
 	p.dropOn = p.drop
 	return p
@@ -95,9 +94,6 @@ func (p *Page) Pane() *pages.Pane {
 		return nil
 	}
 	return &p.pane
-}
-func (p *Page) Fields() []*ui.Field {
-	return []*ui.Field{&p.search, &p.name, &p.tagQuery, &p.editor.titleField, &p.editor.findField}
 }
 func (p *Page) ensure() {
 	if p.opened {

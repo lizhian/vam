@@ -18,7 +18,7 @@ func (p *Page) TextInput(ctx app.TextInputContext) *app.TextInput {
 	if ctx.ID == p.editor.ids["body"] || ctx.ID == p.editor.ids["title"] {
 		return p.editor.textInput(ctx)
 	}
-	return p.fields(ctx)
+	return p.Base.TextInput(ctx)
 }
 
 func (p *Page) dropDestination(source, target gfx.ID) (row, string, bool) {

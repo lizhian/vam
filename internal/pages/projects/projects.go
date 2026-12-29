@@ -165,6 +165,7 @@ func New(tree *gfx.Tree, scope gfx.Scope, m *model.Manager, loadErr error, inval
 		tempEditScope:      tree.Sub(scope, tree.Name("temp-dir-edit")),
 		tempDeleteScope:    tree.Sub(scope, tree.Name("temp-dir-delete")),
 	}
+	p.BindFields(&p.projectSearch.Field, &p.itemSearch.Field, &p.settingsName, &p.settingsPath)
 	p.preview.links = tree.Sub(scope, tree.Name("preview-links"))
 	if loadErr != nil {
 		p.loadErr = loadErr.Error()
@@ -178,10 +179,6 @@ func New(tree *gfx.Tree, scope gfx.Scope, m *model.Manager, loadErr error, inval
 
 func (p *Page) Name() string      { return "Projects" }
 func (p *Page) Pane() *pages.Pane { return &p.pane }
-func (p *Page) Fields() []*ui.Field {
-	return []*ui.Field{&p.projectSearch.Field, &p.itemSearch.Field, &p.settingsName, &p.settingsPath}
-}
-
 func (p *Page) Enter() {
 	p.entered = true
 	p.refresh()
