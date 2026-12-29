@@ -126,8 +126,8 @@ func (l *Library) publish(ctx context.Context, stage string, move func(string) e
 func stageSkills(prepared []domain.PreparedSkill, stage string) error {
 	seen := make(map[string]bool, len(prepared))
 	for _, item := range prepared {
-		if !domain.ValidSkillName(item.Name) {
-			return fmt.Errorf("技能名 %q 不可用（@ 为保留分隔符）", item.Name)
+		if err := checkSkillName(item.Name); err != nil {
+			return err
 		}
 		if seen[item.Name] {
 			return fmt.Errorf("技能 %s 出现了两次", item.Name)

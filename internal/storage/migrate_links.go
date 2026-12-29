@@ -105,14 +105,10 @@ type migratedLink struct {
 	created        bool
 }
 
-// MigrateSource upgrades one global source and both previous link formats.
+// MigrateSource upgrades a scanned source and both previous link formats.
+// The library supplies the verified skill names from that source.
 // Preflight the entire source, create new links, rename, then remove old links.
 func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
-	for _, skill := range skills {
-		if !domain.ValidSkillName(skill.Name) {
-			return fmt.Errorf("技能 %q 不可用：@ 为保留分隔符", skill.Name)
-		}
-	}
 	name, err := l.migratedName(old, skills)
 	if err != nil {
 		return err

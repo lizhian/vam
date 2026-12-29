@@ -127,6 +127,17 @@ func (l *Library) walkSources(blocked map[string]error, visit func(installedSour
 	return errors.Join(failures...)
 }
 
+var errInvalidSkillName = errors.New("技能名不可用（@ 为保留分隔符）")
+
+// Both installer output and on-disk trees are untrusted. Validate a name
+// before copying it or using it as evidence for a link change.
+func checkSkillName(name string) error {
+	if !domain.ValidSkillName(name) {
+		return fmt.Errorf("%w：%q", errInvalidSkillName, name)
+	}
+	return nil
+}
+
 func scanSkills(dir string, checkEntry func(string) error) ([]domain.Skill, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -141,6 +152,9 @@ func scanSkills(dir string, checkEntry func(string) error) ([]domain.Skill, erro
 		err := checkEntry(filepath.Join(dir, entry.Name()))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
+		}
+		if err == nil {
+			err = checkSkillName(entry.Name())
 		}
 		if err != nil {
 			failures = append(failures, err)

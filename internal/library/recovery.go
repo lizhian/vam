@@ -134,7 +134,10 @@ var errPendingLinks = errors.New("技能已更新，清理已移除技能的软�
 // update. Do not discard it until pruning has succeeded.
 func (l *Library) finishUpdate(work, source, address string) error {
 	current, err := l.installed(source)
-	if err != nil || current.Repo != address {
+	if err != nil {
+		return fmt.Errorf("无法确认更新结果，保留备份 %s：%w", work, err)
+	}
+	if current.Repo != address {
 		return fmt.Errorf("无法确认更新结果，保留备份：%s", work)
 	}
 	previous, err := scanSkills(filepath.Join(work, source), checkPreviousEntry)
@@ -255,6 +258,9 @@ func (l *Library) prepareSources() error {
 			// Unreadable sources prevent indexing, but their readable skills
 			// remain available. Only migrate a fully verified name and tree.
 			skills, err := scanSkills(path, storage.CheckSkillDocument)
+			if errors.Is(err, errInvalidSkillName) {
+				return fmt.Errorf("来源 %s 无法迁移：%w", name, err)
+			}
 			if err != nil {
 				continue
 			}

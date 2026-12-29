@@ -594,6 +594,39 @@ func interruptedPublication(t *testing.T, address string) (cfg Config, current, 
 	return cfg, current, previous
 }
 
+func TestRecoveryRejectsReservedSkillNamesBeforePruning(t *testing.T) {
+	for _, kind := range []string{"previous", "current", "current with offline links"} {
+		t.Run(kind, func(t *testing.T) {
+			cfg, current, previous := interruptedPublication(t, "a/b")
+			dir := current
+			if kind == "previous" {
+				dir = previous
+			}
+			if err := os.Rename(filepath.Join(dir, "tdd"), filepath.Join(dir, "bad@name")); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "current with offline links" {
+				restore := interruptLinkCleanup(t, cfg.EnabledDir)
+				defer restore()
+			}
+			if l, err := New(cfg); err == nil {
+				l.Close()
+				t.Error("accepted an invalid skill name during recovery")
+			}
+			if _, err := os.Lstat(filepath.Join(previous, "code-review", domain.SkillFile)); err != nil {
+				t.Errorf("lost backup: %v", err)
+			}
+			if kind != "current with offline links" {
+				for _, name := range []string{"tdd", "code-review"} {
+					if _, err := os.Lstat(filepath.Join(cfg.EnabledDir, "vam@a@b@"+name)); err != nil {
+						t.Errorf("pruned %s: %v", name, err)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestRecoveryPreservesUnexpectedPreviousEntriesBeforePruning(t *testing.T) {
 	for _, skill := range []string{"code-review", "tdd"} {
 		t.Run(skill, func(t *testing.T) {

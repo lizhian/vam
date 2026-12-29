@@ -189,7 +189,7 @@ func TestInstallRefusesAnEmptyRepository(t *testing.T) {
 // TestInstallRefusesBadSkillNames checks that a skill cannot name a directory
 // outside the source it belongs to.
 func TestInstallRefusesBadSkillNames(t *testing.T) {
-	for _, name := range []string{"../escape", "a/b"} {
+	for _, name := range []string{"../escape", "a/b", "bad@name"} {
 		library := newLibrary(t, fakeInstaller{skills: []fakeSkill{
 			{Name: name, Files: map[string]string{"SKILL.md": "# x"}},
 		}})
