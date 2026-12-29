@@ -8,8 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"time"
-
-	"github.com/lizhian/vam/internal/storage"
 )
 
 const (
@@ -60,15 +58,6 @@ func ClampMinutes(minutes int) int {
 	return minutes
 }
 
-// DefaultPath returns ~/.vam/settings.json.
-func DefaultPath() (string, error) {
-	dir, err := storage.Dir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, FileName), nil
-}
-
 // Store reads and atomically writes settings to a JSON file.
 type Store struct {
 	path string
@@ -77,15 +66,6 @@ type Store struct {
 // NewStore returns a store backed by path. An empty path acts as an in-memory no-op store.
 func NewStore(path string) *Store {
 	return &Store{path: path}
-}
-
-// OpenDefault returns a store backed by ~/.vam/settings.json.
-func OpenDefault() (*Store, error) {
-	path, err := DefaultPath()
-	if err != nil {
-		return nil, err
-	}
-	return NewStore(path), nil
 }
 
 // Load reads settings from disk. Missing files return Default() without error;

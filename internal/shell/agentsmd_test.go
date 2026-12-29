@@ -7,7 +7,7 @@ import (
 
 	"github.com/lizhian/vam/internal/domain"
 	"github.com/lizhian/vam/internal/instructions"
-	"github.com/lizhian/vam/internal/pages/agentsmd"
+	"github.com/lizhian/vam/internal/projects"
 	"github.com/vivaui/viva/headless"
 )
 
@@ -22,7 +22,7 @@ func TestInstructionWorkspaceInShell(t *testing.T) {
 	id := store.Data.Add("中文回复", "# 回复规范\n\n使用中文回答。")
 	store.Data.Snippet(id).Enabled = true
 	store.Generate()
-	window := NewWithOptions(domain.NewMemory(), agentsmd.Options{Storage: config})
+	window := New(domain.NewMemory(), projects.Config{Root: filepath.Join(root, "projects"), Instructions: config}, nil)
 	session, err := headless.Open(window.Config(), nil, headless.Options{})
 	if err != nil {
 		t.Fatal(err)

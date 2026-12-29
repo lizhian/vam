@@ -14,7 +14,6 @@ import (
 	"github.com/lizhian/vam/internal/domain"
 	"github.com/lizhian/vam/internal/instructions"
 	"github.com/lizhian/vam/internal/library"
-	"github.com/lizhian/vam/internal/pages/agentsmd"
 	"github.com/lizhian/vam/internal/settings"
 )
 
@@ -69,18 +68,6 @@ func (b *blockingInstaller) Prepare(ctx context.Context, repo, dir string) ([]do
 	return stubInstaller{}.Prepare(ctx, repo, dir)
 }
 
-func newIsolatedSettingsWindow(t *testing.T, store domain.Store, root string) (*Shell, string) {
-	t.Helper()
-	opts := agentsmd.Options{
-		Storage: instructions.Config{
-			Root:   filepath.Join(root, "agentsmd"),
-			Target: filepath.Join(root, "AGENTS.md"),
-		},
-	}
-	settingsPath := filepath.Join(opts.Storage.Root+"-settings", settings.FileName)
-	return NewWithOptions(store, opts), settingsPath
-}
-
 func clearAndType(t *testing.T, driver *app.Driver, label, value string) {
 	t.Helper()
 	clickLabel(t, driver, label)
@@ -99,7 +86,7 @@ func clearAndType(t *testing.T, driver *app.Driver, label, value string) {
 
 func TestSettingsPageNavigationPersistenceAndLayout(t *testing.T) {
 	root := t.TempDir()
-	window, settingsPath := newIsolatedSettingsWindow(t, domain.NewMemory(), root)
+	window, settingsPath := isolatedWindow(t, domain.NewMemory(), root)
 	session, err := headless.Open(window.Config(), nil, headless.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -246,7 +233,7 @@ func TestSettingsPageNavigationPersistenceAndLayout(t *testing.T) {
 	}
 
 	// Reloading in a new Shell reads persisted settings from disk.
-	reloaded, _ := newIsolatedSettingsWindow(t, domain.NewMemory(), root)
+	reloaded, _ := isolatedWindow(t, domain.NewMemory(), root)
 	if got := reloaded.settingsPage.Settings(); !got.AutoCloseEnabled || got.IdleCloseMinutes != 1 {
 		t.Fatalf("reloaded settings = %+v, want enabled=true minutes=1", got)
 	}
@@ -254,7 +241,7 @@ func TestSettingsPageNavigationPersistenceAndLayout(t *testing.T) {
 
 func TestIdleAutoCloseLifecycleAndActivityResets(t *testing.T) {
 	root := t.TempDir()
-	window, _ := newIsolatedSettingsWindow(t, domain.NewMemory(), root)
+	window, _ := isolatedWindow(t, domain.NewMemory(), root)
 	var sched fakeScheduler
 	closed := 0
 	window.SetIdleLifecycle(sched.after, func() { closed++ })
@@ -361,7 +348,7 @@ func TestIdleAutoCloseDeferredWhileSkillsBusy(t *testing.T) {
 	}
 	defer store.Close()
 
-	window, settingsPath := newIsolatedSettingsWindow(t, store, dir)
+	window, settingsPath := isolatedWindow(t, store, dir)
 	if err := settings.NewStore(settingsPath).Save(settings.Settings{
 		AutoCloseEnabled: true,
 		IdleCloseMinutes: 5,
@@ -369,7 +356,7 @@ func TestIdleAutoCloseDeferredWhileSkillsBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Reload window with auto-close enabled.
-	window, _ = newIsolatedSettingsWindow(t, store, dir)
+	window, _ = isolatedWindow(t, store, dir)
 
 	var sched fakeScheduler
 	closed := 0
@@ -421,14 +408,14 @@ func TestIdleAutoCloseDeferredWhileSkillsBusy(t *testing.T) {
 func TestIdleAutoCloseRespectsAgentsMDCloseRequest(t *testing.T) {
 	t.Run("flushes clean draft before closing", func(t *testing.T) {
 		root := t.TempDir()
-		_, settingsPath := newIsolatedSettingsWindow(t, domain.NewMemory(), root)
+		_, settingsPath := isolatedWindow(t, domain.NewMemory(), root)
 		if err := settings.NewStore(settingsPath).Save(settings.Settings{
 			AutoCloseEnabled: true,
 			IdleCloseMinutes: 5,
 		}); err != nil {
 			t.Fatal(err)
 		}
-		window, _ := newIsolatedSettingsWindow(t, domain.NewMemory(), root)
+		window, _ := isolatedWindow(t, domain.NewMemory(), root)
 		var sched fakeScheduler
 		closed := 0
 		window.SetIdleLifecycle(sched.after, func() { closed++ })
@@ -467,14 +454,14 @@ func TestIdleAutoCloseRespectsAgentsMDCloseRequest(t *testing.T) {
 
 	t.Run("blocks close and focuses AGENTS.md when flush fails", func(t *testing.T) {
 		root := t.TempDir()
-		_, settingsPath := newIsolatedSettingsWindow(t, domain.NewMemory(), root)
+		_, settingsPath := isolatedWindow(t, domain.NewMemory(), root)
 		if err := settings.NewStore(settingsPath).Save(settings.Settings{
 			AutoCloseEnabled: true,
 			IdleCloseMinutes: 5,
 		}); err != nil {
 			t.Fatal(err)
 		}
-		window, _ := newIsolatedSettingsWindow(t, domain.NewMemory(), root)
+		window, _ := isolatedWindow(t, domain.NewMemory(), root)
 		var sched fakeScheduler
 		closed := 0
 		window.SetIdleLifecycle(sched.after, func() { closed++ })

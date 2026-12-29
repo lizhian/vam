@@ -16,10 +16,26 @@ import (
 	"github.com/vivaui/viva/headless"
 
 	"github.com/lizhian/vam/internal/domain"
+	"github.com/lizhian/vam/internal/instructions"
 	"github.com/lizhian/vam/internal/kit"
 	"github.com/lizhian/vam/internal/library"
+	"github.com/lizhian/vam/internal/projects"
+	"github.com/lizhian/vam/internal/settings"
 	"github.com/lizhian/vam/internal/storage"
 )
+
+func isolatedWindow(t testing.TB, store domain.Store, root string) (*Shell, string) {
+	t.Helper()
+	config := projects.Config{
+		Root:   filepath.Join(root, "projects"),
+		Skills: filepath.Join(root, "skills"),
+		Instructions: instructions.Config{
+			Root: filepath.Join(root, "agentsmd"), Target: filepath.Join(root, "AGENTS.md"),
+		},
+	}
+	settingsPath := filepath.Join(root, settings.FileName)
+	return New(store, config, settings.NewStore(settingsPath)), settingsPath
+}
 
 // newWindow builds the window over the placeholder store, driven without a
 // window: the driver runs the real painter and input router.
@@ -31,7 +47,7 @@ func newWindow(t *testing.T) (*Shell, *app.Driver) {
 // newWindowWith builds the window over a store of the test's own.
 func newWindowWith(t *testing.T, store domain.Store) (*Shell, *app.Driver) {
 	t.Helper()
-	window := New(store)
+	window, _ := isolatedWindow(t, store, t.TempDir())
 	var canvas gfx.Canvas
 	driver, err := app.NewDriver(window.Config(), &canvas)
 	if err != nil {
@@ -922,7 +938,7 @@ func TestSkillSwitchesManageLinksWithoutSelectingOrFolding(t *testing.T) {
 // BenchmarkSkillsPaint measures a complete steady-state frame with the tree's
 // switches and the selected document, without opening a native window.
 func BenchmarkSkillsPaint(b *testing.B) {
-	window := New(domain.NewMemory())
+	window, _ := isolatedWindow(b, domain.NewMemory(), b.TempDir())
 	var canvas gfx.Canvas
 	driver, err := app.NewDriver(window.Config(), &canvas)
 	if err != nil {
@@ -1125,7 +1141,7 @@ func TestURLInstallAndRemoveFromDialog(t *testing.T) {
 }
 
 func TestWindowTitleIsVam(t *testing.T) {
-	window := New(domain.NewMemory())
+	window, _ := isolatedWindow(t, domain.NewMemory(), t.TempDir())
 	if got := window.Config().Title; got != "vam" {
 		t.Fatalf("Title = %q, want %q", got, "vam")
 	}
@@ -1564,5 +1580,28 @@ func TestSkillsSourceHeadersStickWhileScrolling(t *testing.T) {
 	}
 	if got := hitBounds(t, driver, "alpha/repo").Y; got != top {
 		t.Fatalf("during filtered scroll, alpha/repo header at %v, want held at %v", got, top)
+	}
+}
+
+func TestWindowFixtureIgnoresDefaultStores(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CODEX_HOME", filepath.Join(home, "codex"))
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, "pi"))
+	// Simulate a real selection that is absent from the fixture's skill library.
+	project := filepath.Join(home, "repo")
+	writeProjectSeed(t, project, "marker", "")
+	config := filepath.Join(home, ".vam", "projects", "projects.json")
+	before := fmt.Sprintf(`{"version":1,"projects":{%q:{"skills":[{"Source":"src","Name":"mine"}]}}}`, project)
+	writeProjectSeed(t, filepath.Dir(config), filepath.Base(config), before)
+	_, driver := newWindow(t)
+	clickLabel(t, driver, "AGENTS.md")
+	after, err := os.ReadFile(config)
+	if err != nil || string(after) != before {
+		t.Fatalf("test window modified default project choices: %q, %v", after, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".agents", "AGENTS.md")); !os.IsNotExist(err) {
+		t.Fatalf("test window claimed the default instruction target: %v", err)
 	}
 }

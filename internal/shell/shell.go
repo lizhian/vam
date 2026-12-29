@@ -4,7 +4,6 @@ package shell
 
 import (
 	"log"
-	"path/filepath"
 	"sync/atomic"
 	"time"
 
@@ -67,9 +66,6 @@ type Shell struct {
 	invalidator app.Invalidator
 }
 
-// New builds the window around the store that holds what it manages.
-func New(store domain.Store) *Shell { return NewWithOptions(store, agentsmd.Options{}) }
-
 // NewStartupError opens a minimal window explaining why startup stopped before
 // any local stores are opened or modified.
 func NewStartupError(err error) *Shell {
@@ -78,42 +74,23 @@ func NewStartupError(err error) *Shell {
 	return s
 }
 
-// NewWithOptions injects instruction storage.
-func NewWithOptions(store domain.Store, options agentsmd.Options) *Shell {
-	config, _ := projects.DefaultConfig(options.Storage)
-	// Injected instruction storage also isolates project state in tests.
-	if options.Storage.Root != "" {
-		config.Root = options.Storage.Root + "-projects"
-		config.LegacySkills = ""
-		config.Codex = ""
-		config.Pi = ""
-	}
-	return NewWithProjectOptions(store, options, config)
-}
-
-func NewWithProjectOptions(store domain.Store, options agentsmd.Options, config projects.Config) *Shell {
+// New shares one instruction library between the editor and project outputs.
+// All storage locations are explicit, including in headless windows.
+func New(store domain.Store, config projects.Config, settingsStore *settings.Store) *Shell {
 	s := &Shell{}
 	root := s.tree.Feature("shell")
 	s.divider = s.tree.ID(root, "divider")
 	s.pageDivider = s.tree.ID(root, "divider-page")
 
 	changed := func() { s.projectsDirty.Store(true); s.invalidator.Invalidate() }
-	options.OnChange = changed
+	options := agentsmd.Options{Storage: config.Instructions, OnChange: changed, Invalidator: &s.invalidator}
 	store = notifyingStore{Store: store, changed: changed}
 	s.projectPage = projectpage.New(&s.tree, s.tree.Sub(root, s.tree.Name("projects")), config, store, &s.invalidator)
-	options.Invalidator = &s.invalidator
 	s.pages = []pages.Page{
 		skills.New(&s.tree, s.tree.Sub(root, s.tree.Name("skills")), store, &s.invalidator),
 		agentsmd.New(&s.tree, s.tree.Sub(root, s.tree.Name("agentsmd")), options),
 		s.projectPage,
 	}
-	var settingsPath string
-	if options.Storage.Root != "" {
-		settingsPath = filepath.Join(options.Storage.Root+"-settings", settings.FileName)
-	} else if path, err := settings.DefaultPath(); err == nil {
-		settingsPath = path
-	}
-	settingsStore := settings.NewStore(settingsPath)
 	loadedSettings, loadErr := settingsStore.Load()
 	if loadErr != nil {
 		log.Printf("加载软件设置失败，使用默认配置: %v", loadErr)

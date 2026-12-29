@@ -308,6 +308,3 @@ func TestMigrateIgnoresCorruptProjectsConfigWhileRewritingGlobalLinks(t *testing
 		t.Fatalf("global link = %q, %v; want %q", got, err, wantTarget)
 	}
 }
-
-
-

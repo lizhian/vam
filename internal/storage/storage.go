@@ -20,31 +20,22 @@ const (
 	LegacyDirName = ".viva-agents-manager"
 )
 
-// Dir returns the application's local data directory (~/.vam).
-func Dir() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, DirName), nil
+// Layout names the paths shared by startup, migration and live stores.
+// Resolving them is pure. Only the application entry point chooses a home.
+type Layout struct {
+	Data, Legacy, Skills, LegacySkills, Enabled, Projects string
 }
 
-// LegacyDir returns the previous application's local data directory (~/.viva-agents-manager).
-func LegacyDir() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
+func Paths(home string) Layout {
+	data := filepath.Join(home, DirName)
+	legacy := filepath.Join(home, LegacyDirName)
+	return Layout{
+		Data: data, Legacy: legacy,
+		Skills:       filepath.Join(data, "skills"),
+		LegacySkills: filepath.Join(legacy, "skills"),
+		Enabled:      filepath.Join(home, ".agents", "skills"),
+		Projects:     filepath.Join(data, "projects"),
 	}
-	return filepath.Join(home, LegacyDirName), nil
-}
-
-// MigrateDefault migrates the user's home data directory if needed.
-func MigrateDefault() error {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	return Migrate(home)
 }
 
 type projectsSnapshot struct {
@@ -54,9 +45,8 @@ type projectsSnapshot struct {
 // Migrate moves ~/.viva-agents-manager to ~/.vam and atomically rewrites
 // managed symlinks pointing to the legacy skills root.
 func Migrate(home string) error {
-	home = filepath.Clean(home)
-	oldDir := filepath.Join(home, LegacyDirName)
-	newDir := filepath.Join(home, DirName)
+	paths := Paths(home)
+	oldDir, newDir := paths.Legacy, paths.Data
 
 	oldInfo, oldErr := os.Lstat(oldDir)
 	if oldErr != nil && !errors.Is(oldErr, os.ErrNotExist) {
@@ -85,20 +75,19 @@ func Migrate(home string) error {
 		return nil
 	}
 
-	oldSkillsRoot := filepath.Join(oldDir, "skills")
-	newSkillsRoot := filepath.Join(newDir, "skills")
+	oldSkillsRoot, newSkillsRoot := paths.LegacySkills, paths.Skills
 	var failures []error
-	if err := RewriteManagedLinks(filepath.Join(home, ".agents", "skills"), oldSkillsRoot, newSkillsRoot); err != nil {
+	if err := RewriteManagedLinks(paths.Enabled, oldSkillsRoot, newSkillsRoot); err != nil {
 		failures = append(failures, err)
 	}
-	if err := rewriteProjectLinks(newDir, oldSkillsRoot, newSkillsRoot); err != nil {
+	if err := rewriteProjectLinks(paths.Projects, oldSkillsRoot, newSkillsRoot); err != nil {
 		failures = append(failures, err)
 	}
 	return errors.Join(failures...)
 }
 
-func rewriteProjectLinks(dataDir, oldSkillsRoot, newSkillsRoot string) error {
-	data, err := os.ReadFile(filepath.Join(dataDir, "projects", "projects.json"))
+func rewriteProjectLinks(projectDir, oldSkillsRoot, newSkillsRoot string) error {
+	data, err := os.ReadFile(filepath.Join(projectDir, "projects.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}

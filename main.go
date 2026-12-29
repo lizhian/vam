@@ -2,17 +2,23 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	_ "embed"
 	"image"
 	"image/draw"
 	"image/png"
 	"log"
+	"os"
+	"path/filepath"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 
 	"github.com/lizhian/vam/internal/domain"
+	"github.com/lizhian/vam/internal/instructions"
 	"github.com/lizhian/vam/internal/library"
+	"github.com/lizhian/vam/internal/projects"
+	"github.com/lizhian/vam/internal/settings"
 	"github.com/lizhian/vam/internal/shell"
 	"github.com/lizhian/vam/internal/skillinstall"
 	"github.com/lizhian/vam/internal/storage"
@@ -22,12 +28,16 @@ import (
 var appIconPNG []byte
 
 func main() {
+	home, err := os.UserHomeDir()
+	if err == nil {
+		err = storage.Migrate(home)
+	}
 	var window *shell.Shell
-	if err := storage.MigrateDefault(); err != nil {
+	if err != nil {
 		log.Printf("迁移数据目录失败: %v", err)
 		window = shell.NewStartupError(err)
 	} else {
-		window = shell.New(openStore())
+		window = openWindow(home)
 	}
 	config := window.Config()
 	icon, err := loadAppIcon()
@@ -49,11 +59,32 @@ func main() {
 	}
 }
 
-// openStore opens the skill library under the application's own folder. Failing
-// to read a folder is not a reason to refuse to open the window, so the in-memory
-// store stands in and the reason goes to the log.
-func openStore() domain.Store {
-	store, err := library.Open(skillinstall.Npx{})
+// openWindow wires the stores only after the data directory migration succeeded.
+func openWindow(home string) *shell.Shell {
+	paths := storage.Paths(home)
+	store := openStore(library.Config{
+		Root:       paths.Skills,
+		EnabledDir: paths.Enabled,
+		Tmp:        filepath.Join(paths.Data, ".tmp"),
+		DBPath:     filepath.Join(paths.Data, "sqlite.db"),
+		Installer:  skillinstall.Npx{},
+	})
+	config := projects.Config{
+		Root:         paths.Projects,
+		Skills:       paths.Skills,
+		LegacySkills: paths.LegacySkills,
+		Codex:        cmp.Or(os.Getenv("CODEX_HOME"), filepath.Join(home, ".codex")),
+		Pi:           cmp.Or(os.Getenv("PI_CODING_AGENT_DIR"), filepath.Join(home, ".pi", "agent")),
+		Instructions: instructions.Config{
+			Root:   filepath.Join(paths.Data, "agentsmd"),
+			Target: filepath.Join(home, ".agents", "AGENTS.md"),
+		},
+	}
+	return shell.New(store, config, settings.NewStore(filepath.Join(paths.Data, settings.FileName)))
+}
+
+func openStore(config library.Config) domain.Store {
+	store, err := library.New(config)
 	if err != nil {
 		log.Printf("打开技能库失败，改用内存存储: %v", err)
 		return domain.NewMemory()

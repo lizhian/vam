@@ -16,7 +16,6 @@ import (
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 
 	"github.com/lizhian/vam/internal/domain"
-	"github.com/lizhian/vam/internal/storage"
 )
 
 // Config is where a library keeps its files, and who fetches repositories.
@@ -41,30 +40,6 @@ type Library struct {
 	db *sql.DB
 	// mu serializes installs, updates and link changes.
 	mu sync.Mutex
-}
-
-// Dir is where the application keeps everything on this machine.
-func Dir() (string, error) {
-	return storage.Dir()
-}
-
-// Open prepares the library under the application's own folder.
-func Open(installer domain.Installer) (*Library, error) {
-	dir, err := Dir()
-	if err != nil {
-		return nil, err
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, err
-	}
-	return New(Config{
-		Root:       filepath.Join(dir, "skills"),
-		EnabledDir: filepath.Join(home, ".agents", "skills"),
-		Tmp:        filepath.Join(dir, ".tmp"),
-		DBPath:     filepath.Join(dir, "sqlite.db"),
-		Installer:  installer,
-	})
 }
 
 // New prepares a library at the given places: it makes the folders, clears what

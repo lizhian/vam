@@ -104,17 +104,8 @@ func (p *Page) ensure() {
 		return
 	}
 	p.opened = true
-	config := p.opts.Storage
-	if config.Root == "" {
-		var err error
-		config, err = instructions.DefaultConfig()
-		if err != nil {
-			p.loadErr = err.Error()
-			return
-		}
-	}
 	var err error
-	p.store, err = instructions.Open(config)
+	p.store, err = instructions.Open(p.opts.Storage)
 	if err != nil {
 		p.loadErr = err.Error()
 		return

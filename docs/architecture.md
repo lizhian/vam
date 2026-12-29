@@ -7,22 +7,21 @@
 箭头表示源码依赖。省略标准库与第三方包。完整的当前边可用 `go list -f '{{.ImportPath}} {{join .Imports " "}}' ./...` 复核。
 
 ```text
-main → storage, library, skillinstall, domain, shell
+main → storage, library, skillinstall, domain, instructions, projects, settings, shell
 shell → pages, pages/{skills,agentsmd,projects,settings}, kit, domain, projects, settings
 pages/skills    → pages, kit, icons, domain
 pages/agentsmd  → pages, kit, instructions
 pages/projects  → pages, kit, icons, projects, instructions, domain
 pages/settings  → pages, kit, settings
 pages → kit → icons, version
-projects → instructions, domain, storage
-library → domain, storage
+projects → instructions, domain
+library → domain
 skillinstall → domain
-instructions, settings → storage
 ```
 
 | 修改对象 | 权威位置及接口 | 派生数据与约束 |
 |---|---|---|
-| 启动、关窗与空闲退出 | `main` 先迁移，`shell.Shell` 组装页面和 Viva 事件，持有主题、导航和单次定时器 | 迁移冲突只显示错误。输入重置倒计时，忙碌时等待，草稿保存或冲突需要用户处理时不能静默退出 |
+| 启动、关窗与空闲退出 | `main` 解析 home、执行迁移并注入具体路径，`shell.Shell` 组装页面和 Viva 事件，持有主题、导航和单次定时器 | 迁移冲突只显示错误。输入重置倒计时，忙碌时等待，草稿保存或冲突需要用户处理时不能静默退出 |
 | 技能来源与技能文档 | `domain` 的来源归一化、安全名、文档解析和链接重写 | 区分安装地址、判重身份、磁盘名与显示名。网址保留原地址和历史完整哈希目录。见 ADR 0005、0008、0009 |
 | 安装与更新 | `library.Library` 管理目录和切换时序，`domain.Installer` 由 `skillinstall.Npx` 实现 | 只信任临时目录内的准备结果。来源级发布，更新失败须保留原内容，批量允许部分成功 |
 | 已安装、启用、过期 | `~/.vam/skills` 为已安装内容，`.source.json` 保存网址，实际受管软链表达启用，SQLite 的 `expired_skills` 保存手动过期 | `skill_sources`、`skills` 可重建。过期元数据不可读时不得新增启用。见 ADR 0001、0003、0006 |

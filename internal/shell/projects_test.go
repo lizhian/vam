@@ -10,7 +10,6 @@ import (
 	"github.com/lizhian/vam/internal/domain"
 	"github.com/lizhian/vam/internal/instructions"
 	"github.com/lizhian/vam/internal/library"
-	"github.com/lizhian/vam/internal/pages/agentsmd"
 	"github.com/lizhian/vam/internal/projects"
 	"github.com/lizhian/vam/internal/skillinstall"
 	"github.com/vivaui/viva/gfx"
@@ -80,7 +79,7 @@ func TestProjectsShowsGlobalDisabledAndHidesExpired(t *testing.T) {
 	store.SetExpired("开发", "tdd", true)
 	shared := instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "global", "AGENTS.md")}
 	cfg.Instructions = shared
-	window := NewWithProjectOptions(store, agentsmd.Options{Storage: shared}, cfg)
+	window := New(store, cfg, nil)
 	session, err := headless.Open(window.Config(), nil, headless.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +135,7 @@ func TestProjectsNavigationAndExplicitTakeover(t *testing.T) {
 	cfg := projects.Config{Root: filepath.Join(root, "data"), Pi: filepath.Join(root, "pi"), Instructions: shared}
 	seedPiSession(t, cfg.Pi, "one", project)
 
-	window := NewWithProjectOptions(domain.NewMemory(), agentsmd.Options{Storage: shared}, cfg)
+	window := New(domain.NewMemory(), cfg, nil)
 	session, err := headless.Open(window.Config(), nil, headless.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -222,7 +221,7 @@ func TestProjectsLeftListFilterSearchAndSort(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	window := NewWithProjectOptions(domain.NewMemory(), agentsmd.Options{Storage: shared}, cfg)
+	window := New(domain.NewMemory(), cfg, nil)
 	session, err := headless.Open(window.Config(), nil, headless.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -307,7 +306,7 @@ func TestProjectsSkillsGroupingFilterAndPreview(t *testing.T) {
 	cfg := projects.Config{Root: filepath.Join(root, "data"), Skills: skillsDir, Pi: filepath.Join(root, "pi"), Instructions: shared}
 	seedPiSession(t, cfg.Pi, "one", project)
 
-	window := NewWithProjectOptions(store, agentsmd.Options{Storage: shared}, cfg)
+	window := New(store, cfg, nil)
 	session, err := headless.Open(window.Config(), nil, headless.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -413,7 +412,7 @@ func TestProjectsInstructionsStatusRetainedAndLayout(t *testing.T) {
 	// Simulate external modification after takeover.
 	writeProjectSeed(t, project, "AGENTS.md", "# Edited Externally\n")
 
-	window := NewWithProjectOptions(domain.NewMemory(), agentsmd.Options{Storage: shared}, cfg)
+	window := New(domain.NewMemory(), cfg, nil)
 	session, err := headless.Open(window.Config(), nil, headless.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -529,7 +528,7 @@ func TestProjectsWorktreeTreeGroupingAndLayout(t *testing.T) {
 	setPiSessionTime(t, cfg.Pi, "wt-1", t2)
 	setPiSessionTime(t, cfg.Pi, "wt-2", t1)
 
-	window := NewWithProjectOptions(store, agentsmd.Options{Storage: shared}, cfg)
+	window := New(store, cfg, nil)
 	session, err := headless.Open(window.Config(), nil, headless.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -716,7 +715,7 @@ func TestProjectsSettingsAndTempConversationDirGrouping(t *testing.T) {
 	setPiSessionTime(t, cfg.Pi, "chat-a", t3)
 	setPiSessionTime(t, cfg.Pi, "chat-b", t1)
 
-	window := NewWithProjectOptions(store, agentsmd.Options{Storage: shared}, cfg)
+	window := New(store, cfg, nil)
 	session, err := headless.Open(window.Config(), nil, headless.Options{})
 	if err != nil {
 		t.Fatal(err)
