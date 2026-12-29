@@ -60,7 +60,6 @@ type Page struct {
 	results                          map[string]model.SyncResult
 
 	nodes                 []projectNode
-	visibleNodes          []projectNodeVisibility
 	totalProjectCount     int
 	visibleProjectCount   int
 	projectCountLabel     string
@@ -239,16 +238,15 @@ func (p *Page) findProjectItem(path string) (projectItem, bool) {
 }
 
 func (p *Page) firstVisibleProject() projectItem {
-	for i, node := range p.nodes {
-		vis := p.visibleNodes[i]
-		if !vis.show {
+	for _, node := range p.nodes {
+		if !node.show {
 			continue
 		}
-		if vis.parentMatch {
+		if node.parentMatch {
 			return node.projectItem
 		}
-		for j, child := range node.Children {
-			if vis.children[j] {
+		for _, child := range node.Children {
+			if child.show {
 				return child
 			}
 		}
@@ -262,11 +260,9 @@ func (p *Page) refreshSummaries() {
 	}
 	for i := range p.nodes {
 		p.nodes[i].Summary = p.manager.Summary(p.nodes[i].Path)
-		p.nodes[i].Badge = projectBadge(p.nodes[i].Summary)
 		for j := range p.nodes[i].Children {
 			c := &p.nodes[i].Children[j]
 			c.Summary = p.manager.Summary(c.Path)
-			c.Badge = projectBadge(c.Summary)
 		}
 	}
 	refreshProjectTreeFlags(p.nodes)
@@ -330,16 +326,12 @@ func (p *Page) filterProjects() {
 }
 
 func (p *Page) recomputeVisibleProjects() {
-	if cap(p.visibleNodes) < len(p.nodes) {
-		p.visibleNodes = make([]projectNodeVisibility, len(p.nodes))
-	} else {
-		p.visibleNodes = p.visibleNodes[:len(p.nodes)]
-	}
 	visible := 0
-	for i, node := range p.nodes {
-		computeNodeVisibility(node, p.projectFilter, p.projectSearch.Query(), &p.visibleNodes[i])
-		if p.visibleNodes[i].show {
-			visible += 1 + p.visibleNodes[i].visibleChildren
+	for i := range p.nodes {
+		node := &p.nodes[i]
+		node.filter(p.projectFilter, p.projectSearch.Query())
+		if node.show {
+			visible += 1 + node.visibleChildren
 		}
 	}
 	p.visibleProjectCount = visible
@@ -350,16 +342,12 @@ func (p *Page) recomputeVisibleProjects() {
 	}
 }
 
-func (p *Page) inProjectFilterMode() bool {
-	return p.projectSearch.Query() != "" || p.projectFilter == projectFilterConfigured
-}
-
-func (p *Page) isProjectNodeOpen(node projectNode, vis projectNodeVisibility) bool {
-	if p.inProjectFilterMode() {
+func (p *Page) isProjectNodeOpen(node projectNode) bool {
+	if p.projectFilter.expandMatches(p.projectSearch.Query()) {
 		if open, ok := p.projectFilterExpanded[node.Path]; ok {
 			return open
 		}
-		if vis.childMatched {
+		if node.childMatched {
 			return true
 		}
 	}
@@ -370,7 +358,7 @@ func (p *Page) isProjectNodeOpen(node projectNode, vis projectNodeVisibility) bo
 }
 
 func (p *Page) toggleProjectNode(path string, open bool) {
-	if p.inProjectFilterMode() {
+	if p.projectFilter.expandMatches(p.projectSearch.Query()) {
 		if p.projectFilterExpanded == nil {
 			p.projectFilterExpanded = map[string]bool{}
 		}
@@ -418,16 +406,15 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 			}
 		})
 		ui.Scroll(f.Key("projects-list")).Grow(1).FillWidth().PadSides(2, 8, 12, 8).Gap(2).Children(func() {
-			for i, node := range p.nodes {
-				vis := p.visibleNodes[i]
-				if !vis.show {
+			for _, node := range p.nodes {
+				if !node.show {
 					continue
 				}
-				if vis.visibleChildren == 0 {
+				if node.visibleChildren == 0 {
 					p.drawProjectCard(f.Key(node.Path), theme, node.projectItem, "", false, false)
 					continue
 				}
-				open := p.isProjectNodeOpen(node, vis)
+				open := p.isProjectNodeOpen(node)
 				marker := "▶"
 				toggleLabel := node.ExpandLabel
 				if open {
@@ -448,13 +435,13 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 					}).Clicked() {
 						p.toggleProjectNode(node.Path, open)
 					}
-					p.drawProjectCard(f, theme, node.projectItem, vis.childCountLabel, true, false)
+					p.drawProjectCard(f, theme, node.projectItem, node.childCountLabel, true, false)
 				})
 				if !open {
 					continue
 				}
-				for j, child := range node.Children {
-					if !vis.children[j] {
+				for _, child := range node.Children {
+					if !child.show {
 						continue
 					}
 					ui.Row(f.Key(child.Path)).FillWidth().PadSides(0, 0, 0, 20).Children(func() {
@@ -507,8 +494,8 @@ func (p *Page) drawProjectCard(f ui.C, theme gfx.Theme, item projectItem, countL
 			if countLabel != "" {
 				ui.Text(f, countLabel).FontSize(10).Muted().Shrink(0)
 			}
-			if item.Badge != "" {
-				ui.Text(f, item.Badge).FontSize(10).Color(theme.Success).Shrink(0)
+			if item.Summary.Configured() {
+				ui.Text(f, "已配置").FontSize(10).Color(theme.Success).Shrink(0)
 			}
 		})
 		ui.Row(f).FillWidth().Items(ui.Center).Gap(6).Children(func() {

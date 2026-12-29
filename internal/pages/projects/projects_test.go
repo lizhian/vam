@@ -75,10 +75,10 @@ func TestBuildSortAndFilterProjects(t *testing.T) {
 	}
 
 	var common []string
-	var vis projectNodeVisibility
+
 	for _, node := range nodes {
-		computeNodeVisibility(node, projectFilterCommon, "", &vis)
-		if vis.show {
+		node.filter(projectFilterCommon, "")
+		if node.show {
 			common = append(common, node.Path)
 		}
 	}
@@ -88,8 +88,8 @@ func TestBuildSortAndFilterProjects(t *testing.T) {
 
 	var configured []string
 	for _, node := range nodes {
-		computeNodeVisibility(node, projectFilterConfigured, "", &vis)
-		if vis.show {
+		node.filter(projectFilterConfigured, "")
+		if node.show {
 			configured = append(configured, node.Path)
 		}
 	}
@@ -99,8 +99,8 @@ func TestBuildSortAndFilterProjects(t *testing.T) {
 
 	var searched []string
 	for _, node := range nodes {
-		computeNodeVisibility(node, projectFilterCommon, "s1", &vis)
-		if vis.show {
+		node.filter(projectFilterCommon, "s1")
+		if node.show {
 			searched = append(searched, node.Path)
 		}
 	}
@@ -155,8 +155,8 @@ func TestWorktreeTreeGroupingVisibilitySortingAndCount(t *testing.T) {
 	}
 
 	zetaNode := nodes[0]
-	if !zetaNode.HasConfiguredChild || !zetaNode.SubtreeLastActive.Equal(t3) || zetaNode.Badge != "" {
-		t.Fatalf("unexpected zeta flags/badge: %+v", zetaNode)
+	if !zetaNode.HasConfiguredChild || !zetaNode.SubtreeLastActive.Equal(t3) || zetaNode.Summary.Configured() {
+		t.Fatalf("unexpected zeta configuration: %+v", zetaNode)
 	}
 	if len(zetaNode.Children) != 2 {
 		t.Fatalf("len(zeta.Children) = %d, want 2", len(zetaNode.Children))
@@ -170,20 +170,20 @@ func TestWorktreeTreeGroupingVisibilitySortingAndCount(t *testing.T) {
 	}
 
 	// 常用 keeps non-low-priority zeta and its hidden-dir worktrees, while hiding scratch.
-	var vis projectNodeVisibility
+
 	commonVisibleTotal := 0
 	for _, node := range nodes {
-		computeNodeVisibility(node, projectFilterCommon, "", &vis)
-		if node.Path == scratch && vis.show {
+		node.filter(projectFilterCommon, "")
+		if node.Path == scratch && node.show {
 			t.Fatal("scratch should stay hidden in 常用")
 		}
 		if node.Path == zeta {
-			if !vis.show || vis.visibleChildren != 2 || vis.childCountLabel != "2" {
-				t.Fatalf("zeta common visibility = %+v", vis)
+			if !node.show || node.visibleChildren != 2 || node.childCountLabel != "2" {
+				t.Fatalf("zeta common visibility = %+v", node)
 			}
 		}
-		if vis.show {
-			commonVisibleTotal += 1 + vis.visibleChildren
+		if node.show {
+			commonVisibleTotal += 1 + node.visibleChildren
 		}
 	}
 	if commonVisibleTotal != 5 {
@@ -191,51 +191,43 @@ func TestWorktreeTreeGroupingVisibilitySortingAndCount(t *testing.T) {
 	}
 
 	// 已配置 retains unconfigured parent zeta with only configured child wtZetaBranch (index 1).
-	computeNodeVisibility(zetaNode, projectFilterConfigured, "", &vis)
-	if !vis.show || vis.parentMatch || !vis.childMatched || vis.visibleChildren != 1 || vis.childCountLabel != "1" {
-		t.Fatalf("zeta configured visibility = %+v", vis)
+	zetaNode.filter(projectFilterConfigured, "")
+	if !zetaNode.show || zetaNode.parentMatch || !zetaNode.childMatched || zetaNode.visibleChildren != 1 || zetaNode.childCountLabel != "1" {
+		t.Fatalf("zeta configured visibility = %+v", zetaNode)
 	}
-	if vis.children[0] || !vis.children[1] {
-		t.Fatalf("zeta configured children = %v, want [false true]", vis.children)
+	if zetaNode.Children[0].show || !zetaNode.Children[1].show {
+		t.Fatalf("zeta configured children = %v, want [false true]", zetaNode.Children)
 	}
 
 	// Search matching parent shows parent + all children; childMatched stays false if children don't match.
-	computeNodeVisibility(zetaNode, projectFilterCommon, "documents/zeta", &vis)
-	if !vis.show || !vis.parentMatch || vis.childMatched || vis.visibleChildren != 2 {
-		t.Fatalf("parent search visibility = %+v", vis)
+	zetaNode.filter(projectFilterCommon, "documents/zeta")
+	if !zetaNode.show || !zetaNode.parentMatch || zetaNode.childMatched || zetaNode.visibleChildren != 2 {
+		t.Fatalf("parent search visibility = %+v", zetaNode)
 	}
 
 	// Search matching only child (by branch or dir basename) shows parent context and only matching child.
 	for _, q := range []string{"feat/tree-ui", "hash-1"} {
-		computeNodeVisibility(zetaNode, projectFilterCommon, q, &vis)
-		if !vis.show || vis.parentMatch || !vis.childMatched || vis.visibleChildren != 1 || vis.children[0] || !vis.children[1] {
-			t.Fatalf("child search %q visibility = %+v", q, vis)
+		zetaNode.filter(projectFilterCommon, q)
+		if !zetaNode.show || zetaNode.parentMatch || !zetaNode.childMatched || zetaNode.visibleChildren != 1 || zetaNode.Children[0].show || !zetaNode.Children[1].show {
+			t.Fatalf("child search %q visibility = %+v", q, zetaNode)
 		}
 	}
 
 	// Expansion state defaults and filter override behavior.
-	p := &Page{
-		nodes: nodes,
-		visibleNodes: func() []projectNodeVisibility {
-			out := make([]projectNodeVisibility, len(nodes))
-			for i, n := range nodes {
-				computeNodeVisibility(n, projectFilterCommon, "", &out[i])
-			}
-			return out
-		}(),
-	}
-	if !p.isProjectNodeOpen(zetaNode, p.visibleNodes[0]) {
+	p := &Page{}
+	zetaNode.filter(projectFilterCommon, "")
+	if !p.isProjectNodeOpen(zetaNode) {
 		t.Fatal("parent with configured child should default open")
 	}
 	unconfiguredParent := zetaNode
 	unconfiguredParent.HasConfiguredChild = false
-	if p.isProjectNodeOpen(unconfiguredParent, p.visibleNodes[0]) {
+	if p.isProjectNodeOpen(unconfiguredParent) {
 		t.Fatal("parent without configured child should default collapsed")
 	}
-	computeNodeVisibility(unconfiguredParent, projectFilterCommon, "feat/tree-ui", &vis)
+	unconfiguredParent.filter(projectFilterCommon, "feat/tree-ui")
 	p.projectSearch.Field.SetText("feat/tree-ui")
 	p.projectSearch.Update()
-	if !p.isProjectNodeOpen(unconfiguredParent, vis) {
+	if !p.isProjectNodeOpen(unconfiguredParent) {
 		t.Fatal("child-matched search should auto-expand collapsed parent")
 	}
 }
@@ -381,43 +373,75 @@ func TestTempConversationDirTreeGroupingSortingAndVisibility(t *testing.T) {
 		t.Fatalf("child[1] = %+v", groupNode.Children[1])
 	}
 
-	var vis projectNodeVisibility
 	// 常用 keeps dotTemp and its children even under dot-dir ~/.t3.
-	computeNodeVisibility(groupNode, projectFilterCommon, "", &vis)
-	if !vis.show || vis.visibleChildren != 2 || vis.childCountLabel != "2" {
-		t.Fatalf("common visibility = %+v", vis)
+	groupNode.filter(projectFilterCommon, "")
+	if !groupNode.show || groupNode.visibleChildren != 2 || groupNode.childCountLabel != "2" {
+		t.Fatalf("common visibility = %+v", groupNode)
 	}
 
 	// Default expansion: collapsed when unconfigured, open when child configured or matched in search.
-	p := &Page{nodes: nodes, visibleNodes: []projectNodeVisibility{vis, {}, {}}}
-	if !p.isProjectNodeOpen(groupNode, vis) {
+	p := &Page{}
+	if !p.isProjectNodeOpen(groupNode) {
 		t.Fatal("group with configured child should default open")
 	}
 	unconfigured := groupNode
 	unconfigured.HasConfiguredChild = false
-	if p.isProjectNodeOpen(unconfigured, vis) {
+	if p.isProjectNodeOpen(unconfigured) {
 		t.Fatal("unconfigured group should default collapsed")
 	}
 
 	// Search by group name shows parent + all children.
-	computeNodeVisibility(unconfigured, projectFilterCommon, "codex临时", &vis)
-	if !vis.show || !vis.parentMatch || vis.visibleChildren != 2 {
-		t.Fatalf("group name search visibility = %+v", vis)
+	unconfigured.filter(projectFilterCommon, "codex临时")
+	if !unconfigured.show || !unconfigured.parentMatch || unconfigured.visibleChildren != 2 {
+		t.Fatalf("group name search visibility = %+v", unconfigured)
 	}
 	// Search by child relative path auto-expands collapsed parent and narrows to matching child.
-	computeNodeVisibility(unconfigured, projectFilterCommon, "sub/chat-b", &vis)
+	unconfigured.filter(projectFilterCommon, "sub/chat-b")
 	p.projectSearch.Field.SetText("sub/chat-b")
 	p.projectSearch.Update()
-	if !vis.show || vis.parentMatch || !vis.childMatched || vis.visibleChildren != 1 || !vis.children[0] || vis.children[1] {
-		t.Fatalf("child rel search visibility = %+v", vis)
+	if !unconfigured.show || unconfigured.parentMatch || !unconfigured.childMatched || unconfigured.visibleChildren != 1 || !unconfigured.Children[0].show || unconfigured.Children[1].show {
+		t.Fatalf("child rel search visibility = %+v", unconfigured)
 	}
-	if !p.isProjectNodeOpen(unconfigured, vis) {
+	if !p.isProjectNodeOpen(unconfigured) {
 		t.Fatal("child-matched search should auto-expand group")
 	}
 
 	// 已配置 filter retains parent context and only configured childA (index 1).
-	computeNodeVisibility(groupNode, projectFilterConfigured, "", &vis)
-	if !vis.show || vis.parentMatch || !vis.childMatched || vis.visibleChildren != 1 || vis.children[0] || !vis.children[1] {
-		t.Fatalf("configured filter visibility = %+v", vis)
+	groupNode.filter(projectFilterConfigured, "")
+	if !groupNode.show || groupNode.parentMatch || !groupNode.childMatched || groupNode.visibleChildren != 1 || groupNode.Children[0].show || !groupNode.Children[1].show {
+		t.Fatalf("configured filter visibility = %+v", groupNode)
+	}
+}
+
+func TestLowPriorityProjectFiltersDoNotInheritSiblingMatches(t *testing.T) {
+	node := projectNode{projectItem: projectItem{LowPriority: true, SearchBlob: "parent"},
+		Children: []projectItem{
+			{LowPriority: true, SearchBlob: "child"},
+			{LowPriority: true, SearchBlob: "configured", Summary: model.ProjectSummary{Skills: 1}},
+			{SearchBlob: "ordinary"},
+		},
+	}
+
+	for _, tc := range []struct {
+		filter         projectFilter
+		query          string
+		parent, expand bool
+		children       [3]bool
+	}{
+		{projectFilterCommon, "", false, false, [3]bool{false, true, true}},
+		{projectFilterConfigured, "", false, true, [3]bool{false, true, false}},
+		{projectFilterAll, "", true, false, [3]bool{true, true, true}},
+		{projectFilterConfigured, "parent", true, false, [3]bool{true, true, true}},
+		{projectFilterCommon, "child", false, true, [3]bool{true, false, false}},
+		{projectFilterCommon, "missing", false, false, [3]bool{}},
+	} {
+		node.filter(tc.filter, tc.query)
+		visible := [3]bool{node.Children[0].show, node.Children[1].show, node.Children[2].show}
+		if visible != tc.children || node.parentMatch != tc.parent || node.childMatched != tc.expand || node.show != (tc.parent || visible != [3]bool{}) {
+			t.Errorf("filter %d query %q: %+v", tc.filter, tc.query, node)
+		}
+		if !node.show && (node.childCountLabel != "" || node.visibleChildren != 0) {
+			t.Error("stale count")
+		}
 	}
 }
