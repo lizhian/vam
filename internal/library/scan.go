@@ -15,9 +15,8 @@ import (
 // source in a batch may be replaced while an earlier one is downloading.
 type installedSource struct {
 	domain.Source
-	dir         os.FileInfo
-	currentName bool
-	readErr     error
+	dir     os.FileInfo
+	readErr error
 }
 
 func (l *Library) scan() domain.Catalog {
@@ -92,7 +91,7 @@ func (l *Library) installed(name, swapAddress string) (installedSource, error) {
 		source := l.readSource(name, swapAddress)
 		// A displayable document does not authorize changes under a name
 		// that may be different on the next startup.
-		if !source.currentName {
+		if source.Unconfirmed {
 			return installedSource{}, source.readErr
 		}
 		if len(source.Skills) == 0 && source.readErr == nil {
@@ -121,7 +120,9 @@ func (l *Library) readSource(name, swapAddress string) installedSource {
 	source.InstalledAt = info.ModTime()
 	var scanErr, addressErr error
 	source.Skills, scanErr = scanSkills(path, storage.CheckSkillDocument)
-	source.Repo, source.currentName, addressErr = l.links.CurrentSourceAddress(name, source.Skills, swapAddress)
+	var current bool
+	source.Repo, current, addressErr = l.links.CurrentSourceAddress(name, source.Skills, swapAddress)
+	source.Unconfirmed = !current
 	source.readErr = errors.Join(addressErr, scanErr)
 	return source
 }

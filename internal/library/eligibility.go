@@ -15,7 +15,7 @@ func (l *Library) CanEnable(source, skill string) error {
 	// A project may be acting on a stale or partially readable catalog.
 	if storage.HasLegacySpelling(source) {
 		item, err := l.installed(source, "")
-		if !item.currentName {
+		if len(item.Skills) == 0 {
 			return err
 		}
 	}

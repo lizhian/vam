@@ -9,6 +9,9 @@ import (
 
 func (l *Library) readEnabled(sources []domain.Source) {
 	for _, source := range sources {
+		if source.Unconfirmed {
+			continue
+		}
 		for i := range source.Skills {
 			skill := &source.Skills[i]
 			skill.Enabled = !skill.Expired && l.links.Enabled(source.Name, skill.Name)

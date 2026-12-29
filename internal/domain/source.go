@@ -37,6 +37,9 @@ type Source struct {
 	Repo        string
 	InstalledAt time.Time
 	Skills      []Skill
+	// Unconfirmed sources can be read, but their directory names are
+	// unsafe as activation, expiration or project selection keys.
+	Unconfirmed bool
 }
 
 // NewRemoteSource compares normalized identities, including legacy URL

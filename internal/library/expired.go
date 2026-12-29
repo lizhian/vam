@@ -22,6 +22,9 @@ func (l *Library) expired(source, skill string) (bool, error) {
 // readExpiration is only used when the derived index cannot be joined.
 func (l *Library) readExpiration(sources []domain.Source) error {
 	for _, source := range sources {
+		if source.Unconfirmed {
+			continue
+		}
 		for i := range source.Skills {
 			skill := &source.Skills[i]
 			expired, err := l.expired(source.Name, skill.Name)

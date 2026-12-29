@@ -129,6 +129,9 @@ func (m *Manager) View(path string) (View, error) {
 		}
 	}
 	for _, source := range m.catalog().Sources {
+		if source.Unconfirmed {
+			continue
+		}
 		label := source.Label()
 		for _, s := range source.Skills {
 			if s.Expired {
@@ -149,8 +152,9 @@ func (m *Manager) View(path string) (View, error) {
 // A missing entry is evidence of removal only in a complete catalog. Sample
 // data in a fallback catalog cannot authorize filesystem changes at all.
 type skillIndex struct {
-	byRef map[domain.SkillRef]domain.Skill
-	err   error
+	unconfirmed map[string]bool
+	byRef       map[domain.SkillRef]domain.Skill
+	err         error
 }
 
 func (m *Manager) skillIndex() skillIndex {
@@ -161,6 +165,13 @@ func (m *Manager) skillIndex() skillIndex {
 	}
 	index.byRef = make(map[domain.SkillRef]domain.Skill)
 	for _, source := range catalog.Sources {
+		if source.Unconfirmed {
+			if index.unconfirmed == nil {
+				index.unconfirmed = make(map[string]bool)
+			}
+			index.unconfirmed[source.Name] = true
+			continue
+		}
 		for _, skill := range source.Skills {
 			index.byRef[domain.SkillRef{Source: source.Name, Name: skill.Name}] = skill
 		}
@@ -287,7 +298,7 @@ func (m *Manager) syncSkills(path string, index skillIndex) error {
 		}
 		seen[ref] = true
 		skill, found := index.byRef[ref]
-		if selected[ref] && !found {
+		if index.unconfirmed[ref.Source] || (selected[ref] && !found) {
 			if slices.Contains(s.Managed, ref) {
 				managed = append(managed, ref)
 			}

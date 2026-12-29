@@ -922,3 +922,60 @@ func TestUnavailableSkillCatalogDoesNotRevokeSelections(t *testing.T) {
 		})
 	}
 }
+
+func TestUnconfirmedSourceCannotChangeProjectState(t *testing.T) {
+	for _, selected := range []bool{true, false} {
+		t.Run(fmt.Sprintf("selected=%v", selected), func(t *testing.T) {
+			home := t.TempDir()
+			cfg := projects.Config{Root: filepath.Join(home, "projects"), Skills: filepath.Join(home, "skills")}
+			project := filepath.Join(home, "repo")
+			const name = "a__@__b"
+			dir := filepath.Join(cfg.Skills, name)
+			put(t, filepath.Join(dir, ".source.json"), `{"previousName":"a__@__b"}`)
+			target := filepath.Join(dir, "review")
+			put(t, filepath.Join(target, "SKILL.md"), "mine")
+			if err := os.MkdirAll(filepath.Join(dir, "broken", "SKILL.md"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(project, ".agents", "skills", "vam@"+name+"@review")
+			if err := os.MkdirAll(filepath.Dir(link), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			ref := `[{"Source":"a__@__b","Name":"review"}]`
+			choices := "[]"
+			if selected {
+				choices = ref
+			}
+			file := filepath.Join(cfg.Root, "projects.json")
+			original := fmt.Sprintf(`{"version":1,"projects":{%q:{"skills":%s,"managed":%s}}}`, project, choices, ref)
+			put(t, file, original)
+			l, err := library.New(library.Config{Root: cfg.Skills, Tmp: filepath.Join(home, "tmp"), DBPath: filepath.Join(home, "db"), Installer: skillinstall.Npx{}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			if got := l.Catalog(); got.Err == nil || len(got.Sources) != 1 || !got.Sources[0].Unconfirmed || len(got.Sources[0].Skills) != 1 {
+				t.Fatalf("expected an unconfirmed, readable entry: %+v", got)
+			}
+			m, err := projects.Open(cfg, l)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := m.SetSkill(project, name, "review", false); err == nil {
+				t.Error("changed an unresolved choice")
+			}
+			if err := m.Sync()[project].Skills; err == nil {
+				t.Error("lost source warning")
+			}
+			if got, err := os.ReadFile(file); err != nil || string(got) != original {
+				t.Errorf("changed selection or ownership: %q, %v", got, err)
+			}
+			if got, err := os.Readlink(link); err != nil || got != target {
+				t.Errorf("lost project link: %q, %v", got, err)
+			}
+		})
+	}
+}
