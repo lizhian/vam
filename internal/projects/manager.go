@@ -36,7 +36,8 @@ type Activation struct {
 	Global, Selected, Enabled bool
 }
 
-func (a Activation) Added() bool { return a.Selected && !a.Global }
+func (a Activation) Added() bool   { return a.Selected && !a.Global }
+func (a Activation) Pending() bool { return a.Added() && !a.Enabled }
 
 type Skill struct {
 	domain.SkillRef

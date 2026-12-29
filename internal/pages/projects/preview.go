@@ -6,6 +6,7 @@ import (
 )
 
 const previewMinHeight = 120
+const pendingLabel = "追加未生效"
 
 // The row identity and inheritance label are part of the project selection.
 type projectPreview struct {
@@ -31,6 +32,9 @@ func (p *projectPreview) close() {
 func activationLabel(state model.Activation) string {
 	if state.Global {
 		return "全局继承"
+	}
+	if state.Pending() {
+		return pendingLabel
 	}
 	if state.Added() {
 		return "项目追加"

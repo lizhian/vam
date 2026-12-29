@@ -826,14 +826,19 @@ func (p *Page) drawChoice(f ui.C, theme gfx.Theme, item choiceRow, name string, 
 			ui.Text(f, name).FontSize(12).Basis(0).Grow(1).Ellipsis()
 			if state.Global {
 				ui.Text(f, "全局").FontSize(11).Muted().Shrink(0)
+			} else if state.Pending() {
+				ui.Text(f, pendingLabel).FontSize(11).Color(theme.Danger).Shrink(0)
 			} else if state.Added() {
 				ui.Text(f, "追加").FontSize(11).Color(theme.Success).Shrink(0)
 			}
 		}).Clicked() {
 			p.openPreview(item.Key)
 		}
+		// The switch edits the stored choice. An unavailable link does not
+		// turn it off: retry and cancellation are separate user actions.
 		toggle := kit.ListSwitch(f, theme, 8, kit.EnableSwitchSpec{
-			ID: item.SwitchID, Label: item.SwitchLabel, State: kit.EnableStateOf(state.Enabled), Disabled: state.Global,
+			ID: item.SwitchID, Label: item.SwitchLabel,
+			State: kit.EnableStateOf(state.Global || state.Selected), Disabled: state.Global,
 		})
 		changed = !state.Global && toggle.Clicked()
 	})
@@ -884,7 +889,7 @@ func (p *Page) skills(f ui.C, theme gfx.Theme) {
 					p.expanded = map[string]bool{}
 				}
 				p.expanded[g.Source] = true
-				p.selectionChanged(tabSkills, p.manager.SetSkill(p.selected.Path, sk.Source, sk.Name, !sk.Enabled))
+				p.selectionChanged(tabSkills, p.manager.SetSkill(p.selected.Path, sk.Source, sk.Name, !sk.Selected))
 			}
 		}
 	}
@@ -916,7 +921,7 @@ func (p *Page) instructions(f ui.C, theme gfx.Theme) {
 		}
 		shownSnippets++
 		if p.drawChoice(f, theme, sn.choiceRow, sn.Name, sn.Activation, 8) {
-			err := p.manager.SetSnippet(p.selected.Path, sn.ID, !sn.Enabled)
+			err := p.manager.SetSnippet(p.selected.Path, sn.ID, !sn.Selected)
 			if errors.Is(err, model.ErrTakeover) {
 				p.confirmInstructions(sn.ID)
 			} else {

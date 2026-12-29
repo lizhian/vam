@@ -1162,6 +1162,58 @@ func TestProjectToggleDoesNotRewriteUnrelatedProjects(t *testing.T) {
 	}
 }
 
+func TestCancelPendingSkillAdditionPreservesConflictAndDoesNotAutoEnable(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "repo")
+	cfg := projects.Config{Root: filepath.Join(root, "config"), Skills: filepath.Join(root, "skills"), Pi: filepath.Join(root, "pi")}
+	seedPiSession(t, cfg.Pi, "one", project)
+	writeProjectSeed(t, cfg.Skills, filepath.Join("a@b", "tdd", "SKILL.md"), "hello")
+	rel := filepath.Join(".agents", "skills", "vam@a@b@tdd")
+	link := filepath.Join(project, rel)
+	writeProjectSeed(t, project, rel, "mine")
+	store, err := library.New(library.Config{Root: cfg.Skills, Tmp: filepath.Join(root, "tmp"), DBPath: filepath.Join(root, "index.db"), Installer: stubInstaller{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	session, err := headless.Open(New(store, cfg, nil).Config(), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	const toggle = "项目技能 a@b/tdd"
+	for _, label := range []string{"Projects", "a/b", toggle, "状态筛选 项目追加"} {
+		if err := session.ClickLabel(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !hasHitLabel(session, "重试项目更新") || !hasTextLabel(session, "追加未生效") || !hitByLabel(t, session.Driver(), toggle).Checked {
+		t.Error("pending choice did not show its saved state and retry action")
+	}
+	if err := session.ClickLabel(toggle); err != nil {
+		t.Fatal(err)
+	}
+	if hasHitLabel(session, toggle) {
+		t.Error("cancelled choice still appears among additions")
+	}
+	if b, err := os.ReadFile(link); err != nil || string(b) != "mine" {
+		t.Fatalf("lost foreign entry: %q %v", b, err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := projects.Open(cfg, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.Sync()[project].Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("cancelled choice enabled after restart: %v", err)
+	}
+}
+
 func BenchmarkProjectsPaint(b *testing.B) {
 	for _, state := range []string{"ready", "expanded", "instructions", "conflict", "discovery-error", "search", "confirm", "settings", "directory-edit"} {
 		b.Run(state, func(b *testing.B) {
