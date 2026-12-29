@@ -924,8 +924,11 @@ func TestUnavailableSkillCatalogDoesNotRevokeSelections(t *testing.T) {
 }
 
 func TestUnconfirmedSourceCannotChangeProjectState(t *testing.T) {
-	for _, selected := range []bool{true, false} {
-		t.Run(fmt.Sprintf("selected=%v", selected), func(t *testing.T) {
+	for _, tc := range []struct {
+		selected bool
+		readable int
+	}{{true, 1}, {false, 1}, {true, 0}, {false, 0}} {
+		t.Run(fmt.Sprintf("selected=%v/readable=%d", tc.selected, tc.readable), func(t *testing.T) {
 			home := t.TempDir()
 			cfg := projects.Config{Root: filepath.Join(home, "projects"), Skills: filepath.Join(home, "skills")}
 			project := filepath.Join(home, "repo")
@@ -933,7 +936,11 @@ func TestUnconfirmedSourceCannotChangeProjectState(t *testing.T) {
 			dir := filepath.Join(cfg.Skills, name)
 			put(t, filepath.Join(dir, ".source.json"), `{"previousName":"a__@__b"}`)
 			target := filepath.Join(dir, "review")
-			put(t, filepath.Join(target, "SKILL.md"), "mine")
+			if tc.readable == 1 {
+				put(t, filepath.Join(target, "SKILL.md"), "mine")
+			} else if err := os.MkdirAll(filepath.Join(target, "SKILL.md"), 0700); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.MkdirAll(filepath.Join(dir, "broken", "SKILL.md"), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -946,7 +953,7 @@ func TestUnconfirmedSourceCannotChangeProjectState(t *testing.T) {
 			}
 			ref := `[{"Source":"a__@__b","Name":"review"}]`
 			choices := "[]"
-			if selected {
+			if tc.selected {
 				choices = ref
 			}
 			file := filepath.Join(cfg.Root, "projects.json")
@@ -957,8 +964,8 @@ func TestUnconfirmedSourceCannotChangeProjectState(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer l.Close()
-			if got := l.Catalog(); got.Err == nil || len(got.Sources) != 1 || !got.Sources[0].Unconfirmed || len(got.Sources[0].Skills) != 1 {
-				t.Fatalf("expected an unconfirmed, readable entry: %+v", got)
+			if got := l.Catalog(); got.Err == nil || len(got.Sources) != 1 || !got.Sources[0].Unconfirmed || len(got.Sources[0].Skills) != tc.readable {
+				t.Errorf("lost unconfirmed source: %+v", got)
 			}
 			m, err := projects.Open(cfg, l)
 			if err != nil {

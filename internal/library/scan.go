@@ -26,7 +26,9 @@ func (l *Library) scan() domain.Catalog {
 		if s.readErr != nil {
 			failures = append(failures, s.readErr)
 		}
-		if len(s.Skills) != 0 {
+		// Projects still need the unresolved name to defer cleanup even
+		// when no readable skill survives in this source.
+		if s.Unconfirmed || len(s.Skills) != 0 {
 			catalog.Sources = append(catalog.Sources, s.Source)
 		}
 	})
