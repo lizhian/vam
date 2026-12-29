@@ -107,7 +107,18 @@ func (l *Library) walkSources(blocked map[string]error, visit func(installedSour
 		}
 		name := entry.Name()
 		if strings.HasPrefix(name, ".") {
-			if strings.HasPrefix(name, previousPrefix) || (blocked == nil && strings.HasPrefix(name, swapPrefix)) {
+			pending := blocked == nil && strings.HasPrefix(name, swapPrefix)
+			if strings.HasPrefix(name, previousPrefix) {
+				// A previous version may be the only surviving copy. Even an
+				// unrecognized suffix matters if there might be contents.
+				contents, err := os.ReadDir(filepath.Join(l.config.Root, name))
+				if err != nil {
+					failures = append(failures, err)
+					continue
+				}
+				pending = len(contents) > 0
+			}
+			if pending {
 				failures = append(failures, fmt.Errorf("来源更新尚未清理：%s", name))
 			}
 			continue

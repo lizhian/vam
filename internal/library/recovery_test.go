@@ -100,6 +100,31 @@ func TestRecoveryOfInterruptedSourceReplacement(t *testing.T) {
 	}
 }
 
+func TestUnrelatedEmptyDirectoryDoesNotBlockInstallation(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(l.config.Root, ".previous-notes")
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	l, err := New(l.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if got := l.Catalog(); got.Err != nil {
+		t.Error(got.Err)
+	}
+	if err := l.Install(t.Context(), "a/b", nil); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Error("removed unrecognized directory", err)
+	}
+}
+
 func TestUnidentifiedPreviousSourceSurvivesStartup(t *testing.T) {
 	l := newLibrary(t, twoSkills())
 	cfg := l.config

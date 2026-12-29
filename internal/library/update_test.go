@@ -292,7 +292,7 @@ func TestUpdateBatchKeepsCatalogFailureOutsideSourceResults(t *testing.T) {
 	if err := l.Install(t.Context(), "a/b", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(l.config.Root, ".previous-unrecognized"), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(l.config.Root, ".previous-unrecognized", "possible-old-skill"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	l.config.Installer = fakeInstaller{err: errors.New("offline")}
