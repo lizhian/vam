@@ -105,6 +105,15 @@ class ReleaseTest(unittest.TestCase):
             prefix + 'version = "2.3.4" # release\n',
         )
 
+    def test_prepare_follows_quoted_and_dotted_version_keys(self):
+        for key in ('[app]\n"version"', "[app]\n'version'", 'app.version', '"app" . "version"'):
+            with self.subTest(key=key):
+                original = key + r' = "1.4.\u0030" # release' + "\n"
+                self.assertEqual(
+                    release.manifest_with_version(original, "2.3.4"),
+                    key + ' = "2.3.4" # release\n',
+                )
+
     def test_unrelated_toml_values_before_app_are_preserved(self):
         for other in ('"""example"""', r'"x\"y"', 'nan', '"1.4.0" # another table'):
             with self.subTest(other=other):

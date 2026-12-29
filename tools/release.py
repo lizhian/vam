@@ -33,9 +33,9 @@ def manifest_with_version(text, version):
         return text
 
     # A decoded value need not appear literally in an escaped TOML string.
-    # Locate whole single-line strings, then reparse to distinguish app.version
-    # from lookalikes in another table or a multiline example.
-    pattern = r"""(?m)^[ \t]*version[ \t]*=[ \t]*("(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*')[ \t]*(?:#[^\r\n]*)?\r?$"""
+    # Let the parser identify quoted and dotted keys. Only replace a complete
+    # single-line string whose substitution actually changes app.version.
+    pattern = r"""(?m)^[^#=\r\n]+=[ \t]*("(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*')[ \t]*(?:#[^\r\n]*)?\r?$"""
     for match in re.finditer(pattern, text):
         start, end = match.span(1)
         candidate = text[:start + 1] + version + text[end - 1:]
