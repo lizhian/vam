@@ -89,7 +89,7 @@ func (l *Library) fetch(ctx context.Context, repo string, progress func(domain.P
 	if err := stageSkills(prepared, stage); err != nil {
 		return err
 	}
-	if err := writeSourceAddress(stage, repo); err != nil {
+	if err := storage.RecordSourceAddress(stage, repo); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {

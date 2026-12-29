@@ -155,6 +155,11 @@ func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
 			return err
 		}
 	}
+	if repo := domain.RepoOf(name); repo != "" {
+		if err := RecordSourceAddress(final, repo); err != nil {
+			return err
+		}
+	}
 	for _, link := range links {
 		if err := removeOwnedLink(link.old, link.oldTarget); err != nil {
 			return err
@@ -221,6 +226,14 @@ func (l SkillLinks) migratedName(old string, skills []domain.Skill) (string, err
 		current, err := l.hasLink(old, "@", skills)
 		if err != nil {
 			return "", err
+		}
+		if domain.RepoOf(old) != "" {
+			_, err := ReadSourceAddress(filepath.Join(l.root, old))
+			if err == nil {
+				current = true
+			} else if !os.IsNotExist(err) {
+				return "", err
+			}
 		}
 		if current {
 			legacy, err := l.hasLink(old, sep, skills)

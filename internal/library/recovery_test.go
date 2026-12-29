@@ -686,7 +686,7 @@ func TestRecoveryRequiresIndependentURLMetadata(t *testing.T) {
 	for _, kind := range []string{"backup", "bridge", "internal"} {
 		t.Run(kind, func(t *testing.T) {
 			cfg, current, old := interruptedPublication(t, address)
-			original := filepath.Join(old, sourceMetadata)
+			original := filepath.Join(old, ".source.json")
 			target := original
 			if kind != "backup" {
 				path := filepath.Join(current, "address.json")
@@ -701,7 +701,7 @@ func TestRecoveryRequiresIndependentURLMetadata(t *testing.T) {
 					}
 				}
 			}
-			if err := os.Symlink(target, filepath.Join(current, sourceMetadata)); err != nil {
+			if err := os.Symlink(target, filepath.Join(current, ".source.json")); err != nil {
 				t.Fatal(err)
 			}
 			l, err := New(cfg)

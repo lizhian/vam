@@ -28,7 +28,7 @@ domain, sqlitefile, previewimage, icons, version → 无仓内依赖
 | 启动、关窗与空闲退出 | `main` 解析 home、执行迁移并注入具体路径，`shell.Shell` 组装页面和 Viva 事件，持有主题、导航和单次定时器 | 迁移冲突只显示错误。输入重置倒计时，忙碌时等待，对话框等待用户决定时暂停空闲退出，手动关窗检查未保存草稿 |
 | 技能来源与技能文档 | `domain` 的来源归一化、安全名、技能身份 `SkillRef`、文档解析和链接重写 | 区分安装地址、判重身份、磁盘名与显示名。网址保留原地址和历史完整哈希目录。见 ADR 0005、0008、0009 |
 | 安装与更新 | `library.Library` 管理目录和切换时序，`domain.Installer` 由 `skillinstall.Npx` 实现 | 只信任临时目录内的准备结果。来源级发布，更新失败须保留原内容，批量允许部分成功 |
-| 已安装、启用、过期 | `~/.vam/skills` 为已安装内容，`.source.json` 保存网址，`storage.SkillLinks` 按实际受管软链判断启用，SQLite 的 `expired_skills` 保存手动过期 | `skill_sources`、`skills` 可重建。过期元数据不可读时不得新增启用。见 ADR 0001、0003、0006 |
+| 已安装、启用、过期 | `~/.vam/skills` 为已安装内容，`storage.RecordSourceAddress` 与 `ReadSourceAddress` 通过 `.source.json` 保存网址和与旧分隔符重叠的已确认仓库身份，`storage.SkillLinks` 按实际受管软链判断启用，SQLite 的 `expired_skills` 保存手动过期 | `skill_sources`、`skills` 可重建。过期元数据不可读时不得新增启用。见 ADR 0001、0003、0006 |
 | SQLite 文件与权限 | `sqlitefile` 只接收文件路径，由其构造 URI 并选择只读或可写打开模式 | 只有技能库可以使用可写入口。模式、查询、事务与版本迁移归各自的数据所有者。其他文件存储不会链接 SQLite 驱动 |
 | 指令片段 | `instructions.Snapshot` 管顺序和合并，`instructions.Store` 管 `agentsmd/library.json`、接管和生成 | 编辑草稿归页面，`view.json` 只存视图。生成前保存意图，写前复核摘要。外部变化暂停，恢复绑定所见版本。见 ADR 0007 |
 | 项目与临时对话目录 | `projects.Manager` 管 `projects/projects.json`、发现、选择、同步和每项目 `outputs` 快照 | 工具元数据只读。全局继承不删除选择，过期或移除撤销选择。离线保留清理责任。项目原有指令仅存在此项目。见 [Projects 契约](projects.md) |

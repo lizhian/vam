@@ -3,6 +3,7 @@ package library
 import (
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,6 +71,24 @@ func (l *Library) installed(name string) (installedSource, error) {
 		return source, source.readErr
 	}
 	return installedSource{}, domain.ErrNoSkills
+}
+
+// sourceAddress reads URL identity from disk, even with a missing/rebuilt index.
+// Invalid metadata leaves the skills visible as local files, never updates them
+// from an unverified address.
+func (l *Library) sourceAddress(name string) string {
+	if repo := domain.RepoOf(name); repo != "" {
+		return repo
+	}
+	address, err := storage.ReadSourceAddress(filepath.Join(l.config.Root, name))
+	if os.IsNotExist(err) {
+		return ""
+	}
+	if err != nil {
+		log.Printf("library: 来源 %s 的地址元数据不可用: %v", name, err)
+		return ""
+	}
+	return address
 }
 
 // Both targeted mutations and full scans inspect the directory itself before

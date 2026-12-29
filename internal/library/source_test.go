@@ -105,6 +105,9 @@ func TestGitHubURLDuplicate(t *testing.T) {
 	if err := lib.Install(context.Background(), "a/b", nil); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := os.Lstat(filepath.Join(lib.config.Root, "a@b", ".source.json")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected metadata for an unambiguous repository: %v", err)
+	}
 	if err := lib.Install(context.Background(), "https://github.com/a/b", nil); !errors.Is(err, domain.ErrAlreadyInstalled) {
 		t.Fatalf("duplicate = %v", err)
 	}
@@ -190,5 +193,100 @@ func TestReadableURLNameConflictPreservesLocalSource(t *testing.T) {
 	}
 	if data, err := os.ReadFile(marker); err != nil || string(data) != "keep" {
 		t.Fatalf("local data changed: %q, %v", data, err)
+	}
+}
+
+func TestAmbiguousRepositoryKeepsItsVerifiedAddress(t *testing.T) {
+	const repo = "a_/_b"
+	name := domain.SafeName(repo)
+	for _, phase := range []string{"installation", "current link", "after publication", "before publication"} {
+		t.Run(phase, func(t *testing.T) {
+			var cfg Config
+			switch phase {
+			case "after publication", "before publication":
+				var current, previous string
+				cfg, current, previous = interruptedPublication(t, repo)
+				// The last enabled skill is exactly the one to be pruned.
+				if err := os.Remove(filepath.Join(cfg.EnabledDir, "vam@"+name+"@tdd")); err != nil {
+					t.Fatal(err)
+				}
+				if phase == "before publication" {
+					if err := os.Rename(current, filepath.Join(filepath.Dir(previous), nextVersion)); err != nil {
+						t.Fatal(err)
+					}
+					// Simulate a rollback of an older, unmarked version.
+					if err := os.Remove(filepath.Join(previous, ".source.json")); err != nil && !os.IsNotExist(err) {
+						t.Fatal(err)
+					}
+				}
+			default:
+				l := newLibrary(t, twoSkills())
+				if err := l.Install(t.Context(), repo, nil); err != nil {
+					t.Fatal(err)
+				}
+				cfg = l.config
+				if phase == "current link" {
+					if err := l.SetEnabled(name, "tdd", true); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Remove(filepath.Join(cfg.Root, name, ".source.json")); err != nil && !os.IsNotExist(err) {
+						t.Fatal(err)
+					}
+				}
+				if err := l.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			installer := &recordingInstaller{fakeInstaller: twoSkills()}
+			cfg.Installer = installer
+			for i := range 3 {
+				l, err := New(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				catalog := l.Catalog()
+				if catalog.Err != nil || len(catalog.Sources) != 1 || catalog.Sources[0].Repo != repo || catalog.Sources[0].Name != name {
+					l.Close()
+					t.Fatalf("restart %d lost repository: %+v", i, catalog)
+				}
+				if i == 0 {
+					if err := l.SetEnabled(name, "", false); err != nil {
+						t.Fatal(err)
+					}
+				} else if i == 1 {
+					if err := l.UpdateSource(t.Context(), name, nil).Err; err != nil {
+						t.Fatal(err)
+					}
+					if len(installer.addresses) != 1 || installer.addresses[0] != repo {
+						t.Fatal("unexpected remote", installer.addresses)
+					}
+				}
+				if err := l.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestAmbiguousSourceMetadataConflictPreservesEvidence(t *testing.T) {
+	cfg, current, previous := interruptedPublication(t, "a_/_b")
+	target := filepath.Join(current, ".source.json")
+	const original = `{"address":"a/b"}`
+	if err := os.WriteFile(target, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := New(cfg); err == nil {
+		l.Close()
+		t.Error("accepted conflicting source metadata")
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != original {
+		t.Fatalf("overwrote metadata: %q %v", got, err)
+	}
+	if _, err := os.Stat(previous); err != nil {
+		t.Error("lost backup", err)
+	}
+	if _, err := os.Lstat(filepath.Join(cfg.EnabledDir, "vam@a_@_b@code-review")); err != nil {
+		t.Error("lost link", err)
 	}
 }
