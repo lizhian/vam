@@ -24,7 +24,7 @@ func RecordSourceAddress(dir, address string) error {
 	if domain.ValidRepo(address) && !strings.Contains(domain.SafeName(address), legacySeparator) {
 		return nil
 	}
-	if existing, err := ReadSourceAddress(dir); err == nil {
+	if existing, err := readAddressFile(dir); err == nil {
 		if existing == address {
 			return nil
 		}
@@ -42,9 +42,28 @@ func RecordSourceAddress(dir, address string) error {
 	return nil
 }
 
-// ReadSourceAddress accepts only metadata agreeing with the directory
-// identity, including the old full-hash form used by URL sources.
+// ReadSourceAddress resolves the identity used by both catalog paths
+// and publication. Only unambiguous repository names stand on their own.
+// An absent marker in older installations is distinct from a conflict.
 func ReadSourceAddress(dir string) (string, error) {
+	name := filepath.Base(dir)
+	repo := domain.RepoOf(name)
+	if repo != "" && !strings.Contains(name, legacySeparator) {
+		return repo, nil
+	}
+	address, err := readAddressFile(dir)
+	if os.IsNotExist(err) {
+		return repo, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("来源 %s 的地址元数据不可用：%w", name, err)
+	}
+	return address, nil
+}
+
+// Accept only metadata agreeing with the directory identity, including
+// the old full-hash form used by URL sources.
+func readAddressFile(dir string) (string, error) {
 	f, err := OpenLibraryFile(dir, sourceMetadata)
 	if err != nil {
 		return "", err
@@ -59,7 +78,8 @@ func ReadSourceAddress(dir string) (string, error) {
 		return "", err
 	}
 	address := metadata.Address
-	if !domain.ValidInstallSource(address) || !domain.MatchesSourceName(filepath.Base(dir), address) {
+	name := filepath.Base(dir)
+	if !domain.ValidInstallSource(address) || !domain.MatchesSourceName(name, address) {
 		return "", fmt.Errorf("地址与来源目录不匹配")
 	}
 	return address, nil

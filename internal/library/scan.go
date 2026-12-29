@@ -3,7 +3,6 @@ package library
 import (
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,24 +72,6 @@ func (l *Library) installed(name string) (installedSource, error) {
 	return installedSource{}, domain.ErrNoSkills
 }
 
-// sourceAddress reads URL identity from disk, even with a missing/rebuilt index.
-// Invalid metadata leaves the skills visible as local files, never updates them
-// from an unverified address.
-func (l *Library) sourceAddress(name string) string {
-	if repo := domain.RepoOf(name); repo != "" {
-		return repo
-	}
-	address, err := storage.ReadSourceAddress(filepath.Join(l.config.Root, name))
-	if os.IsNotExist(err) {
-		return ""
-	}
-	if err != nil {
-		log.Printf("library: 来源 %s 的地址元数据不可用: %v", name, err)
-		return ""
-	}
-	return address
-}
-
 // Both targeted mutations and full scans inspect the directory itself before
 // reading its address. A directory that disappears mid-scan is a read error.
 func (l *Library) readSource(name string) installedSource {
@@ -107,8 +88,10 @@ func (l *Library) readSource(name string) installedSource {
 	}
 	source.dir = info
 	source.InstalledAt = info.ModTime()
-	source.Repo = l.sourceAddress(name)
-	source.Skills, source.readErr = scanSkills(path, storage.CheckSkillDocument)
+	address, addressErr := storage.ReadSourceAddress(path)
+	skills, scanErr := scanSkills(path, storage.CheckSkillDocument)
+	source.Repo, source.Skills = address, skills
+	source.readErr = errors.Join(addressErr, scanErr)
 	return source
 }
 
@@ -157,13 +140,11 @@ func (l *Library) walkSources(blocked map[string]error, visit func(installedSour
 	return errors.Join(failures...)
 }
 
-var errInvalidSkillName = errors.New("技能名不可用（@ 为保留分隔符）")
-
 // Both installer output and on-disk trees are untrusted. Validate a name
 // before copying it or using it as evidence for a link change.
 func checkSkillName(name string) error {
 	if !domain.ValidSkillName(name) {
-		return fmt.Errorf("%w：%q", errInvalidSkillName, name)
+		return fmt.Errorf("技能名 %q 不可用（@ 为保留分隔符）", name)
 	}
 	return nil
 }

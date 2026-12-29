@@ -36,6 +36,14 @@ func (l *Library) replace(stage string, source installedSource) error {
 	if !os.SameFile(source.dir, current) {
 		return fmt.Errorf("更新期间来源目录已更换，保留原内容：%s", final)
 	}
+	// A metadata edit does not change directory identity.
+	address, err := storage.ReadSourceAddress(final)
+	if err != nil {
+		return err
+	}
+	if address != source.Repo {
+		return fmt.Errorf("更新期间来源地址已更换，保留原内容：%s", final)
+	}
 	work, err := os.MkdirTemp(l.config.Root, swapPrefix)
 	if err != nil {
 		return fmt.Errorf("创建备份目录失败: %w", err)
@@ -318,9 +326,6 @@ func (l *Library) prepareSources() error {
 			// Unreadable sources prevent indexing, but their readable skills
 			// remain available. Only migrate a fully verified name and tree.
 			skills, err := scanSkills(path, storage.CheckSkillDocument)
-			if errors.Is(err, errInvalidSkillName) {
-				return fmt.Errorf("来源 %s 无法迁移：%w", name, err)
-			}
 			if err != nil {
 				continue
 			}

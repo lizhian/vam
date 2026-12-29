@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/lizhian/vam/internal/domain"
 	"github.com/lizhian/vam/internal/sqlitefile"
+	"github.com/lizhian/vam/internal/storage"
 )
 
 // The array position is the SQLite user_version before each migration.
@@ -193,9 +195,13 @@ ORDER BY s.safe, k.name`)
 			return nil, err
 		}
 		if len(sources) == 0 || sources[len(sources)-1].Name != safe {
+			address, err := storage.ReadSourceAddress(filepath.Join(l.config.Root, safe))
+			if err != nil {
+				return nil, err
+			}
 			sources = append(sources, domain.Source{
 				Name:        safe,
-				Repo:        l.sourceAddress(safe),
+				Repo:        address,
 				InstalledAt: time.Unix(installedAt, 0),
 				Skills:      []domain.Skill{},
 			})

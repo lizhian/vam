@@ -249,3 +249,37 @@ func TestIndexPathIsAFilenameNotDriverOptions(t *testing.T) {
 		t.Error("lost authoritative expiration flag", err)
 	}
 }
+
+func TestMixedInvalidEntriesDoNotHideValidSkills(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	for _, address := range []string{"a/b", "healthy/repo"} {
+		if err := l.Install(t.Context(), address, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(l.config.Root, "a@b")
+	if err := os.Rename(filepath.Join(dir, "code-review"), filepath.Join(dir, "bad@name")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "broken", "SKILL.md"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	l, err := New(l.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	got := l.Catalog()
+	if got.Err == nil || len(got.Sources) != 2 || len(got.Sources[0].Skills) != 1 || got.Sources[0].Skills[0].Name != "tdd" {
+		t.Fatalf("mixed scan: %+v", got)
+	}
+	if err := l.SetEnabled("a@b", "tdd", true); err != nil {
+		t.Error(err)
+	}
+	if err := l.UpdateSource(t.Context(), "healthy@repo", nil).Err; err != nil {
+		t.Fatal(err)
+	}
+}

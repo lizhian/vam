@@ -236,7 +236,7 @@ func (l SkillLinks) migratedName(old string, skills []domain.Skill) (string, err
 			return "", err
 		}
 		if domain.RepoOf(old) != "" {
-			_, err := ReadSourceAddress(filepath.Join(l.root, old))
+			_, err := readAddressFile(filepath.Join(l.root, old))
 			if err == nil {
 				current = true
 			} else if !os.IsNotExist(err) {

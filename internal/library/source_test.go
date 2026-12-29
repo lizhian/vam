@@ -403,3 +403,56 @@ func TestPartialSourceKeepsIdentityWhenLastLinkIsRemoved(t *testing.T) {
 		})
 	}
 }
+
+func TestConflictingAddressCannotBeReplacedWhileRunning(t *testing.T) {
+	for _, phase := range []string{"before", "during", "batch", "remove"} {
+		t.Run(phase, func(t *testing.T) {
+			installer := &recordingInstaller{fakeInstaller: twoSkills()}
+			l := newLibrary(t, installer)
+			if err := l.Install(t.Context(), "a_/_b", nil); err != nil {
+				t.Fatal(err)
+			}
+			installer.addresses = nil
+			dir := filepath.Join(l.config.Root, "a_@_b")
+			marker := filepath.Join(dir, ".source.json")
+			const conflict = `{"address":"a/b"}`
+			change := func() {
+				if err := os.WriteFile(marker, []byte(conflict), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if phase != "during" {
+				change()
+			}
+			var err error
+			switch phase {
+			case "batch":
+				got := batchResults(t, l.UpdateAll(t.Context(), nil))
+				if len(got) != 1 {
+					t.Fatalf("missing source result: %+v", got)
+				}
+				err = got[0].Err
+			case "remove":
+				err = l.Remove("a_@_b")
+			default:
+				err = l.UpdateSource(t.Context(), "a_@_b", func(progress domain.UpdateProgress) {
+					if phase == "during" && progress.Stage == domain.ProgressMigrating {
+						change()
+					}
+				}).Err
+			}
+			if err == nil {
+				t.Error("accepted a conflicting address")
+			}
+			if phase != "during" && len(installer.addresses) != 0 {
+				t.Errorf("downloaded despite conflict: %v", installer.addresses)
+			}
+			if got, err := os.ReadFile(marker); err != nil || string(got) != conflict {
+				t.Fatalf("lost conflicting metadata: %q %v", got, err)
+			}
+			if catalog := l.Catalog(); catalog.Err == nil || len(catalog.Sources) != 1 || len(catalog.Sources[0].Skills) != 2 {
+				t.Fatalf("unavailable address hid readable skills or lost warning: %+v", catalog)
+			}
+		})
+	}
+}
