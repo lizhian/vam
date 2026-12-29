@@ -150,26 +150,3 @@ func scanSkills(dir string, checkEntry func(string) error) ([]domain.Skill, erro
 	}
 	return skills, errors.Join(failures...)
 }
-
-// Preflight complete sources before changing names. Unreadable directories
-// prevent indexing but their readable skills remain available.
-func (l *Library) migrateNames() error {
-	entries, err := os.ReadDir(l.config.Root)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		old := entry.Name()
-		if !entry.IsDir() || strings.HasPrefix(old, ".") {
-			continue
-		}
-		skills, err := scanSkills(filepath.Join(l.config.Root, old), storage.CheckSkillDocument)
-		if err != nil {
-			continue
-		}
-		if err := l.links.MigrateSource(old, skills); err != nil {
-			return fmt.Errorf("迁移来源 %s 失败，保留冲突内容：%w", old, err)
-		}
-	}
-	return nil
-}

@@ -454,18 +454,44 @@ func TestBatchRetriesPendingSourceWithoutBlockingHealthyUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 	restore := interruptLinkCleanup(t, l)
-	defer restore()
 	l.config.Installer = fakeInstaller{skills: twoSkills().skills[:1]}
 	if err := l.UpdateSource(t.Context(), "a@b", nil).Err; err == nil {
 		t.Fatal("expected unfinished cleanup")
 	}
 	l.config.Installer = twoSkills()
-	got := batchResults(t, l.UpdateAll(t.Context(), nil))
-	if len(got) != 2 || got[0].Source != "a/b" || got[0].Err == nil || got[1].Source != "c/d" || got[1].Err != nil {
-		t.Errorf("expected one blocked and one successful update: %+v", got)
+	checkBlocked := func(l *Library) {
+		t.Helper()
+		if catalog := l.Catalog(); catalog.Err == nil || len(catalog.Sources) != 2 || len(catalog.Sources[0].Skills) != 1 {
+			t.Fatalf("incomplete catalog lost its warning or readable sources: %+v", catalog)
+		}
+		if err := l.Remove("a@b"); err == nil {
+			t.Fatal("removed pending source")
+		}
+		got := batchResults(t, l.UpdateAll(t.Context(), nil))
+		if len(got) != 2 || got[0].Source != "a/b" || got[0].Err == nil || got[1].Source != "c/d" || got[1].Err != nil {
+			t.Errorf("expected one blocked and one successful update: %+v", got)
+		}
+		if _, err := os.Stat(filepath.Join(l.config.Root, "a@b", "code-review")); !os.IsNotExist(err) {
+			t.Error("pending source was replaced")
+		}
 	}
-	if _, err := os.Stat(filepath.Join(l.config.Root, "a@b", "code-review")); !os.IsNotExist(err) {
-		t.Error("pending source was replaced")
+	checkBlocked(l)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	l, err := New(l.config)
+	if err != nil {
+		t.Fatal("pending cleanup made the whole library unavailable", err)
+	}
+	defer l.Close()
+	checkBlocked(l)
+	restore()
+	if got := batchResults(t, l.UpdateAll(t.Context(), nil)); len(got) != 2 || got[0].Err != nil || got[1].Err != nil {
+		t.Fatalf("cleanup retry: %+v", got)
+	}
+	catalog := l.Catalog()
+	if catalog.Err != nil || len(catalog.Sources) != 2 || len(catalog.Sources[0].Skills) != 2 || catalog.Sources[0].Skills[0].Enabled {
+		t.Fatalf("stale link inherited or catalog incomplete: %+v", catalog)
 	}
 }
 

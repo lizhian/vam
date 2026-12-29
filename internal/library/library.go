@@ -67,10 +67,7 @@ func New(config Config) (*Library, error) {
 	}
 	library := &Library{config: config, links: storage.GlobalLinks(config.Root, config.EnabledDir)}
 	library.clearTmp()
-	if err := library.recoverUpdates(); err != nil {
-		return nil, err
-	}
-	if err := library.migrateNames(); err != nil {
+	if err := library.prepareSources(); err != nil {
 		return nil, err
 	}
 	db, err := openIndex(config.DBPath)

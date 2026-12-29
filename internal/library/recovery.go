@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/lizhian/vam/internal/domain"
+	"github.com/lizhian/vam/internal/storage"
 )
 
 const (
@@ -128,6 +129,8 @@ func checkPreviousEntry(dir string) error {
 	return nil
 }
 
+var errPendingLinks = errors.New("技能已更新，清理已移除技能的软链失败")
+
 // The previous tree is the recovery record for links dropped by this
 // update. Do not discard it until pruning has succeeded.
 func (l *Library) finishUpdate(work, source, address string) error {
@@ -141,7 +144,7 @@ func (l *Library) finishUpdate(work, source, address string) error {
 	}
 	if l.config.EnabledDir != "" {
 		if err := l.pruneEnabled(current.Source, previous); err != nil {
-			return fmt.Errorf("技能已更新，清理已移除技能的软链失败: %w", err)
+			return fmt.Errorf("%w: %w", errPendingLinks, err)
 		}
 	}
 	return os.RemoveAll(work)
@@ -201,22 +204,30 @@ func (l *Library) clearTmp() {
 	}
 }
 
-func (l *Library) recoverUpdates() error {
+// On startup only a verified publication awaiting link cleanup can be
+// exposed. An unknown backup or a failed rollback must still stop startup.
+func (l *Library) prepareSources() error {
+	blocked, err := l.resumeSwaps("")
+	if err != nil {
+		return err
+	}
+	for name, err := range blocked {
+		if !errors.Is(err, errPendingLinks) {
+			return err
+		}
+		log.Printf("library: %s: %v", name, err)
+	}
 	entries, err := os.ReadDir(l.config.Root)
 	if err != nil {
 		return err
 	}
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		name := entry.Name()
+		if !entry.IsDir() || blocked[name] != nil {
 			continue
 		}
-		name := entry.Name()
 		path := filepath.Join(l.config.Root, name)
 		switch {
-		case strings.HasPrefix(name, swapPrefix):
-			if _, err := l.recoverSwap(path, ""); err != nil {
-				return err
-			}
 		case workDir(name, previousPrefix):
 			// Older versions lost the source name. Only remove empty folders.
 			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -226,14 +237,24 @@ func (l *Library) recoverUpdates() error {
 			if err := os.RemoveAll(path); err != nil {
 				log.Printf("library: 清理 %s 失败: %v", name, err)
 			}
+		case !strings.HasPrefix(name, "."):
+			// Unreadable sources prevent indexing, but their readable skills
+			// remain available. Only migrate a fully verified name and tree.
+			skills, err := scanSkills(path, storage.CheckSkillDocument)
+			if err != nil {
+				continue
+			}
+			if err := l.links.MigrateSource(name, skills); err != nil {
+				return fmt.Errorf("迁移来源 %s 失败，保留冲突内容：%w", name, err)
+			}
 		}
 	}
 	return nil
 }
 
-// resumeSwaps runs under the mutation lock before replacing or removing a
-// source. A previous failed cleanup is durable on disk. Retrying it first
-// prevents a returning skill from inheriting a stale enabled link.
+// At startup and under the mutation lock, settle previous publications
+// before renaming, replacing or removing their sources. Retry directly
+// from disk so a returning skill cannot inherit a stale enabled link.
 func (l *Library) resumeSwaps(only string) (map[string]error, error) {
 	entries, err := os.ReadDir(l.config.Root)
 	if err != nil {
@@ -253,7 +274,7 @@ func (l *Library) resumeSwaps(only string) (map[string]error, error) {
 		}
 		name, err := l.recoverSwap(filepath.Join(l.config.Root, entry.Name()), only)
 		if err != nil {
-			if name == "" || only != "" {
+			if name == "" || only != "" || blocked[name] != nil {
 				return nil, err
 			}
 			blocked[name] = err
