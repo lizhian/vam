@@ -437,21 +437,16 @@ func (p *Page) buttons(f ui.C, theme gfx.Theme) {
 	if kit.IconButton(f, theme, folder) {
 		p.folder.Open(p.invalidator, p.store.EnabledFolder)
 	}
-	fold := kit.IconButtonSpec{ID: p.ids.fold, Label: "全部展开", Icon: icons.ChevronsUpDown, Disabled: len(p.sources) == 0}
-	anyOpen := false
+	var fold kit.FoldButton
 	for i := range p.sources {
-		if p.branchOpen(p.sources[i].name) {
-			anyOpen = true
-			break
+		if source := &p.sources[i]; source.visible {
+			fold.Include(p.branchOpen(source.name))
 		}
 	}
-	if anyOpen {
-		fold.Label, fold.Icon = "全部收起", icons.ChevronsDownUp
-	}
-	if kit.IconButton(f, theme, fold) {
+	if expand, clicked := fold.Draw(f, theme, p.ids.fold); clicked {
 		p.foldOverride = true
 		for i := range p.sources {
-			p.collapsed[p.sources[i].name] = anyOpen
+			p.collapsed[p.sources[i].name] = !expand
 		}
 	}
 }

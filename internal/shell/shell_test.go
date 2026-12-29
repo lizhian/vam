@@ -1102,6 +1102,21 @@ func TestToolbarFoldsAndExpandsAllSources(t *testing.T) {
 	}
 }
 
+func TestFoldActionUsesOnlyVisibleSources(t *testing.T) {
+	_, d := newWindow(t)
+	clearAndType(t, d, "搜索 Skills", "tdd")
+	clickLabel(t, d, "开发")
+	if hitByLabel(t, d, "全部展开").Disabled {
+		t.Fatal("matching source cannot be expanded")
+	}
+	clickLabel(t, d, "全部展开")
+	hitByLabel(t, d, "tdd")
+	clearAndType(t, d, "搜索 Skills", "no-such-source")
+	if !hitByLabel(t, d, "全部展开").Disabled {
+		t.Fatal("fold action enabled without matches")
+	}
+}
+
 func TestDetailFolderRevealsInstalledSkill(t *testing.T) {
 	_, driver, root := newLibraryWindow(t)
 	installStub(t, driver)

@@ -765,35 +765,19 @@ func (p *Page) tabButton(f ui.C, theme gfx.Theme, id gfx.ID, kind tabKind, label
 }
 
 func (p *Page) drawFoldButton(f ui.C, theme gfx.Theme) {
-	hasVisible := false
-	anyOpen := false
+	var fold kit.FoldButton
 	for _, g := range p.groups {
-		if !g.Visible {
-			continue
-		}
-		hasVisible = true
-		if p.isGroupOpen(g) {
-			anyOpen = true
-			break
+		if g.Visible {
+			fold.Include(p.isGroupOpen(g))
 		}
 	}
-	spec := kit.IconButtonSpec{
-		ID:       p.ids.fold,
-		Label:    "全部展开",
-		Icon:     icons.ChevronsUpDown,
-		Disabled: !hasVisible,
-	}
-	if anyOpen {
-		spec.Label = "全部收起"
-		spec.Icon = icons.ChevronsDownUp
-	}
-	if kit.IconButton(f, theme, spec) {
+	if expand, clicked := fold.Draw(f, theme, p.ids.fold); clicked {
 		p.foldOverride = true
 		if p.expanded == nil {
 			p.expanded = map[string]bool{}
 		}
 		for _, g := range p.groups {
-			p.expanded[g.Source] = !anyOpen
+			p.expanded[g.Source] = expand
 		}
 	}
 }
