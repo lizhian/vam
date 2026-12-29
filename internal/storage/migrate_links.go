@@ -100,8 +100,9 @@ func replaceSymlinkAtomic(dir, linkPath, target string) error {
 }
 
 type migratedLink struct {
-	old, new, target string
-	created          bool
+	old, oldTarget string
+	new, target    string
+	created        bool
 }
 
 // MigrateSource upgrades one global source and both previous link formats.
@@ -125,49 +126,25 @@ func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
 			return err
 		}
 	}
-	// Also finish cleanup after interruption between the directory rename and
-	// removing the old links. Their expected target still uses the old safe name.
-	var links []migratedLink
-	if l.dir != "" {
-		for _, sep := range legacySeparators {
-			legacyName := strings.ReplaceAll(name, "@", sep)
-			// A surviving directory owns its own evidence. Only an absent
-			// former name can be a leftover from an interrupted rename.
-			if legacyName != old {
-				if _, err := statGeneratedName(filepath.Join(l.root, legacyName)); err == nil {
-					continue
-				} else if !errors.Is(err, os.ErrNotExist) {
-					return err
-				}
-			}
-			for _, skill := range skills {
-				previous := filepath.Join(l.dir, linkName(legacyName, skill.Name, sep))
-				if !ownsLink(previous, filepath.Join(l.root, legacyName, skill.Name)) {
-					continue
-				}
-				next := l.path(name, skill.Name)
-				desired := filepath.Join(final, skill.Name)
-				if _, err := os.Lstat(next); err == nil {
-					if !ownsLink(next, desired) {
-						return fmt.Errorf("目标路径已存在：%s", next)
-					}
-				} else if !os.IsNotExist(err) {
-					return err
-				}
-				links = append(links, migratedLink{old: previous, new: next, target: desired})
-			}
-		}
+	links, err := l.planLinkMigration(old, name, skills)
+	if err != nil {
+		return err
 	}
 	rollback := func() {
 		for _, link := range links {
 			if link.created {
-				_ = os.Remove(link.new)
+				_ = removeOwnedLink(link.new, link.target)
 			}
 		}
 	}
 	for i := range links {
 		link := &links[i]
-		if ownsLink(link.new, link.target) {
+		state, err := inspectLink(link.new, link.target)
+		if err != nil {
+			rollback()
+			return err
+		}
+		if state == linkOwned {
 			continue
 		}
 		if err := os.Symlink(link.target, link.new); err != nil {
@@ -183,11 +160,59 @@ func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
 		}
 	}
 	for _, link := range links {
-		if err := os.Remove(link.old); err != nil {
+		if err := removeOwnedLink(link.old, link.oldTarget); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (l SkillLinks) planLinkMigration(old, name string, skills []domain.Skill) ([]migratedLink, error) {
+	if l.dir == "" {
+		return nil, nil
+	}
+	// Also finish cleanup after interruption between the directory rename and
+	// removing the old links. Their expected target still uses the old safe name.
+	var links []migratedLink
+	for _, sep := range legacySeparators {
+		legacyName := strings.ReplaceAll(name, "@", sep)
+		// A surviving directory owns its own evidence. Only an absent
+		// former name can be a leftover from an interrupted rename.
+		if legacyName != old {
+			if _, err := statGeneratedName(filepath.Join(l.root, legacyName)); err == nil {
+				continue
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+		}
+		for _, skill := range skills {
+			previous := filepath.Join(l.dir, linkName(legacyName, skill.Name, sep))
+			oldTarget := filepath.Join(l.root, legacyName, skill.Name)
+			state, err := inspectLink(previous, oldTarget)
+			if err != nil {
+				if name == old {
+					// No rename depends on these links. Leave them untouched
+					// and retry on the next startup.
+					return nil, nil
+				}
+				return nil, err
+			}
+			if state != linkOwned {
+				continue
+			}
+			next := l.path(name, skill.Name)
+			desired := filepath.Join(l.root, name, skill.Name)
+			state, err = inspectLink(next, desired)
+			if err != nil {
+				return nil, err
+			}
+			if state == linkForeign {
+				return nil, fmt.Errorf("目标路径已存在：%s", next)
+			}
+			links = append(links, migratedLink{old: previous, oldTarget: oldTarget, new: next, target: desired})
+		}
+	}
+	return links, nil
 }
 
 func (l SkillLinks) migratedName(old string, skills []domain.Skill) (string, error) {
@@ -197,8 +222,16 @@ func (l SkillLinks) migratedName(old string, skills []domain.Skill) (string, err
 		}
 		// a_@_b can also mean a_/_b today, and a___b can be a local
 		// name. Exact links are stronger evidence than the spelling.
-		if l.dir != "" && domain.ValidSourceName(old) && l.hasLink(old, "@", skills) {
-			if l.hasLink(old, sep, skills) {
+		current, err := l.hasLink(old, "@", skills)
+		if err != nil {
+			return "", err
+		}
+		if current {
+			legacy, err := l.hasLink(old, sep, skills)
+			if err != nil {
+				return "", err
+			}
+			if legacy {
 				return "", fmt.Errorf("来源 %q 同时存在新旧格式链接，无法确定名称", old)
 			}
 			return old, nil
@@ -215,12 +248,16 @@ func (l SkillLinks) migratedName(old string, skills []domain.Skill) (string, err
 	return old, nil
 }
 
-func (l SkillLinks) hasLink(source, sep string, skills []domain.Skill) bool {
+func (l SkillLinks) hasLink(source, sep string, skills []domain.Skill) (bool, error) {
+	if l.dir == "" || !domain.ValidSourceName(source) {
+		return false, nil
+	}
 	for _, skill := range skills {
 		link := filepath.Join(l.dir, linkName(source, skill.Name, sep))
-		if ownsLink(link, filepath.Join(l.root, source, skill.Name)) {
-			return true
+		state, err := inspectLink(link, filepath.Join(l.root, source, skill.Name))
+		if err != nil || state == linkOwned {
+			return state == linkOwned, err
 		}
 	}
-	return false
+	return false, nil
 }

@@ -124,6 +124,15 @@ func TestCurrentLinkDisambiguatesFormerSeparators(t *testing.T) {
 			if err := os.Symlink(target, link); err != nil {
 				t.Fatal(err)
 			}
+			restore := interruptLinkCleanup(t, cfg.EnabledDir)
+			if l, err := New(cfg); err == nil {
+				l.Close()
+				t.Error("reinterpreted a source without reading link evidence")
+			}
+			restore()
+			if body, err := os.ReadFile(filepath.Join(link, "SKILL.md")); err != nil || string(body) != "mine" {
+				t.Fatalf("moved the current source: %q %v", body, err)
+			}
 			for range 2 {
 				l, err := New(cfg)
 				if err != nil {

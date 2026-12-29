@@ -357,9 +357,8 @@ func TestRejectDirectoryInPlaceOfSkillBeforePublication(t *testing.T) {
 }
 
 // A loop works even under privileged test users, unlike chmod(000).
-func interruptLinkCleanup(t *testing.T, l *Library) func() {
+func interruptLinkCleanup(t *testing.T, dir string) func() {
 	t.Helper()
-	dir := l.config.EnabledDir
 	if err := os.Rename(dir, dir+".saved"); err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +385,7 @@ func TestFailedLinkCleanupPrecedesAnotherMutation(t *testing.T) {
 			if err := l.SetEnabled("a@b", "code-review", true); err != nil {
 				t.Fatal(err)
 			}
-			restore := interruptLinkCleanup(t, l)
+			restore := interruptLinkCleanup(t, l.config.EnabledDir)
 			l.config.Installer = fakeInstaller{skills: twoSkills().skills[:1]}
 			if err := l.UpdateSource(t.Context(), "a@b", nil).Err; err == nil {
 				t.Error("hid inaccessible link")
@@ -453,7 +452,7 @@ func TestBatchRetriesPendingSourceWithoutBlockingHealthyUpdates(t *testing.T) {
 	if err := l.SetEnabled("a@b", "code-review", true); err != nil {
 		t.Fatal(err)
 	}
-	restore := interruptLinkCleanup(t, l)
+	restore := interruptLinkCleanup(t, l.config.EnabledDir)
 	l.config.Installer = fakeInstaller{skills: twoSkills().skills[:1]}
 	if err := l.UpdateSource(t.Context(), "a@b", nil).Err; err == nil {
 		t.Fatal("expected unfinished cleanup")

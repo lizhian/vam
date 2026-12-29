@@ -77,9 +77,39 @@ func linkTarget(link string) (string, error) {
 	return filepath.Clean(target), nil
 }
 
-func ownsLink(link, target string) bool {
+type linkState uint8
+
+const (
+	linkMissing linkState = iota
+	linkOwned
+	linkForeign
+)
+
+// Reading the target first keeps catalog reads to one operation for both
+// links and missing paths. A failed read of an existing symlink is an error,
+// never evidence that migration or cleanup can disregard it.
+func inspectLink(link, target string) (linkState, error) {
 	actual, err := linkTarget(link)
-	return err == nil && actual == target
+	if err == nil {
+		if actual == target {
+			return linkOwned, nil
+		}
+		return linkForeign, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return linkMissing, nil
+	}
+	info, statErr := statGeneratedName(link)
+	if errors.Is(statErr, os.ErrNotExist) {
+		return linkMissing, nil
+	}
+	if statErr != nil {
+		return 0, statErr
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return linkForeign, nil
+	}
+	return 0, err
 }
 
 // Enabled requires both an owned link and a usable skill document.
@@ -88,7 +118,7 @@ func (l SkillLinks) Enabled(source, skill string) bool {
 		return false
 	}
 	link := l.path(source, skill)
-	if !ownsLink(link, filepath.Join(l.root, source, skill)) {
+	if state, err := inspectLink(link, filepath.Join(l.root, source, skill)); err != nil || state != linkOwned {
 		return false
 	}
 	dir, err := SkillDirectory(l.root, source, skill)
@@ -134,8 +164,11 @@ func (l SkillLinks) Set(source, skill string, on bool) error {
 	}
 	link := l.path(source, skill)
 	target := filepath.Join(l.root, source, skill)
-	_, err := statGeneratedName(link)
-	if errors.Is(err, os.ErrNotExist) {
+	state, err := inspectLink(link, target)
+	if err != nil {
+		return err
+	}
+	if state == linkMissing {
 		if !on {
 			return nil
 		}
@@ -150,10 +183,7 @@ func (l SkillLinks) Set(source, skill string, on bool) error {
 		}
 		return os.Symlink(target, link)
 	}
-	if err != nil {
-		return err
-	}
-	if !ownsLink(link, target) {
+	if state == linkForeign {
 		return fmt.Errorf("路径已被占用，保留原内容：%s", link)
 	}
 	if on {
@@ -174,23 +204,13 @@ func (l SkillLinks) RemoveIfOwned(source, skill string) error {
 		}
 		return err
 	}
-	link := l.path(source, skill)
-	info, err := statGeneratedName(link)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+	return removeOwnedLink(l.path(source, skill), filepath.Join(l.root, source, skill))
+}
+
+func removeOwnedLink(link, target string) error {
+	state, err := inspectLink(link, target)
+	if err != nil || state != linkOwned {
 		return err
-	}
-	if info.Mode()&os.ModeSymlink == 0 {
-		return nil
-	}
-	actual, err := linkTarget(link)
-	if err != nil {
-		return err
-	}
-	if actual != filepath.Join(l.root, source, skill) {
-		return nil
 	}
 	return os.Remove(link)
 }
