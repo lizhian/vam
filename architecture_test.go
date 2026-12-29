@@ -39,6 +39,11 @@ var read = disk.Readlink`, "SkillLinks"},
 		{"internal/projects/save.go", `package projects; import files "os";func save(){files.OpenFile("x",files.O_WRONLY|files.O_TRUNC,0600)}`, "storage"},
 		{"internal/projects/open.go", `package projects;import db "example/internal/sqlitefile";var open=db.Open`, "writable"},
 		{"internal/domain/model.go", `package domain; import _ "example/internal/storage"`, "disallowed dependency"},
+		{"storage/write.go", `package storage;import "os";var write=os.WriteFile`, "declare"},
+		{"internal/domain/alias.go", `package domain;import _ "example/storage"`, "disallowed dependency"},
+		{"internal/projects/legacy.go", `package projects;import old "io/ioutil";var write=old.WriteFile`, "storage"},
+		{"internal/settings/root.go", `package settings;import "os";func save(){dir,_:=os.OpenRoot(".");dir.WriteFile("settings.json",nil,0600)}`, "storage"},
+		{"main_process.go", `package main;import system "os";var launch=system.StartProcess`, "skillinstall"},
 		{"internal/projects/read.go", `package projects;import "os";var read=os.Open`, ""},
 		{"internal/projects/save_test.go", `package projects;import "os";var write=os.WriteFile`, ""},
 	}
@@ -60,26 +65,26 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 	t.Helper()
 	var issues []string
 	report := func(format string, args ...any) { issues = append(issues, fmt.Sprintf(format, args...)) }
-	prefix := module + "/internal/"
+	prefix := module + "/"
 	allowed := map[string][]string{
-		".":              {"domain", "library", "projects", "settings", "storage", "instructions", "shell", "skillinstall"},
-		"domain":         nil,
-		"storage":        {"domain"},
-		"sqlitefile":     nil,
-		"library":        {"storage", "domain", "sqlitefile"},
-		"skillinstall":   {"storage", "domain"},
-		"instructions":   {"storage"},
-		"projects":       {"domain", "instructions", "storage", "sqlitefile"},
-		"settings":       {"storage"},
-		"icons":          nil,
-		"version":        nil,
-		"kit":            {"icons", "version"},
-		"pages":          {"kit"},
-		"pages/agentsmd": {"pages", "kit", "instructions"},
-		"pages/projects": {"pages", "kit", "icons", "domain", "instructions", "projects"},
-		"pages/settings": {"pages", "kit", "settings"},
-		"pages/skills":   {"pages", "kit", "icons", "domain"},
-		"shell":          {"pages", "pages/agentsmd", "pages/projects", "pages/settings", "pages/skills", "kit", "domain", "projects", "settings"},
+		".":                       {"internal/domain", "internal/library", "internal/projects", "internal/settings", "internal/storage", "internal/instructions", "internal/shell", "internal/skillinstall"},
+		"internal/domain":         nil,
+		"internal/storage":        {"internal/domain"},
+		"internal/sqlitefile":     nil,
+		"internal/library":        {"internal/storage", "internal/domain", "internal/sqlitefile"},
+		"internal/skillinstall":   {"internal/storage", "internal/domain"},
+		"internal/instructions":   {"internal/storage"},
+		"internal/projects":       {"internal/domain", "internal/instructions", "internal/storage", "internal/sqlitefile"},
+		"internal/settings":       {"internal/storage"},
+		"internal/icons":          nil,
+		"internal/version":        nil,
+		"internal/kit":            {"internal/icons", "internal/version"},
+		"internal/pages":          {"internal/kit"},
+		"internal/pages/agentsmd": {"internal/pages", "internal/kit", "internal/instructions"},
+		"internal/pages/projects": {"internal/pages", "internal/kit", "internal/icons", "internal/domain", "internal/instructions", "internal/projects"},
+		"internal/pages/settings": {"internal/pages", "internal/kit", "internal/settings"},
+		"internal/pages/skills":   {"internal/pages", "internal/kit", "internal/icons", "internal/domain"},
+		"internal/shell":          {"internal/pages", "internal/pages/agentsmd", "internal/pages/projects", "internal/pages/settings", "internal/pages/skills", "internal/kit", "internal/domain", "internal/projects", "internal/settings"},
 	}
 	checkDependencyGraph(t, allowed)
 	files := token.NewFileSet()
@@ -96,10 +101,11 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			return nil
 		}
-		pkg := strings.TrimPrefix(path.Dir(name), "internal/")
+		pkg := path.Dir(name)
 		deps, known := allowed[pkg]
 		if !known {
 			report("%s: declare the dependency direction of %s in TestArchitecture", name, pkg)
+			return nil
 		}
 		data, err := fs.ReadFile(root, name)
 		if err != nil {
@@ -120,12 +126,12 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 				alias = spec.Name.Name
 			}
 			imports[alias] = target
-			internal, local := strings.CutPrefix(target, prefix)
+			dep, local := strings.CutPrefix(target, prefix)
 			switch {
 			case alias == ".":
 				report("%s: use a qualified import for %s", files.Position(spec.Pos()), target)
-			case local && !slices.Contains(deps, internal):
-				report("%s: disallowed dependency %s → %s", files.Position(spec.Pos()), pkg, internal)
+			case local && !slices.Contains(deps, dep):
+				report("%s: disallowed dependency %s → %s", files.Position(spec.Pos()), pkg, dep)
 			case !allowedImport(pkg, target):
 				report("%s: %s cannot import %s", files.Position(spec.Pos()), pkg, target)
 			}
@@ -141,24 +147,30 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 			}
 			call := imports[id.Name] + "." + sel.Sel.Name
 			switch call {
-			case prefix + "sqlitefile.Open":
-				if pkg != "library" {
+			case prefix + "internal/sqlitefile.Open":
+				if pkg != "internal/library" {
 					report("%s: only the skill index can open a writable database", files.Position(n.Pos()))
 				}
 			case "database/sql.Open", "database/sql.OpenDB":
-				if pkg != "sqlitefile" {
+				if pkg != "internal/sqlitefile" {
 					report("%s: use sqlitefile for database paths and access modes", files.Position(n.Pos()))
 				}
+			case "os.StartProcess", "syscall.StartProcess", "syscall.ForkExec", "syscall.Exec", "golang.org/x/sys/unix.Exec":
+				if pkg != "internal/skillinstall" {
+					report("%s: start child processes only in skillinstall", files.Position(n.Pos()))
+				}
 			case "os.Readlink":
-				if pkg != "storage" {
+				if pkg != "internal/storage" {
 					report("%s: use storage.SkillLinks for link ownership", files.Position(n.Pos()))
 				}
-			case "os.CreateTemp", "os.Create", "os.OpenFile", "os.WriteFile", "os.Truncate", "os.Rename", "os.Remove", "os.RemoveAll", "os.Mkdir", "os.MkdirAll", "os.MkdirTemp", "os.Symlink", "os.Link":
-				if pkg != "storage" && pkg != "library" {
+			case "os.OpenFile", "os.OpenRoot", "os.Create", "os.CreateTemp", "os.WriteFile", "os.Truncate",
+				"os.Rename", "os.Remove", "os.RemoveAll", "os.Mkdir", "os.MkdirAll", "os.MkdirTemp", "os.Symlink", "os.Link",
+				"io/ioutil.WriteFile", "io/ioutil.TempFile", "io/ioutil.TempDir":
+				if pkg != "internal/storage" && pkg != "internal/library" {
 					report("%s: use storage for file mutations, or os.Open for reading", files.Position(n.Pos()))
 				}
 			case "github.com/vivaui/viva/app.RevealPath":
-				if pkg != "pages" {
+				if pkg != "internal/pages" {
 					report("%s: use pages.FolderOpener", files.Position(n.Pos()))
 				}
 			}
@@ -175,16 +187,16 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 func allowedImport(pkg, target string) bool {
 	switch target {
 	case "database/sql":
-		return pkg == "library" || pkg == "projects" || pkg == "sqlitefile"
+		return pkg == "internal/library" || pkg == "internal/projects" || pkg == "internal/sqlitefile"
 	case "modernc.org/sqlite":
-		return pkg == "sqlitefile"
+		return pkg == "internal/sqlitefile"
 	case "os/exec":
-		return pkg == "skillinstall"
-	case "os", "io/fs", "net/http", "syscall":
-		return pkg != "domain"
+		return pkg == "internal/skillinstall"
+	case "os", "io/fs", "io/ioutil", "net/http", "syscall":
+		return pkg != "internal/domain"
 	}
 	if strings.HasPrefix(target, "github.com/vivaui/viva/") {
-		return pkg == "." || pkg == "shell" || pkg == "icons" || pkg == "kit" || pkg == "pages" || strings.HasPrefix(pkg, "pages/")
+		return pkg == "." || pkg == "internal/shell" || pkg == "internal/icons" || pkg == "internal/kit" || pkg == "internal/pages" || strings.HasPrefix(pkg, "internal/pages/")
 	}
 	return true
 }
