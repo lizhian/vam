@@ -34,6 +34,11 @@ type row struct {
 	id, before, grip, toggle      gfx.ID
 	label, beforeLabel, dragLabel string
 }
+type pageIDs struct {
+	search, root, name, tagQuery gfx.ID
+	add                          kit.IconButtonSpec
+}
+
 type Page struct {
 	pages.Base
 	tree               *gfx.Tree
@@ -46,7 +51,7 @@ type Page struct {
 	view               instructions.View
 	editor             *editorView
 	drafts             map[string]*draft
-	ids                map[string]gfx.ID
+	ids                pageIDs
 	rows               []row
 	visible            map[string]bool
 	query              string
@@ -72,9 +77,11 @@ type Page struct {
 }
 
 func New(tree *gfx.Tree, scope gfx.Scope, opts Options) *Page {
-	p := &Page{tree: tree, scope: scope, opts: opts, drafts: map[string]*draft{}, ids: map[string]gfx.ID{}}
-	for _, name := range []string{"search", "list", "add", "body", "name", "tags", "tag-query", "root", "resolve", "retry", "preview", "source", "split", "format", "find", "find-prev", "find-next", "find-close", "source-scroll", "preview-scroll", "preview-thumb", "preview-text", "load-images", "links", "copy-code", "title", "splitter"} {
-		p.ids[name] = tree.ID(scope, name)
+	p := &Page{tree: tree, scope: scope, opts: opts, drafts: map[string]*draft{}}
+	p.ids = pageIDs{
+		search: tree.ID(scope, "search"), root: tree.ID(scope, "root"),
+		name: tree.ID(scope, "name"), tagQuery: tree.ID(scope, "tag-query"),
+		add: kit.IconButtonSpec{ID: tree.ID(scope, "add"), Label: "新建片段", Icon: icons.SquarePen},
 	}
 	p.modal = p.NewModal(tree, scope, "dialog")
 	p.split.Pos = 244
@@ -365,7 +372,7 @@ func (p *Page) Overlay(c *gfx.Canvas, theme gfx.Theme) {
 	p.editor.paint(c, theme)
 	p.autosave(c)
 	if p.tagsOpen && p.tagFocus {
-		c.RequestFocus(p.ids["tag-query"])
+		c.RequestFocus(p.ids.tagQuery)
 		p.tagFocus = false
 	}
 }
@@ -376,19 +383,19 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 	}
 	ui.Column(f).Width(width).Background(theme.Card).PadSides(8, 8, 12, 8).Gap(0).Children(func() {
 		ui.Row(f).FillWidth().Height(24).PadSides(0, 0, 0, 0).Gap(6).MovesWindow().Children(func() {
-			if ui.TextField(f, &p.search, "搜索标题、正文和标签", "搜索片段…", ui.WithID(p.ids["search"])).Basis(0).Grow(1).FillWidth().Height(24).FontSize(12).Changed() {
+			if ui.TextField(f, &p.search, "搜索标题、正文和标签", "搜索片段…", ui.WithID(p.ids.search)).Basis(0).Grow(1).FillWidth().Height(24).FontSize(12).Changed() {
 				p.query = p.search.Text()
 				p.visible = p.visibleRows()
 			}
 
-			if p.icon(f, theme, "add", "新建片段", icons.SquarePen) {
+			if kit.IconButton(f, theme, p.ids.add) {
 				p.create()
 			}
 		})
 		ui.Slot(f).Height(7)
 		ui.Divider(f).Background(theme.Border)
 		ui.Slot(f).Height(4)
-		ui.Scroll(f.Key("instruction-list")).Grow(1).FillWidth().HitWith(p.ids["root"], "片段列表", gfx.HitOptions{Role: gfx.RoleGroup, SkipTab: true}).DropTarget(&p.dragState, p.acceptDrop, p.dropOn).Children(func() {
+		ui.Scroll(f.Key("instruction-list")).Grow(1).FillWidth().HitWith(p.ids.root, "片段列表", gfx.HitOptions{Role: gfx.RoleGroup, SkipTab: true}).DropTarget(&p.dragState, p.acceptDrop, p.dropOn).Children(func() {
 			visible := p.visible
 			for i := range p.rows {
 				r := &p.rows[i]
@@ -402,9 +409,6 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 			}
 		})
 	})
-}
-func (p *Page) icon(f ui.C, theme gfx.Theme, id, label string, icon gfx.Icon) bool {
-	return iconAction(f, theme, p.ids[id], label, icon)
 }
 func (p *Page) visibleRows() map[string]bool {
 	visible := make(map[string]bool, len(p.rows))
@@ -476,7 +480,7 @@ func (p *Page) Dialog(f ui.C, theme gfx.Theme) {
 	p.modal.Draw(f, kit.ModalSpec{Title: title, Width: 480}, func() {
 		switch p.action {
 		case "create":
-			ui.TextField(f, &p.name, "名称", "名称", ui.WithID(p.ids["name"])).FillWidth()
+			ui.TextField(f, &p.name, "名称", "名称", ui.WithID(p.ids.name)).FillWidth()
 		case "resolve":
 			ui.Paragraph(f, "AGENTS.md 已被外部修改。选择如何处理后恢复自动生成。", 3)
 		case "close":

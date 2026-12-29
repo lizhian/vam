@@ -10,17 +10,12 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
-// Toolbar buttons share their geometry and tint with the Skills page.
-func iconAction(f ui.C, theme gfx.Theme, id gfx.ID, label string, icon gfx.Icon) bool {
-	return kit.IconButton(f, theme, kit.IconButtonSpec{ID: id, Label: label, Icon: icon})
-}
-
 func (v *editorView) declare(f ui.C, theme gfx.Theme) {
 	v.slotted = false
 	n := v.p.store.Data.Snippet(v.selected)
 	if n == nil {
 		ui.Row(f).Height(24).Children(func() {
-			if iconAction(f, theme, v.ids["library"], "显示 / 隐藏片段列表", icons.PanelLeft) {
+			if kit.IconButton(f, theme, v.ids.library) {
 				v.p.toggleLibrary()
 			}
 		})
@@ -43,20 +38,20 @@ func (v *editorView) declare(f ui.C, theme gfx.Theme) {
 	_, trailing := f.TitlebarInsets()
 	ui.Flow(f).FillWidth().PadRight(trailing).Gap(6).LineGap(4).MovesWindow().Children(func() {
 		ui.Row(f).Basis(0).Grow(1).MinWidth(160).Height(24).Items(ui.Center).Gap(6).Children(func() {
-			if iconAction(f, theme, v.ids["library"], "显示 / 隐藏片段列表", icons.PanelLeft) {
+			if kit.IconButton(f, theme, v.ids.library) {
 				v.p.toggleLibrary()
 			}
-			ui.TextField(f, &v.titleField, "片段名称", "无标题", ui.WithID(v.ids["title"])).Basis(0).Grow(1).FillWidth().Height(24).PadSides(0, 8, 0, 8).FontSize(12).Bold().Color(theme.Foreground).Background(theme.Background).Border(0, theme.Background).Shadow(gfx.ShadowNone)
+			ui.TextField(f, &v.titleField, "片段名称", "无标题", ui.WithID(v.ids.title)).Basis(0).Grow(1).FillWidth().Height(24).PadSides(0, 8, 0, 8).FontSize(12).Bold().Color(theme.Foreground).Background(theme.Background).Border(0, theme.Background).Shadow(gfx.ShadowNone)
 		})
 		ui.Row(f).Height(24).Items(ui.Center).Gap(6).Shrink(0).Children(func() {
-			tagButton := ui.Row(f).Size(24, 24).Radius(6).Center().HitWith(v.ids["tags"], "管理标签", gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand}).Tooltip("管理标签").Hover(ui.Look{}.Background(theme.Hover)).Children(func() { ui.Icon(f, icons.Tags).Size(16, 16).Color(theme.MutedForeground) })
+			tagButton := ui.Row(f).Size(24, 24).Radius(6).Center().HitWith(v.ids.tags, "管理标签", gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand}).Tooltip("管理标签").Hover(ui.Look{}.Background(theme.Hover)).Children(func() { ui.Icon(f, icons.Tags).Size(16, 16).Color(theme.MutedForeground) })
 			if tagButton.Clicked() {
 				v.openTags()
 			}
 			v.p.drawTagsPopover(f, tagButton, min(max(v.bodyWidth/2, 340), max(1, f.Bounds().Width-24)))
 
 			if !v.requests.Empty() {
-				if iconAction(f, theme, v.ids["load-images"], "加载图片", icons.Image) {
+				if kit.IconButton(f, theme, v.ids.loadImages) {
 					v.loadImages()
 				}
 			}
@@ -72,7 +67,7 @@ func (v *editorView) declare(f ui.C, theme gfx.Theme) {
 		ui.Divider(f).Background(theme.Border)
 		ui.Slot(f).Height(4)
 	}
-	if v.mode != "preview" {
+	if v.mode != modePreview {
 		ui.Row(f).FillWidth().Gap(0).Items(ui.Center).Children(func() {
 			ui.Flow(f).Basis(356).Shrink(1).Gap(6).LineGap(2).Children(func() {
 				for i := range formatCommands {
@@ -89,7 +84,7 @@ func (v *editorView) declare(f ui.C, theme gfx.Theme) {
 	}
 	if v.findOpen {
 		ui.Row(f).FillWidth().Items(ui.Center).Gap(4).Children(func() {
-			ui.TextField(f, &v.findField, "文内查找", "文内查找", ui.WithID(v.ids["find"])).Grow(1)
+			ui.TextField(f, &v.findField, "文内查找", "文内查找", ui.WithID(v.ids.find)).Grow(1)
 			if ui.Button(f, "上一处").XSmall().Clicked() {
 				v.stepFind(false)
 			}
@@ -106,13 +101,20 @@ func (v *editorView) declare(f ui.C, theme gfx.Theme) {
 	v.slotted = true
 }
 
+// Stored values in view.json.
+const (
+	modeSource  = "source"
+	modeSplit   = "split"
+	modePreview = "preview"
+)
+
 var workspaceModes = [...]struct {
 	mode, label string
 	icon        gfx.Icon
 }{
-	{"source", "源码", icons.CodeXml},
-	{"split", "分栏", icons.Columns2},
-	{"preview", "预览", icons.Eye},
+	{modeSource, "源码", icons.CodeXml},
+	{modeSplit, "分栏", icons.Columns2},
+	{modePreview, "预览", icons.Eye},
 }
 
 type formatCommand struct {
@@ -195,16 +197,16 @@ func (v *editorView) drawModes(d *ui.DrawContext) {
 		if v.mode == m.mode {
 			variant = components.ButtonSecondary
 		}
-		v.modeOptions[i] = components.ButtonGroupOption{ID: v.ids[m.mode], Variant: variant}
+		v.modeOptions[i].Variant = variant
 	}
 	first := len(d.Canvas.Hits())
 	result := components.BeginButtonGroup(d.Canvas, d.Theme.WithControlHeight(24), d.Rect, v.modeOptions[:]).Paint()
 	for i, m := range workspaceModes {
-		x := d.Rect.X + (float32(i)+.5)*(d.Rect.Width/3) - 8
+		x := d.Rect.X + (float32(i)+.5)*(d.Rect.Width/float32(len(workspaceModes))) - 8
 		d.Canvas.DrawIcon(m.icon, gfx.Rect{X: x, Y: d.Rect.Y + (d.Rect.Height-16)/2, Width: 16, Height: 16}, d.Theme.Foreground)
 		for j := first; j < len(d.Canvas.Hits()); j++ {
 			hit := &d.Canvas.Hits()[j]
-			if hit.ID == v.ids[m.mode] {
+			if hit.ID == v.modeOptions[i].ID {
 				hit.Label = m.label
 				hit.Hint = m.label
 				hit.Selected = v.mode == m.mode
@@ -212,8 +214,8 @@ func (v *editorView) drawModes(d *ui.DrawContext) {
 		}
 	}
 	if id, ok := result.Clicked(); ok {
-		for _, m := range workspaceModes {
-			if id == v.ids[m.mode] {
+		for i, m := range workspaceModes {
+			if id == v.modeOptions[i].ID {
 				v.mode = m.mode
 				v.p.persistView()
 				break

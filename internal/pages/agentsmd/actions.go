@@ -16,7 +16,7 @@ func (p *Page) Shortcut(e gfx.KeyEvent) gfx.EventResult  { return p.editor.key(e
 func (p *Page) Key(e gfx.KeyEvent) gfx.EventResult       { return p.editor.key(e) }
 func (p *Page) TextInput(ctx app.TextInputContext) *app.TextInput {
 	v := p.editor
-	if ctx.ID != v.ids["body"] && ctx.ID != v.ids["title"] {
+	if ctx.ID != v.ids.body && ctx.ID != v.ids.title {
 		return p.Base.TextInput(ctx)
 	}
 	d := v.binding
@@ -24,7 +24,7 @@ func (p *Page) TextInput(ctx app.TextInputContext) *app.TextInput {
 		return nil
 	}
 	input, editor := &d.bodyInput, d.body
-	if ctx.ID == v.ids["title"] {
+	if ctx.ID == v.ids.title {
 		input, editor = &d.titleInput, d.title
 	}
 	input.State = app.TextStateOf(editor)
@@ -48,7 +48,7 @@ func (p *Page) dropDestination(source, target gfx.ID) (row, string, bool) {
 	if !found {
 		return src, "", false
 	}
-	if target == p.ids["root"] {
+	if target == p.ids.root {
 		return src, "", true
 	}
 	for _, r := range p.rows {

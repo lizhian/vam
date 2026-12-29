@@ -138,7 +138,7 @@ func TestEditorCompositionNotSavedUntilCommit(t *testing.T) {
 	p, _ := testPage(t)
 	v := p.editor
 	d := p.buffer(v.selected)
-	input := p.TextInput(app.TextInputContext{ID: v.ids["body"]})
+	input := p.TextInput(app.TextInputContext{ID: v.ids.body})
 	input.OnEvent(app.TextEvent{Kind: app.TextSetMarked, Text: "输入", MarkedSelection: app.TextRange{Start: 2, End: 2}})
 	if p.flush() {
 		t.Fatal("saved composing text")
@@ -537,7 +537,7 @@ func TestDraftInputEventsCannotReachAnotherBinding(t *testing.T) {
 	other := p.store.Data.Add("other", "second")
 	d := p.buffer(first)
 	want := d.body.String()
-	old := p.TextInput(app.TextInputContext{ID: v.ids["body"]}).OnEvent
+	old := p.TextInput(app.TextInputContext{ID: v.ids.body}).OnEvent
 	p.selectSnippet(other)
 	late := app.TextEvent{Kind: app.TextInsert, Text: "late"}
 	old(late)
@@ -545,7 +545,7 @@ func TestDraftInputEventsCannotReachAnotherBinding(t *testing.T) {
 		t.Error("stale input edited a different selection")
 	}
 	p.selectSnippet(first)
-	p.TextInput(app.TextInputContext{ID: v.ids["body"]})
+	p.TextInput(app.TextInputContext{ID: v.ids.body})
 	old(late)
 	if d.body.String() != want {
 		t.Error("an obsolete binding was revived by revisiting its snippet")
@@ -580,8 +580,8 @@ func BenchmarkFocusedEditorPaint(b *testing.B) {
 
 func TestDraftProvidersReuseTheBindingWithoutMixingOverlays(t *testing.T) {
 	p, _ := testPage(t)
-	body := app.TextInputContext{ID: p.editor.ids["body"]}
-	title := app.TextInputContext{ID: p.editor.ids["title"]}
+	body := app.TextInputContext{ID: p.editor.ids.body}
+	title := app.TextInputContext{ID: p.editor.ids.title}
 	b, n := p.TextInput(body), p.TextInput(title)
 	if !b.HideNativeOverlays || n.HideNativeOverlays || n.State.Value == b.State.Value {
 		t.Fatal("the two editors shared their presentation")
@@ -619,5 +619,39 @@ func TestFormattingToolbarAppliesToTheSelectedRunes(t *testing.T) {
 				t.Fatalf("formatted body %q, want %q", got, expected)
 			}
 		})
+	}
+}
+
+func TestWorkspaceModesKeepStableSelectionAndStoredNames(t *testing.T) {
+	p, cfg := testPage(t)
+	driver, err := app.NewDriver(cfg, new(gfx.Canvas))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer driver.Close()
+	seen := map[gfx.ID]string{}
+	labels := map[string]string{"源码": "source", "分栏": "split", "预览": "preview"}
+	for _, label := range []string{"分栏", "预览", "源码"} {
+		click(t, driver, label)
+		if p.editor.mode != labels[label] || p.store.LoadView().Mode != labels[label] {
+			t.Errorf("%s: selected %s, persisted %s", label, p.editor.mode, p.store.LoadView().Mode)
+		}
+		count := 0
+		for _, hit := range driver.Snapshot().Hits {
+			if _, ok := labels[hit.Label]; !ok {
+				continue
+			}
+			count++
+			if hit.ID.IsZero() || hit.Selected != (hit.Label == label) || hit.Hint != hit.Label {
+				t.Errorf("invalid mode hit: %+v", hit)
+			}
+			if prior := seen[hit.ID]; prior != "" && prior != hit.Label {
+				t.Errorf("%s and %s share an ID", prior, hit.Label)
+			}
+			seen[hit.ID] = hit.Label
+		}
+		if count != 3 || len(seen) != 3 {
+			t.Fatalf("unstable mode controls: %d hits, %v", count, seen)
+		}
 	}
 }
