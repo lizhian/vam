@@ -61,8 +61,12 @@ func (l SkillLinks) checkDir(create bool) error {
 	return nil
 }
 
-func (l SkillLinks) path(source, skill string) string {
-	return filepath.Join(l.dir, linkName(source, skill, "@"))
+// A managed name and its expected target stay paired through preflight,
+// migration, cleanup and rollback.
+type skillLink struct{ path, target string }
+
+func (l SkillLinks) link(source, skill, sep string) skillLink {
+	return skillLink{path: filepath.Join(l.dir, linkName(source, skill, sep)), target: filepath.Join(l.root, source, skill)}
 }
 
 // Ownership must survive removal of the target. Never EvalSymlinks here.
@@ -82,8 +86,11 @@ type linkState uint8
 const (
 	linkMissing linkState = iota
 	linkOwned
+	linkBroken
 	linkForeign
 )
+
+func (state linkState) owned() bool { return state == linkOwned || state == linkBroken }
 
 // ENOENT can mean a missing link or an offline parent symlink. A write
 // may rely on absence only if the closest existing ancestor is reachable.
@@ -104,10 +111,10 @@ func checkLinkParent(dir string) error {
 	}
 }
 
-func inspectLink(link, target string) (linkState, error) {
-	info, err := statGeneratedName(link)
+func (link skillLink) inspect() (linkState, error) {
+	info, err := statGeneratedName(link.path)
 	if errors.Is(err, os.ErrNotExist) {
-		return linkMissing, checkLinkParent(filepath.Dir(link))
+		return linkMissing, checkLinkParent(filepath.Dir(link.path))
 	}
 	if err != nil {
 		return 0, err
@@ -115,14 +122,37 @@ func inspectLink(link, target string) (linkState, error) {
 	if info.Mode()&os.ModeSymlink == 0 {
 		return linkForeign, nil
 	}
-	actual, err := linkTarget(link)
+	return link.destination()
+}
+
+// A lexically owned link can be broken (missing/..) or reach a different
+// tree. Broken links are still ours to repair or remove. Redirects are not.
+func (link skillLink) destination() (linkState, error) {
+	actual, err := linkTarget(link.path)
 	if err != nil {
 		return 0, err
 	}
-	if actual == target {
-		return linkOwned, nil
+	if actual != link.target {
+		return linkForeign, nil
 	}
-	return linkForeign, nil
+	reached, err := os.Stat(link.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return linkBroken, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	expected, err := os.Stat(link.target)
+	if errors.Is(err, os.ErrNotExist) {
+		return linkForeign, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if !os.SameFile(reached, expected) {
+		return linkForeign, nil
+	}
+	return linkOwned, nil
 }
 
 // Enabled requires both an owned link and a usable skill document.
@@ -130,22 +160,13 @@ func (l SkillLinks) Enabled(source, skill string) bool {
 	if l.checkDir(false) != nil {
 		return false
 	}
-	link := l.path(source, skill)
 	// Reads need no proof of absence. Missing and offline both mean off.
-	actual, err := linkTarget(link)
-	if err != nil {
+	state, err := l.link(source, skill, "@").destination()
+	if err != nil || state != linkOwned {
 		return false
 	}
 	dir, err := SkillDirectory(l.root, source, skill)
-	if err != nil || actual != dir {
-		return false
-	}
-	target, err := os.Stat(dir)
-	if err != nil {
-		return false
-	}
-	reached, err := os.Stat(link)
-	return err == nil && os.SameFile(target, reached) && CheckSkillDocument(dir) == nil
+	return err == nil && CheckSkillDocument(dir) == nil
 }
 
 // Link prefixes and former separators can make a generated name longer
@@ -177,34 +198,36 @@ func (l SkillLinks) Set(source, skill string, on bool) error {
 		}
 		return err
 	}
-	link := l.path(source, skill)
-	target := filepath.Join(l.root, source, skill)
-	state, err := inspectLink(link, target)
+	link := l.link(source, skill, "@")
+	state, err := link.inspect()
 	if err != nil {
 		return err
 	}
-	if state == linkMissing {
-		if !on {
+	if state == linkForeign {
+		return fmt.Errorf("路径已被占用，保留原内容：%s", link.path)
+	}
+	if !on {
+		if state == linkMissing {
 			return nil
 		}
-		// A project can be working from an older library snapshot.
-		if l.project {
-			if _, err := SkillDirectory(l.root, source, skill); err != nil {
-				return err
-			}
-			if err := CheckSkillDocument(target); err != nil {
-				return err
-			}
+		return os.Remove(link.path)
+	}
+	// Projects may be applying an older snapshot, including to an existing link.
+	if l.project {
+		if _, err := SkillDirectory(l.root, source, skill); err != nil {
+			return err
 		}
-		return os.Symlink(target, link)
+		if err := CheckSkillDocument(link.target); err != nil {
+			return err
+		}
 	}
-	if state == linkForeign {
-		return fmt.Errorf("路径已被占用，保留原内容：%s", link)
+	if state == linkMissing {
+		return os.Symlink(link.target, link.path)
 	}
-	if on {
-		return nil
+	if state == linkBroken {
+		return link.replace(link.target)
 	}
-	return os.Remove(link)
+	return nil
 }
 
 // RemoveIfOwned ignores foreign entries. An unreadable link is different:
@@ -219,13 +242,13 @@ func (l SkillLinks) RemoveIfOwned(source, skill string) error {
 		}
 		return err
 	}
-	return removeOwnedLink(l.path(source, skill), filepath.Join(l.root, source, skill))
+	return l.link(source, skill, "@").removeIfOwned()
 }
 
-func removeOwnedLink(link, target string) error {
-	state, err := inspectLink(link, target)
-	if err != nil || state != linkOwned {
+func (link skillLink) removeIfOwned() error {
+	state, err := link.inspect()
+	if err != nil || !state.owned() {
 		return err
 	}
-	return os.Remove(link)
+	return os.Remove(link.path)
 }

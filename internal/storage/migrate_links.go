@@ -51,7 +51,8 @@ func (l SkillLinks) RewriteRoot(oldRoot string) error {
 		if !matchesLink(entry.Name(), rel) {
 			continue
 		}
-		if err := replaceSymlinkAtomic(l.dir, linkPath, filepath.Join(l.root, rel)); err != nil {
+		link := skillLink{path: linkPath, target: resolved}
+		if err := link.replace(filepath.Join(l.root, rel)); err != nil {
 			failures = append(failures, err)
 		}
 	}
@@ -76,7 +77,8 @@ func matchesLink(name, rel string) bool {
 	return false
 }
 
-func replaceSymlinkAtomic(dir, linkPath, target string) error {
+func (link skillLink) replace(target string) error {
+	dir := filepath.Dir(link.path)
 	for range 8 {
 		var buf [6]byte
 		if _, err := rand.Read(buf[:]); err != nil {
@@ -90,19 +92,25 @@ func replaceSymlinkAtomic(dir, linkPath, target string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.Rename(tmpPath, linkPath); err != nil {
+		if state, err := link.inspect(); err != nil || !state.owned() {
+			_ = os.Remove(tmpPath)
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("软链已变化，保留原内容：%s", link.path)
+		}
+		if err := os.Rename(tmpPath, link.path); err != nil {
 			_ = os.Remove(tmpPath)
 			return err
 		}
 		return nil
 	}
-	return fmt.Errorf("无法为迁移创建临时软链：%s", linkPath)
+	return fmt.Errorf("无法创建临时软链：%s", link.path)
 }
 
 type migratedLink struct {
-	old, oldTarget string
-	new, target    string
-	created        bool
+	old, new skillLink
+	created  bool
 }
 
 // MigrateSource upgrades a scanned source and both previous link formats.
@@ -129,21 +137,21 @@ func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
 	rollback := func() {
 		for _, link := range links {
 			if link.created {
-				_ = removeOwnedLink(link.new, link.target)
+				_ = link.new.removeIfOwned()
 			}
 		}
 	}
 	for i := range links {
 		link := &links[i]
-		state, err := inspectLink(link.new, link.target)
+		state, err := link.new.inspect()
 		if err != nil {
 			rollback()
 			return err
 		}
-		if state == linkOwned {
+		if state.owned() {
 			continue
 		}
-		if err := os.Symlink(link.target, link.new); err != nil {
+		if err := os.Symlink(link.new.target, link.new.path); err != nil {
 			rollback()
 			return err
 		}
@@ -161,7 +169,7 @@ func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
 		}
 	}
 	for _, link := range links {
-		if err := removeOwnedLink(link.old, link.oldTarget); err != nil {
+		if err := link.old.removeIfOwned(); err != nil {
 			return err
 		}
 	}
@@ -187,9 +195,8 @@ func (l SkillLinks) planLinkMigration(old, name string, skills []domain.Skill) (
 			}
 		}
 		for _, skill := range skills {
-			previous := filepath.Join(l.dir, linkName(legacyName, skill.Name, sep))
-			oldTarget := filepath.Join(l.root, legacyName, skill.Name)
-			state, err := inspectLink(previous, oldTarget)
+			previous := l.link(legacyName, skill.Name, sep)
+			state, err := previous.inspect()
 			if err != nil {
 				if name == old {
 					// No rename depends on these links. Leave them untouched
@@ -198,19 +205,18 @@ func (l SkillLinks) planLinkMigration(old, name string, skills []domain.Skill) (
 				}
 				return nil, err
 			}
-			if state != linkOwned {
+			if !state.owned() {
 				continue
 			}
-			next := l.path(name, skill.Name)
-			desired := filepath.Join(l.root, name, skill.Name)
-			state, err = inspectLink(next, desired)
+			next := l.link(name, skill.Name, "@")
+			state, err = next.inspect()
 			if err != nil {
 				return nil, err
 			}
 			if state == linkForeign {
-				return nil, fmt.Errorf("目标路径已存在：%s", next)
+				return nil, fmt.Errorf("目标路径已存在：%s", next.path)
 			}
-			links = append(links, migratedLink{old: previous, oldTarget: oldTarget, new: next, target: desired})
+			links = append(links, migratedLink{old: previous, new: next})
 		}
 	}
 	return links, nil
@@ -262,10 +268,9 @@ func (l SkillLinks) hasLink(source, sep string, skills []domain.Skill) (bool, er
 		return false, nil
 	}
 	for _, skill := range skills {
-		link := filepath.Join(l.dir, linkName(source, skill.Name, sep))
-		state, err := inspectLink(link, filepath.Join(l.root, source, skill.Name))
-		if err != nil || state == linkOwned {
-			return state == linkOwned, err
+		state, err := l.link(source, skill.Name, sep).inspect()
+		if err != nil || state.owned() {
+			return state.owned(), err
 		}
 	}
 	return false, nil

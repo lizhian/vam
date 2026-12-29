@@ -30,6 +30,61 @@ func TestOwnedLinkMustActuallyReachTheSkill(t *testing.T) {
 	}
 }
 
+func TestRetryRepairsAnOwnedBrokenLinkOnly(t *testing.T) {
+	for _, kind := range []string{"broken", "redirected", "missing document"} {
+		t.Run(kind, func(t *testing.T) {
+			base := t.TempDir()
+			root := filepath.Join(base, "library")
+			target := filepath.Join(root, "source", "review")
+			project := filepath.Join(base, "project")
+			link := filepath.Join(project, ".agents", "skills", "vam@source@review")
+			writeFile(t, filepath.Join(target, "SKILL.md"), "review")
+			expected := root + filepath.FromSlash("/missing/../source/review")
+			switch kind {
+			case "redirected":
+				// Lexically identical, but the OS reaches a different tree.
+				other := filepath.Join(base, "other")
+				writeFile(t, filepath.Join(other, "source", "review", "SKILL.md"), "other")
+				if err := os.Mkdir(filepath.Join(other, "sub"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				makeSymlink(t, filepath.Join(other, "sub"), filepath.Join(root, "missing"))
+			case "missing document":
+				if err := os.Remove(filepath.Join(target, "SKILL.md")); err != nil {
+					t.Fatal(err)
+				}
+				expected = target
+			}
+			makeSymlink(t, expected, link)
+			links := storage.ProjectLinks(root, project)
+			if links.Enabled("source", "review") {
+				t.Fatal("unexpectedly enabled")
+			}
+			if kind == "redirected" {
+				if err := links.RemoveIfOwned("source", "review"); err != nil {
+					t.Error(err)
+				}
+				if err := links.Set("source", "review", false); err == nil {
+					t.Error("accepted a redirected link while disabling")
+				}
+			}
+			err := links.Set("source", "review", true)
+			if kind == "broken" {
+				if err != nil || !links.Enabled("source", "review") {
+					t.Fatalf("retry left an owned link broken: %v", err)
+				}
+			} else {
+				if err == nil {
+					t.Error("retry silently accepted an unusable target")
+				}
+				if got, err := os.Readlink(link); err != nil || got != expected {
+					t.Errorf("changed link to %q: %v", got, err)
+				}
+			}
+		})
+	}
+}
+
 func TestRewriteRootRequiresTheExactSkillTarget(t *testing.T) {
 	base := t.TempDir()
 	old := filepath.Join(base, "old")
