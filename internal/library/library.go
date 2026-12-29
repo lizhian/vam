@@ -16,6 +16,7 @@ import (
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 
 	"github.com/lizhian/vam/internal/domain"
+	"github.com/lizhian/vam/internal/storage"
 )
 
 // Config is where a library keeps its files, and who fetches repositories.
@@ -35,6 +36,7 @@ type Config struct {
 // Library is the skill library on this machine.
 type Library struct {
 	config Config
+	links  storage.SkillLinks
 	// db is the index, nil when it could not be opened. The library lists and
 	// installs without it; only the read path gets slower.
 	db *sql.DB
@@ -65,7 +67,7 @@ func New(config Config) (*Library, error) {
 			return nil, fmt.Errorf("library: %w", err)
 		}
 	}
-	library := &Library{config: config}
+	library := &Library{config: config, links: storage.GlobalLinks(config.Root, config.EnabledDir)}
 	library.clearTmp()
 	library.clearLeftovers()
 	if err := library.migrateNames(); err != nil {

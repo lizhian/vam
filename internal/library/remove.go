@@ -26,10 +26,8 @@ func (l *Library) Remove(name string) error {
 		return domain.ErrNoSkills
 	}
 	for _, skill := range selected.Skills {
-		if l.ownsLink(name, skill.Name) {
-			if err := os.Remove(l.linkPath(name, skill.Name)); err != nil {
-				return err
-			}
+		if err := l.links.RemoveIfOwned(name, skill.Name); err != nil {
+			return err
 		}
 	}
 	if err := os.RemoveAll(filepath.Join(l.config.Root, name)); err != nil {

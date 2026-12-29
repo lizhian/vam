@@ -1,10 +1,8 @@
-// Package storage defines vam's local data directory layout and handles
-// migrating existing installations from ~/.viva-agents-manager to ~/.vam.
+// Package storage owns local paths, atomic writes, managed skill links and
+// migration from prior on-disk layouts.
 package storage
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 )
 
 const (
@@ -77,7 +74,7 @@ func Migrate(home string) error {
 
 	oldSkillsRoot, newSkillsRoot := paths.LegacySkills, paths.Skills
 	var failures []error
-	if err := RewriteManagedLinks(paths.Enabled, oldSkillsRoot, newSkillsRoot); err != nil {
+	if err := GlobalLinks(newSkillsRoot, paths.Enabled).RewriteRoot(oldSkillsRoot); err != nil {
 		failures = append(failures, err)
 	}
 	if err := rewriteProjectLinks(paths.Projects, oldSkillsRoot, newSkillsRoot); err != nil {
@@ -106,120 +103,23 @@ func rewriteProjectLinks(projectDir, oldSkillsRoot, newSkillsRoot string) error 
 	slices.Sort(paths)
 	var failures []error
 	for _, path := range paths {
-		ok, err := isIndependentProjectSkillsDir(path)
-		if err != nil {
-			failures = append(failures, err)
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 			continue
 		}
-		if !ok {
-			continue
-		}
-		if err := RewriteManagedLinks(filepath.Join(path, ".agents", "skills"), oldSkillsRoot, newSkillsRoot); err != nil {
-			failures = append(failures, err)
-		}
-	}
-	return errors.Join(failures...)
-}
-
-func isIndependentProjectSkillsDir(projectPath string) (bool, error) {
-	if projectPath == "" || !filepath.IsAbs(projectPath) {
-		return false, nil
-	}
-	info, err := os.Stat(projectPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if !info.IsDir() {
-		return false, nil
-	}
-	for _, dir := range []string{
-		filepath.Join(projectPath, ".agents"),
-		filepath.Join(projectPath, ".agents", "skills"),
-	} {
-		info, err := os.Lstat(dir)
+		info, err := os.Stat(path)
 		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
-// RewriteManagedLinks atomically updates managed vam* symlinks in skillsDir
-// whose targets sit under oldSkillsRoot so they point to the matching path under newSkillsRoot.
-func RewriteManagedLinks(skillsDir, oldSkillsRoot, newSkillsRoot string) error {
-	oldRoot := filepath.Clean(oldSkillsRoot)
-	newRoot := filepath.Clean(newSkillsRoot)
-	if oldRoot == newRoot {
-		return nil
-	}
-	entries, err := os.ReadDir(skillsDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	var failures []error
-	for _, entry := range entries {
-		if !isManagedLinkName(entry.Name()) || entry.Type()&os.ModeSymlink == 0 {
 			continue
 		}
-		linkPath := filepath.Join(skillsDir, entry.Name())
-		target, err := os.Readlink(linkPath)
 		if err != nil {
 			failures = append(failures, err)
 			continue
 		}
-		resolved := target
-		if !filepath.IsAbs(resolved) {
-			resolved = filepath.Join(skillsDir, resolved)
-		}
-		resolved = filepath.Clean(resolved)
-		rel := RelativeTo(oldRoot, resolved)
-		if rel == "" || rel == "." {
+		if !info.IsDir() {
 			continue
 		}
-		if err := replaceSymlinkAtomic(skillsDir, linkPath, filepath.Join(newRoot, rel)); err != nil {
+		if err := ProjectLinks(newSkillsRoot, path).RewriteRoot(oldSkillsRoot); err != nil {
 			failures = append(failures, err)
 		}
 	}
 	return errors.Join(failures...)
-}
-
-func isManagedLinkName(name string) bool {
-	return strings.HasPrefix(name, "vam@") ||
-		strings.HasPrefix(name, "vam_@_") ||
-		strings.HasPrefix(name, "vam___")
-}
-
-func replaceSymlinkAtomic(dir, linkPath, target string) error {
-	for range 8 {
-		var buf [6]byte
-		if _, err := rand.Read(buf[:]); err != nil {
-			return err
-		}
-		tmpPath := filepath.Join(dir, ".vam-migrate-"+hex.EncodeToString(buf[:]))
-		err := os.Symlink(target, tmpPath)
-		if errors.Is(err, os.ErrExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if err := os.Rename(tmpPath, linkPath); err != nil {
-			_ = os.Remove(tmpPath)
-			return err
-		}
-		return nil
-	}
-	return fmt.Errorf("无法为迁移创建临时软链：%s", linkPath)
 }

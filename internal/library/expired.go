@@ -45,7 +45,7 @@ func (l *Library) SetExpired(source, skill string, expired bool) error {
 	}
 	if expired {
 		if l.config.EnabledDir != "" {
-			if err := l.setLink(source, skill, false); err != nil {
+			if err := l.links.Set(source, skill, false); err != nil {
 				return err
 			}
 		}

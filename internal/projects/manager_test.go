@@ -804,3 +804,54 @@ func TestDeleteTempConversationDirPreservesProjectState(t *testing.T) {
 		t.Fatalf("childDir AGENTS.md = %q, %v", data, err)
 	}
 }
+
+func TestProjectSyncAcceptsRelativeLinksAndPreservesRedirectedDirectory(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "repo")
+	cfg := projects.Config{Root: filepath.Join(root, "data"), Skills: filepath.Join(root, "skills")}
+	target := filepath.Join(cfg.Skills, "source", "review")
+	put(t, filepath.Join(target, "SKILL.md"), "# Review")
+	lib, err := library.New(library.Config{Root: cfg.Skills, Tmp: filepath.Join(root, "tmp"), DBPath: filepath.Join(root, "index"), Installer: skillinstall.Npx{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	m, err := projects.Open(cfg, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(project, ".agents", "skills")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(dir, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "vam@source@review")
+	if err := os.Symlink(rel, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetSkill(project, "source", "review", true); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := m.View(project); err != nil || !v.Skills[0].Enabled {
+		t.Fatalf("relative link missing from view: %+v, %v", v, err)
+	}
+	moved := filepath.Join(project, ".agents", "elsewhere")
+	if err := os.Rename(dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, dir); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := m.View(project); err != nil || v.Skills[0].Enabled {
+		t.Fatalf("directory redirect counted as enabled: %+v, %v", v, err)
+	}
+	if err := m.SetSkill(project, "source", "review", false); err == nil {
+		t.Fatal("expected conflict while disabling")
+	}
+	if got, err := os.Readlink(link); err != nil || got != rel {
+		t.Fatalf("redirected link changed: %q, %v", got, err)
+	}
+}

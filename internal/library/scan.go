@@ -1,6 +1,7 @@
 package library
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -62,4 +63,24 @@ func scanSkills(dir string) []domain.Skill {
 		skills = append(skills, domain.Skill{Name: entry.Name()})
 	}
 	return skills
+}
+
+// migrateNames runs before the index is rebuilt. Preflight each source before
+// changing it; conflicts are errors, never permission to replace user data.
+func (l *Library) migrateNames() error {
+	entries, err := os.ReadDir(l.config.Root)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		old := entry.Name()
+		if !entry.IsDir() || strings.HasPrefix(old, ".") {
+			continue
+		}
+		skills := scanSkills(filepath.Join(l.config.Root, old))
+		if err := l.links.MigrateSource(old, skills); err != nil {
+			return fmt.Errorf("迁移来源 %s 失败，保留冲突内容：%w", old, err)
+		}
+	}
+	return nil
 }

@@ -1,0 +1,191 @@
+package storage
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/lizhian/vam/internal/domain"
+)
+
+const (
+	legacySeparator = "_@_"
+	tripleSeparator = "___"
+)
+
+// RewriteRoot repairs current and legacy links, including dangling ones.
+// Migration skips redirected project directories. Explicit changes report them.
+func (l SkillLinks) RewriteRoot(oldRoot string) error {
+	if oldRoot == "" || l.root == "" || filepath.Clean(oldRoot) == filepath.Clean(l.root) {
+		return nil
+	}
+	if err := l.checkDir(false); err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, errLinkedDir) {
+			return nil
+		}
+		return err
+	}
+	entries, err := os.ReadDir(l.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, entry := range entries {
+		if !isManagedLinkName(entry.Name()) || entry.Type()&os.ModeSymlink == 0 {
+			continue
+		}
+		linkPath := filepath.Join(l.dir, entry.Name())
+		resolved, err := linkTarget(linkPath)
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		rel := RelativeTo(oldRoot, resolved)
+		if rel == "" || rel == "." {
+			continue
+		}
+		if err := replaceSymlinkAtomic(l.dir, linkPath, filepath.Join(l.root, rel)); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func isManagedLinkName(name string) bool {
+	return strings.HasPrefix(name, managedPrefix) ||
+		strings.HasPrefix(name, "vam"+legacySeparator) ||
+		strings.HasPrefix(name, "vam"+tripleSeparator)
+}
+
+func replaceSymlinkAtomic(dir, linkPath, target string) error {
+	for range 8 {
+		var buf [6]byte
+		if _, err := rand.Read(buf[:]); err != nil {
+			return err
+		}
+		tmpPath := filepath.Join(dir, ".vam-migrate-"+hex.EncodeToString(buf[:]))
+		err := os.Symlink(target, tmpPath)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := os.Rename(tmpPath, linkPath); err != nil {
+			_ = os.Remove(tmpPath)
+			return err
+		}
+		return nil
+	}
+	return fmt.Errorf("无法为迁移创建临时软链：%s", linkPath)
+}
+
+type migratedLink struct {
+	old, new, target string
+	created          bool
+}
+
+// MigrateSource upgrades one global source and both previous link formats.
+// Preflight the entire source, create new links, rename, then remove old links.
+func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
+	name, err := migratedName(old)
+	if err != nil {
+		return err
+	}
+	for _, skill := range skills {
+		if !domain.ValidSkillName(skill.Name) {
+			return fmt.Errorf("技能 %q 不可用：@ 为保留分隔符", skill.Name)
+		}
+	}
+
+	final := filepath.Join(l.root, name)
+	if old != name {
+		if _, err := os.Lstat(final); err == nil {
+			return fmt.Errorf("目标路径已存在：%s", final)
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	// Also finish cleanup after interruption between the directory rename and
+	// removing the old links. Their expected target still uses the old safe name.
+	var links []migratedLink
+	if l.dir != "" {
+		for _, sep := range []string{legacySeparator, tripleSeparator} {
+			legacyName := strings.ReplaceAll(name, "@", sep)
+			for _, skill := range skills {
+				previous := filepath.Join(l.dir, "vam"+sep+legacyName+sep+skill.Name)
+				if !ownsLink(previous, filepath.Join(l.root, legacyName, skill.Name)) {
+					continue
+				}
+				next := l.path(name, skill.Name)
+				desired := filepath.Join(final, skill.Name)
+				if _, err := os.Lstat(next); err == nil {
+					if !ownsLink(next, desired) {
+						return fmt.Errorf("目标路径已存在：%s", next)
+					}
+				} else if !os.IsNotExist(err) {
+					return err
+				}
+				links = append(links, migratedLink{old: previous, new: next, target: desired})
+			}
+		}
+	}
+	rollback := func() {
+		for _, link := range links {
+			if link.created {
+				_ = os.Remove(link.new)
+			}
+		}
+	}
+	for i := range links {
+		link := &links[i]
+		if ownsLink(link.new, link.target) {
+			continue
+		}
+		if err := os.Symlink(link.target, link.new); err != nil {
+			rollback()
+			return err
+		}
+		link.created = true
+	}
+	if old != name {
+		if err := os.Rename(filepath.Join(l.root, old), final); err != nil {
+			rollback()
+			return err
+		}
+	}
+	for _, link := range links {
+		if err := os.Remove(link.old); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migratedName(old string) (string, error) {
+	name := old
+	if !strings.Contains(old, "@") || strings.Contains(old, legacySeparator) {
+		for _, sep := range []string{legacySeparator, tripleSeparator} {
+			if !strings.Contains(old, sep) {
+				continue
+			}
+			repo := strings.ReplaceAll(old, sep, "/")
+			if !domain.ValidRepo(repo) {
+				return "", fmt.Errorf("来源 %q 无法迁移：无法还原仓库名", old)
+			}
+			name = domain.SafeName(repo)
+			break
+		}
+	}
+	if !domain.ValidSourceName(name) {
+		return "", fmt.Errorf("来源 %q 不可用：@ 为保留分隔符", old)
+	}
+	return name, nil
+}

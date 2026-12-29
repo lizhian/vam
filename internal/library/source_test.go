@@ -87,7 +87,7 @@ func TestURLSourceLifecycle(t *testing.T) {
 			if len(reopened.Sources()) != 0 {
 				t.Fatal("removed source remains indexed")
 			}
-			for _, path := range []string{filepath.Join(config.Root, name), reopened.linkPath(name, "tdd")} {
+			for _, path := range []string{filepath.Join(config.Root, name), filepath.Join(config.EnabledDir, "vam@"+name+"@tdd")} {
 				if _, err := os.Lstat(path); !os.IsNotExist(err) {
 					t.Fatalf("removed path remains: %s, %v", path, err)
 				}

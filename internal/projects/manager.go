@@ -4,7 +4,6 @@ package projects
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -177,6 +176,7 @@ func (m *Manager) Summary(path string) ProjectSummary {
 
 func (m *Manager) View(path string) (View, error) {
 	var v View
+	links := storage.ProjectLinks(m.config.Skills, path)
 	selected := map[SkillRef]bool{}
 	if s := m.data.Projects[path]; s != nil {
 		for _, ref := range s.Skills {
@@ -190,7 +190,7 @@ func (m *Manager) View(path string) (View, error) {
 				continue
 			}
 			ref := SkillRef{source.Name, s.Name}
-			v.Skills = append(v.Skills, Skill{SkillRef: ref, SourceLabel: label, Global: s.Enabled, Selected: selected[ref], Enabled: s.Enabled || (selected[ref] && m.linkEnabled(path, ref))})
+			v.Skills = append(v.Skills, Skill{SkillRef: ref, SourceLabel: label, Global: s.Enabled, Selected: selected[ref], Enabled: s.Enabled || (selected[ref] && links.Enabled(ref.Source, ref.Name))})
 		}
 	}
 	if err := m.instructionView(path, &v); err != nil {
@@ -287,10 +287,9 @@ func (m *Manager) syncProject(path string, s *selection) error {
 	}
 	var kept, managed []SkillRef
 	var failures []error
-	if m.config.LegacySkills != "" && m.config.Skills != "" && safeSkillDirectories(path, false) == nil {
-		if err := storage.RewriteManagedLinks(filepath.Join(path, ".agents", "skills"), m.config.LegacySkills, m.config.Skills); err != nil {
-			failures = append(failures, err)
-		}
+	links := storage.ProjectLinks(m.config.Skills, path)
+	if err := links.RewriteRoot(m.config.LegacySkills); err != nil {
+		failures = append(failures, err)
 	}
 	selected := map[SkillRef]bool{}
 	all := map[SkillRef]bool{}
@@ -309,7 +308,7 @@ func (m *Manager) syncProject(path string, s *selection) error {
 			err = m.canEnable(ref)
 		}
 		if err == nil {
-			err = m.setLink(path, ref, on)
+			err = links.Set(ref.Source, ref.Name, on)
 		}
 		if err != nil {
 			failures = append(failures, err)
@@ -337,38 +336,4 @@ func (m *Manager) syncProject(path string, s *selection) error {
 		}
 	}
 	return errors.Join(failures...)
-}
-func (m *Manager) setLink(path string, ref SkillRef, on bool) error {
-	if err := safeSkillDirectories(path, on); err != nil {
-		return err
-	}
-	link := filepath.Join(path, ".agents", "skills", "vam@"+ref.Source+"@"+ref.Name)
-	target := filepath.Join(m.config.Skills, ref.Source, ref.Name)
-	_, err := os.Lstat(link)
-	if errors.Is(err, os.ErrNotExist) {
-		if !on {
-			return nil
-		}
-		if _, err = os.Stat(filepath.Join(target, "SKILL.md")); err != nil {
-			return err
-		}
-		if err = os.MkdirAll(filepath.Dir(link), 0700); err != nil {
-			return err
-		}
-		return os.Symlink(target, link)
-	}
-	if err != nil {
-		return err
-	}
-	actual, err := os.Readlink(link)
-	if err == nil && !filepath.IsAbs(actual) {
-		actual = filepath.Join(filepath.Dir(link), actual)
-	}
-	if err != nil || filepath.Clean(actual) != filepath.Clean(target) {
-		return fmt.Errorf("路径已被占用，保留原内容：%s", link)
-	}
-	if !on {
-		return os.Remove(link)
-	}
-	return nil
 }

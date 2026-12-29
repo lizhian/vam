@@ -22,7 +22,7 @@ func TestExpiredSkillStaysDisabledAcrossUpdatesAndReopening(t *testing.T) {
 	if err := l.SetExpired("a@b", "tdd", true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Lstat(l.linkPath("a@b", "tdd")); !os.IsNotExist(err) {
+	if _, err := os.Lstat(filepath.Join(l.config.EnabledDir, "vam@a@b@tdd")); !os.IsNotExist(err) {
 		t.Fatal("expiration left enabled link")
 	}
 	if err := l.SetEnabled("a@b", "tdd", true); !errors.Is(err, domain.ErrExpired) {
@@ -67,7 +67,7 @@ func TestExpirationConflictKeepsOriginalAndDoesNotMarkExpired(t *testing.T) {
 	if err := os.MkdirAll(l.config.EnabledDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	link := l.linkPath("a@b", "tdd")
+	link := filepath.Join(l.config.EnabledDir, "vam@a@b@tdd")
 	if err := os.WriteFile(link, []byte("mine"), 0o600); err != nil {
 		t.Fatal(err)
 	}
