@@ -157,3 +157,39 @@ func TestAmbiguousLinkFormatsPreserveBothEntries(t *testing.T) {
 		}
 	}
 }
+
+func TestCoexistingSourceCannotClaimAnotherDirectorysLegacyLink(t *testing.T) {
+	for _, sep := range []string{"_@_", "___"} {
+		t.Run(sep, func(t *testing.T) {
+			cfg := legacyConfig(t, sep)
+			name := "a" + sep + "b"
+			original := filepath.Join(cfg.Root, name, "tdd")
+			current := filepath.Join(cfg.EnabledDir, "vam@"+name+"@tdd")
+			if err := os.Symlink(original, current); err != nil {
+				t.Fatal(err)
+			}
+			neighbor := filepath.Join(cfg.Root, "a@b", "tdd")
+			if err := os.MkdirAll(neighbor, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(neighbor, "SKILL.md"), []byte("other source"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			legacy := filepath.Join(cfg.EnabledDir, "vam"+sep+name+sep+"tdd")
+			for range 2 {
+				if l, err := New(cfg); err == nil {
+					l.Close()
+					t.Error("accepted conflicting identities")
+				}
+				for _, link := range []string{legacy, current} {
+					if body, err := os.ReadFile(filepath.Join(link, "SKILL.md")); err != nil || string(body) != "original" {
+						t.Errorf("changed original link %s: %q %v", link, body, err)
+					}
+				}
+				if _, err := os.Lstat(filepath.Join(cfg.EnabledDir, "vam@a@b@tdd")); !os.IsNotExist(err) {
+					t.Error("enabled the unrelated source")
+				}
+			}
+		})
+	}
+}

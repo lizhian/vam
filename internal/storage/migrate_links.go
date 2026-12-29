@@ -131,6 +131,15 @@ func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
 	if l.dir != "" {
 		for _, sep := range legacySeparators {
 			legacyName := strings.ReplaceAll(name, "@", sep)
+			// A surviving directory owns its own evidence. Only an absent
+			// former name can be a leftover from an interrupted rename.
+			if legacyName != old {
+				if _, err := os.Lstat(filepath.Join(l.root, legacyName)); err == nil {
+					continue
+				} else if !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+			}
 			for _, skill := range skills {
 				previous := filepath.Join(l.dir, linkName(legacyName, skill.Name, sep))
 				if !ownsLink(previous, filepath.Join(l.root, legacyName, skill.Name)) {
