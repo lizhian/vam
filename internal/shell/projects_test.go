@@ -923,3 +923,67 @@ func TestProjectsSettingsAndTempConversationDirGrouping(t *testing.T) {
 		t.Fatalf("root skill symlink should persist after rule deletion: %v", err)
 	}
 }
+
+func TestSourceMutationReconcilesProjectWithoutOpeningProjects(t *testing.T) {
+	for _, action := range []string{"update", "remove"} {
+		t.Run(action, func(t *testing.T) {
+			root := t.TempDir()
+			project := filepath.Join(root, "project")
+			writeProjectSeed(t, project, "existing", "")
+			cfg := projects.Config{Root: filepath.Join(root, "projects"), Skills: filepath.Join(root, "skills")}
+			// The remote fixture no longer contains this skill.
+			writeProjectSeed(t, cfg.Skills, "owner@repo/gone/SKILL.md", "# Gone")
+			lib, err := library.New(library.Config{
+				Root: cfg.Skills, EnabledDir: filepath.Join(root, "global"),
+				Tmp: filepath.Join(root, "tmp"), DBPath: filepath.Join(root, "index"),
+				Installer: stubInstaller{},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lib.Close()
+			manager, err := projects.Open(cfg, lib)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := manager.SetSkill(project, "owner@repo", "gone", true); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(project, ".agents", "skills", "vam@owner@repo@gone")
+			window := New(lib, cfg, nil)
+			session, err := headless.Open(window.Config(), nil, headless.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			driver := session.Driver()
+			if _, err := os.Stat(link); err != nil {
+				t.Fatal(err)
+			}
+			if action == "update" {
+				row := labelBounds(t, driver, "owner/repo")
+				if err := driver.Move(row.X+row.Width/2, row.Y+row.Height/2); err != nil {
+					t.Fatal(err)
+				}
+				clickLabel(t, driver, "更新来源 owner/repo")
+				settle(t, driver, func() bool { return drawn(t, driver, "1 个来源已更新") })
+			} else {
+				clickLabel(t, driver, "删除来源")
+				clickLabel(t, driver, "确认删除")
+			}
+			if err := driver.Pump(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(link); !os.IsNotExist(err) {
+				t.Errorf("stale project link after %s: %v", action, err)
+			}
+			reopened, err := projects.Open(cfg, lib)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := reopened.Summary(project).Skills; got != 0 {
+				t.Errorf("persisted %d obsolete selections after %s", got, action)
+			}
+		})
+	}
+}

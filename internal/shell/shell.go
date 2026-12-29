@@ -4,7 +4,6 @@ package shell
 
 import (
 	"log"
-	"sync/atomic"
 	"time"
 
 	"github.com/vivaui/viva/app"
@@ -39,7 +38,7 @@ type Shell struct {
 	current       int
 	settingsPage  *settingspage.Page
 	settingsOpen  bool
-	projectsDirty atomic.Bool
+	projectsDirty bool
 	projectPage   *projectpage.Page
 	startupErr    error
 
@@ -82,12 +81,14 @@ func New(store domain.Store, config projects.Config, settingsStore *settings.Sto
 	s.divider = s.tree.ID(root, "divider")
 	s.pageDivider = s.tree.ID(root, "divider-page")
 
-	changed := func() { s.projectsDirty.Store(true); s.invalidator.Invalidate() }
+	changed := func() {
+		s.projectsDirty = true
+		s.invalidator.Invalidate()
+	}
 	options := agentsmd.Options{Storage: config.Instructions, OnChange: changed, Invalidator: &s.invalidator}
-	store = notifyingStore{Store: store, changed: changed}
 	s.projectPage = projectpage.New(&s.tree, s.tree.Sub(root, s.tree.Name("projects")), config, store, &s.invalidator)
 	s.pages = []pages.Page{
-		skills.New(&s.tree, s.tree.Sub(root, s.tree.Name("skills")), store, &s.invalidator),
+		skills.New(&s.tree, s.tree.Sub(root, s.tree.Name("skills")), store, &s.invalidator, changed),
 		agentsmd.New(&s.tree, s.tree.Sub(root, s.tree.Name("agentsmd")), options),
 		s.projectPage,
 	}
@@ -170,6 +171,11 @@ func (s *Shell) wake() {
 	for _, page := range s.pages {
 		page.Wake()
 	}
+	// All asset changes, including background results, arrive on this thread.
+	if s.projectsDirty {
+		s.projectsDirty = false
+		s.projectPage.Sync()
+	}
 	if s.idlePending && !s.anyPageBusy() {
 		s.idlePending = false
 		s.resetIdleTimer()
@@ -192,9 +198,6 @@ func (s *Shell) paint(canvas *gfx.Canvas, size gfx.Size) {
 		s.paintTheme = theme
 		s.view.Draw(canvas, bounds, func(f ui.C) { s.declareStartupError(f) })
 		return
-	}
-	if s.projectsDirty.Swap(false) && s.projectPage != nil {
-		s.projectPage.Sync()
 	}
 	theme := s.theme.Current()
 	s.fit(canvas)

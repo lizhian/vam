@@ -104,6 +104,7 @@ type Page struct {
 	scope        gfx.Scope
 	store        domain.Store
 	invalidator  *app.Invalidator
+	onChange     func()
 	split        ui.SplitterState
 	pane         pages.Pane
 	ids          ids
@@ -186,8 +187,8 @@ type ids struct {
 
 // New builds the page in its own identity scope, reading the store once. The
 // invalidator is how the install goroutine asks the window to repaint.
-func New(tree *gfx.Tree, scope gfx.Scope, store domain.Store, invalidator *app.Invalidator) *Page {
-	p := &Page{tree: tree, scope: scope, store: store, invalidator: invalidator}
+func New(tree *gfx.Tree, scope gfx.Scope, store domain.Store, invalidator *app.Invalidator, onChange func()) *Page {
+	p := &Page{tree: tree, scope: scope, store: store, invalidator: invalidator, onChange: onChange}
 	p.split.Pos = paneWidth
 	p.ids = ids{
 		search:       tree.ID(scope, "search"),
@@ -226,14 +227,16 @@ func New(tree *gfx.Tree, scope gfx.Scope, store domain.Store, invalidator *app.I
 			p.load()
 		},
 	}
-	p.reload()
+	p.reloadSources()
+	p.load()
 	return p
 }
 
-// reload reads the store again and rebuilds the names the tree draws.
-func (p *Page) reload() {
+// libraryChanged applies a completed operation on the window thread. Partial
+// failures can also change the actual links or installed sources.
+func (p *Page) libraryChanged() {
 	p.reloadSources()
-	p.load()
+	p.onChange()
 }
 
 func (p *Page) reloadSources() {
@@ -706,7 +709,8 @@ func (p *Page) Dialog(f ui.C, theme gfx.Theme) {
 				p.notice = notice{text: "来源已删除"}
 			}
 			p.removeModal.Open = false
-			p.reload()
+			p.libraryChanged()
+			p.load()
 		}
 	})
 
@@ -910,6 +914,7 @@ func (p *Page) startInstall(repo string) {
 	p.progress = domain.ProgressPreparing
 	p.installErr = ""
 	go func() {
+		defer cancel()
 		err := p.store.Install(ctx, repo, func(progress domain.Progress) {
 			p.publish(pending{started: true, progress: progress})
 		})
@@ -998,7 +1003,8 @@ func (p *Page) wakeUpdate() {
 	p.updateCancel = nil
 	message, failed := updateResultLabel(result.results, p.updateCancelled)
 	p.notice = notice{text: message, failed: failed}
-	p.reload()
+	p.libraryChanged()
+	p.load()
 }
 
 // updateProgressLabel is what the status line says while the library updates.
@@ -1068,7 +1074,8 @@ func (p *Page) wakeInstall() {
 	default:
 		p.modal.Open = false
 		p.repo.SetText("")
-		p.reload()
+		p.libraryChanged()
+		p.load()
 	}
 }
 
@@ -1187,7 +1194,7 @@ func (p *Page) setEnabled(source, skill string, enabled bool) {
 	default:
 		p.notice = notice{text: "已关闭"}
 	}
-	p.reloadSources()
+	p.libraryChanged()
 }
 
 // Header stays above the independent document and preview scroll areas.
@@ -1262,10 +1269,7 @@ func (p *Page) paintExpiry(canvas *gfx.Canvas, theme gfx.Theme) {
 	default:
 		p.notice = notice{text: "已标记过期并停用"}
 	}
-	p.reloadSources()
-	if p.invalidator != nil {
-		p.invalidator.Invalidate()
-	}
+	p.libraryChanged()
 }
 
 // openFolder lets the file manager launch without blocking the window thread.
