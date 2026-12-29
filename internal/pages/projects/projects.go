@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -77,11 +76,9 @@ type Page struct {
 	totalProjectCount     int
 	visibleProjectCount   int
 	projectCountLabel     string
-	selected              string
-	selectedItem          projectItem
+	selected              projectItem
 	projectFilter         projectFilter
 	projectSearch         pages.SearchField
-	projectsDirty         bool
 	projectExpanded       map[string]bool
 	projectFilterExpanded map[string]bool
 
@@ -199,13 +196,13 @@ func (p *Page) Sync() {
 // view. Other projects reconcile on explicit refresh or a shared asset change.
 func (p *Page) selectionChanged(kind tabKind, err error) {
 	p.errorText = ""
-	result := p.results[p.selected]
+	result := p.results[p.selected.Path]
 	if kind == tabSkills {
 		result.Skills = err
 	} else {
 		result.Instructions = err
 	}
-	p.results[p.selected] = result
+	p.results[p.selected.Path] = result
 	p.refreshSummaries()
 	p.reloadView()
 }
@@ -248,15 +245,13 @@ func (p *Page) refresh() {
 		total += 1 + len(node.Children)
 	}
 	p.totalProjectCount = total
-	p.projectsDirty = true
 	p.recomputeVisibleProjects()
 
-	if item, ok := p.findProjectItem(p.selected); ok {
-		p.selectedItem = item
-	} else {
-		p.selectInitialProject()
+	item, ok := p.findProjectItem(p.selected.Path)
+	if !ok {
+		item = p.firstVisibleProject()
 	}
-	p.reloadView()
+	p.selectProject(item)
 }
 
 func (p *Page) findProjectItem(path string) (projectItem, bool) {
@@ -273,30 +268,22 @@ func (p *Page) findProjectItem(path string) (projectItem, bool) {
 	return projectItem{}, false
 }
 
-func (p *Page) selectInitialProject() {
-	p.selected = ""
-	p.selectedItem = projectItem{}
+func (p *Page) firstVisibleProject() projectItem {
 	for i, node := range p.nodes {
-		if i >= len(p.visibleNodes) || !p.visibleNodes[i].show {
+		vis := p.visibleNodes[i]
+		if !vis.show {
 			continue
 		}
-		vis := p.visibleNodes[i]
 		if vis.parentMatch {
-			p.selected = node.Path
-			p.selectedItem = node.projectItem
-			return
+			return node.projectItem
 		}
 		for j, child := range node.Children {
-			if j < len(vis.children) && vis.children[j] {
-				p.selected = child.Path
-				p.selectedItem = child
-				return
+			if vis.children[j] {
+				return child
 			}
 		}
-		p.selected = node.Path
-		p.selectedItem = node.projectItem
-		return
 	}
+	return projectItem{}
 }
 
 func (p *Page) refreshSummaries() {
@@ -313,31 +300,19 @@ func (p *Page) refreshSummaries() {
 		}
 	}
 	refreshProjectTreeFlags(p.nodes)
-	sortProjectTree(p.nodes)
-	if item, ok := p.findProjectItem(p.selected); ok {
-		p.selectedItem = item
-	}
-	p.projectsDirty = true
 	p.recomputeVisibleProjects()
 }
 
-func (p *Page) selectProject(path string) {
-	if p.settingsOpen {
-		p.closeSettings()
+// Refresh can choose a new project when the last selection goes offline.
+// A retained preview and fold choices belong to exactly one project.
+func (p *Page) selectProject(item projectItem) {
+	if p.selected.Path != item.Path {
+		p.errorText = ""
+		p.expanded = nil
+		p.foldOverride = false
+		p.preview.close()
 	}
-	if p.selected == path {
-		return
-	}
-	p.selected = path
-	if item, ok := p.findProjectItem(path); ok {
-		p.selectedItem = item
-	} else {
-		p.selectedItem = projectItem{}
-	}
-	p.errorText = ""
-	p.expanded = nil
-	p.foldOverride = false
-	p.preview.close()
+	p.selected = item
 	p.reloadView()
 }
 
@@ -345,14 +320,17 @@ func (p *Page) reloadView() {
 	p.view = model.View{}
 	p.viewErr, p.syncErr = "", ""
 	p.groups, p.snippets, p.retained = nil, nil, nil
+	if p.preview.key != "" {
+		defer p.openPreview(p.preview.key)
+	}
 	p.skillCountLabel, p.snippetCountLabel = "0/0", "0/0"
-	if p.manager == nil || p.selected == "" {
+	if p.manager == nil || p.selected.Path == "" {
 		return
 	}
-	if err := p.results[p.selected].Err(); err != nil {
+	if err := p.results[p.selected.Path].Err(); err != nil {
 		p.syncErr = "项目更新失败：" + err.Error()
 	}
-	v, err := p.manager.View(p.selected)
+	v, err := p.manager.View(p.selected.Path)
 	p.view = v
 	if err != nil {
 		p.viewErr = err.Error()
@@ -396,13 +374,10 @@ func (p *Page) filterProjects() {
 	if p.projectSearch.Update() {
 		p.projectFilterExpanded = nil
 		p.recomputeVisibleProjects()
-	} else if p.projectsDirty {
-		p.recomputeVisibleProjects()
 	}
 }
 
 func (p *Page) recomputeVisibleProjects() {
-	p.projectsDirty = false
 	if cap(p.visibleNodes) < len(p.nodes) {
 		p.visibleNodes = make([]projectNodeVisibility, len(p.nodes))
 	} else {
@@ -549,7 +524,7 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 }
 
 func (p *Page) drawProjectCard(f ui.C, theme gfx.Theme, item projectItem, countLabel string, inRow, compact bool) {
-	selected := !p.settingsOpen && item.Path == p.selected
+	selected := !p.settingsOpen && item.Path == p.selected.Path
 	card := ui.Column(f)
 	if inRow {
 		card = card.Basis(0).Grow(1)
@@ -591,7 +566,12 @@ func (p *Page) drawProjectCard(f ui.C, theme gfx.Theme, item projectItem, countL
 			}
 		})
 	}).Clicked() {
-		p.selectProject(item.Path)
+		if p.settingsOpen {
+			p.closeSettings()
+		}
+		if item.Path != p.selected.Path {
+			p.selectProject(item)
+		}
 	}
 }
 
@@ -622,18 +602,16 @@ func (p *Page) Header(f ui.C, theme gfx.Theme) {
 		p.drawSettingsHeader(f, theme)
 		return
 	}
-	title := p.selectedItem.Title
-	if p.selected == "" {
+	title := p.selected.Title
+	if p.selected.Path == "" {
 		title = p.Name()
-	} else if title == "" {
-		title = filepath.Base(p.selected)
 	}
 	kit.Toolbar(f, theme, kit.ToolbarSpec{Title: title}, func() {
-		if p.selected == "" {
+		if p.selected.Path == "" {
 			return
 		}
-		if p.selectedItem.ToolsLabel != "" {
-			ui.Text(f, p.selectedItem.ToolsLabel).FontSize(11).Muted().Shrink(0)
+		if p.selected.ToolsLabel != "" {
+			ui.Text(f, p.selected.ToolsLabel).FontSize(11).Muted().Shrink(0)
 		}
 		if kit.IconButton(f, theme, kit.IconButtonSpec{
 			ID:       p.ids.revealFolder,
@@ -641,7 +619,7 @@ func (p *Page) Header(f ui.C, theme gfx.Theme) {
 			Icon:     icons.FolderOpen,
 			Disabled: p.folder.Busy(),
 		}) {
-			target := p.selected
+			target := p.selected.Path
 			p.folder.Open(p.invalidator, func() (string, error) { return target, nil })
 		}
 		if kit.IconButton(f, theme, kit.IconButtonSpec{
@@ -669,7 +647,7 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 			ui.Paragraph(f, p.loadErr, 6).FontSize(13).Color(theme.Danger)
 			return
 		}
-		if p.selected == "" {
+		if p.selected.Path == "" {
 			if p.discoveryErr != "" {
 				p.alertBanner(f, theme, p.discoveryErr, "", false)
 			}
@@ -677,11 +655,7 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 			return
 		}
 
-		pathText := p.selectedItem.ShortPath
-		if pathText == "" {
-			pathText = shortenPath(p.selected, p.home)
-		}
-		ui.Text(f, pathText).FontSize(11).Muted().FillWidth().Ellipsis()
+		ui.Text(f, p.selected.ShortPath).FontSize(11).Muted().FillWidth().Ellipsis()
 
 		if p.discoveryErr != "" {
 			p.alertBanner(f, theme, p.discoveryErr, "", false)
@@ -691,7 +665,7 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 		}
 		if p.syncErr != "" {
 			if p.alertBanner(f, theme, p.syncErr, "重试项目更新", true) {
-				p.results[p.selected] = p.manager.Retry(p.selected)
+				p.results[p.selected.Path] = p.manager.Retry(p.selected.Path)
 				p.refreshSummaries()
 				p.reloadView()
 			}
@@ -983,14 +957,14 @@ func (p *Page) skills(f ui.C, theme gfx.Theme) {
 						ui.Text(f, "追加").FontSize(11).Color(theme.Success).Shrink(0)
 					}
 				}).Clicked() {
-					p.openSkillPreview(g.Label, sk)
+					p.openPreview(sk.Key)
 				}
 				if projectSwitch(f, theme, sk.SwitchID, sk.SwitchLabel, sk.Enabled, sk.Global) {
 					if p.expanded == nil {
 						p.expanded = map[string]bool{}
 					}
 					p.expanded[g.Source] = true
-					p.selectionChanged(tabSkills, p.manager.SetSkill(p.selected, sk.Source, sk.Name, !sk.Enabled))
+					p.selectionChanged(tabSkills, p.manager.SetSkill(p.selected.Path, sk.Source, sk.Name, !sk.Enabled))
 				}
 			})
 		}
@@ -1042,16 +1016,10 @@ func (p *Page) instructions(f ui.C, theme gfx.Theme) {
 					ui.Text(f, "追加").FontSize(11).Color(theme.Success).Shrink(0)
 				}
 			}).Clicked() {
-				subtitle := "项目片段"
-				if sn.Global {
-					subtitle = "全局继承"
-				} else if sn.Selected {
-					subtitle = "项目追加"
-				}
-				p.preview.show(sn.Key, sn.Name, subtitle, sn.Body, nil)
+				p.openPreview(sn.Key)
 			}
 			if projectSwitch(f, theme, sn.SwitchID, sn.SwitchLabel, sn.Enabled, sn.Global) {
-				err := p.manager.SetSnippet(p.selected, sn.ID, !sn.Enabled)
+				err := p.manager.SetSnippet(p.selected.Path, sn.ID, !sn.Enabled)
 				if errors.Is(err, model.ErrTakeover) {
 					p.confirmInstructions(sn.ID)
 				} else {
@@ -1087,7 +1055,7 @@ func (p *Page) instructions(f ui.C, theme gfx.Theme) {
 			ui.Text(f, r.Name).FontSize(12).Basis(0).Grow(1).Ellipsis()
 			ui.Text(f, r.StatusLabel).FontSize(11).Muted().Shrink(0)
 		}).Clicked() {
-			p.preview.show(r.Key, r.Name, "本项目保留内容 · "+r.StatusLabel, r.Body, nil)
+			p.openPreview(r.Key)
 		}
 	}
 	if shownSnippets == 0 && !shownRetained {
@@ -1097,17 +1065,6 @@ func (p *Page) instructions(f ui.C, theme gfx.Theme) {
 		}
 		ui.Paragraph(f, msg, 3).FontSize(12).Muted().Pad(6)
 	}
-}
-
-func (p *Page) openSkillPreview(sourceLabel string, skill skillItem) {
-	doc, err := p.manager.Document(skill.SkillRef)
-	subtitle := sourceLabel
-	if skill.Global {
-		subtitle += " · 全局继承"
-	} else if skill.Selected {
-		subtitle += " · 项目追加"
-	}
-	p.preview.show(skill.Key, skill.Name, subtitle, doc.WithHeading(skill.Name), err)
 }
 
 // A takeover chooses one snippet. An empty snippet means the project
@@ -1120,7 +1077,7 @@ type projectConfirmation struct {
 }
 
 func (p *Page) confirmInstructions(snippet string) {
-	observed, err := p.manager.Observe(p.selected)
+	observed, err := p.manager.Observe(p.selected.Path)
 	p.result(err)
 	if err != nil {
 		return
@@ -1130,7 +1087,7 @@ func (p *Page) confirmInstructions(snippet string) {
 		body = "（文件不存在）"
 	}
 	p.confirmation = projectConfirmation{
-		path: p.selected, snippet: snippet, observed: observed, body: body,
+		path: p.selected.Path, snippet: snippet, observed: observed, body: body,
 		lines: strings.Count(body, "\n") + 1 + utf8.RuneCountInString(body)/20,
 	}
 	p.modal.Open = true
@@ -1151,7 +1108,7 @@ func (p *Page) Dialog(f ui.C, theme gfx.Theme) {
 		return
 	}
 	c := &p.confirmation
-	if c.path != p.selected {
+	if c.path != p.selected.Path {
 		p.modal.Open = false
 		p.confirmation = projectConfirmation{}
 		return

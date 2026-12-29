@@ -370,10 +370,29 @@ func TestProjectsSkillsGroupingFilterAndPreview(t *testing.T) {
 	if !hasTextLabel(session, "Body of skill two.") || hasTextLabel(session, "Body of skill one.") {
 		t.Fatal("markdown preview did not switch to s-two")
 	}
+	writeProjectSeed(t, skillsDir, filepath.Join("alpha@one", "s-two", "SKILL.md"), "Updated body.")
+	if err = session.ClickLabel("刷新项目"); err != nil {
+		t.Fatal(err)
+	}
+	if !hasTextLabel(session, "Updated body.") || hasTextLabel(session, "Body of skill two.") {
+		t.Error("refresh left the old document in the preview")
+	}
+	if err := store.SetExpired("alpha@one", "s-two", true); err != nil {
+		t.Fatal(err)
+	}
+	if err = session.ClickLabel("同步项目"); err != nil {
+		t.Fatal(err)
+	}
+	if hasHitLabel(session, "关闭预览") || hasTextLabel(session, "Updated body.") || hasTextLabel(session, "Body of skill two.") {
+		t.Error("expired skill still in preview")
+	}
+	if err = session.ClickLabel("查看技能 alpha/one/s-one"); err != nil {
+		t.Fatal(err)
+	}
 	if err = session.ClickLabel("关闭预览"); err != nil {
 		t.Fatal(err)
 	}
-	if hasHitLabel(session, "关闭预览") || hasTextLabel(session, "Body of skill two.") {
+	if hasHitLabel(session, "关闭预览") || hasTextLabel(session, "Body of skill one.") {
 		t.Fatal("preview did not close")
 	}
 	if err = session.ClickLabel("打开项目目录"); err != nil {
@@ -477,6 +496,54 @@ func TestProjectsInstructionsStatusRetainedAndLayout(t *testing.T) {
 			session.Resize(width, 720)
 			assertNoLayoutProblems(t, session, themeAction)
 		}
+	}
+}
+
+func TestProjectPreviewStaysWithItsOwnerDuringAutomaticSelection(t *testing.T) {
+	root := t.TempDir()
+	project, other := filepath.Join(root, "a"), filepath.Join(root, "b")
+	writeProjectSeed(t, project, "AGENTS.md", "Private to A.")
+	writeProjectSeed(t, other, "AGENTS.md", "Private to B.")
+	cfg := projects.Config{Root: filepath.Join(root, "data"), Pi: filepath.Join(root, "pi"),
+		Instructions: instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "global", "AGENTS.md")}}
+	seedPiSession(t, cfg.Pi, "a", project)
+	seedPiSession(t, cfg.Pi, "b", other)
+	lib, err := instructions.Open(cfg.Instructions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lib.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	lib.Data.Add("Shared", "Shared body")
+	if err := lib.Save(); err != nil {
+		t.Fatal(err)
+	}
+	window := New(domain.NewMemory(), cfg, nil)
+	session, err := headless.Open(window.Config(), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	for _, label := range []string{"Projects", "选择项目 " + project, "项目指令", "项目片段 Shared", "确认接管", "查看保留内容 原有指令"} {
+		if err = session.ClickLabel(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !hasTextLabel(session, "Private to A.") {
+		t.Fatal("retained preview did not open")
+	}
+	if err := os.Rename(project, project+"-offline"); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.ClickLabel("刷新项目"); err != nil {
+		t.Fatal(err)
+	}
+	if !hitByLabel(t, session.Driver(), "选择项目 "+other).Selected {
+		t.Fatal("remaining project not selected")
+	}
+	if hasHitLabel(session, "关闭预览") || hasTextLabel(session, "Private to A.") {
+		t.Fatal("retained preview leaked into a different project")
 	}
 }
 
