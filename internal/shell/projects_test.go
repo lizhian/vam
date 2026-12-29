@@ -1195,6 +1195,66 @@ func TestProjectToggleDoesNotRewriteUnrelatedProjects(t *testing.T) {
 
 }
 
+func TestProjectSkillRetrySurvivesUnavailableInstructions(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "repo")
+	cfg := projects.Config{Root: filepath.Join(root, "config"), Skills: filepath.Join(root, "skills"), Pi: filepath.Join(root, "pi"), Instructions: instructions.Config{Root: filepath.Join(root, "shared")}}
+	seedPiSession(t, cfg.Pi, "one", project)
+	writeProjectSeed(t, project, "keep", "local")
+	writeProjectSeed(t, cfg.Skills, filepath.Join("a@b", "tdd", "SKILL.md"), "hello")
+	store, err := library.New(library.Config{Root: cfg.Skills, Tmp: filepath.Join(root, "tmp"), DBPath: filepath.Join(root, "index.db"), Installer: stubInstaller{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	session, err := headless.Open(New(store, cfg, nil).Config(), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	const toggle = "项目技能 a@b/tdd"
+	for _, label := range []string{"Projects", "a/b", toggle, "Skills"} {
+		if err := session.ClickLabel(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(project, ".agents", "skills", "vam@a@b@tdd")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	writeProjectSeed(t, cfg.Instructions.Root, "library.json", "{")
+	if err := session.ClickLabel("Projects"); err != nil {
+		t.Fatal(err)
+	}
+	if !hasTextLabel(session, "追加未生效") || !hasHitLabel(session, "重试项目更新") || !hasHitLabel(session, toggle) {
+		t.Fatal("unreadable shared instructions hid a pending project skill")
+	}
+	assertNoLayoutProblems(t, session, "project-partial-load")
+	if err := session.ClickLabel("项目指令"); err != nil {
+		t.Fatal(err)
+	}
+	if hasHitLabel(session, "搜索项目内容") || !hasHitLabel(session, "项目技能") {
+		t.Fatal("failed tab leaked actions or blocked navigation")
+	}
+	for _, label := range []string{"项目技能", "重试项目更新"} {
+		if err := session.ClickLabel(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(link); err != nil {
+		t.Fatal("could not independently retry a skill", err)
+	}
+	if err := session.ClickLabel(toggle); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatal("could not cancel project skill", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(cfg.Instructions.Root, "library.json")); err != nil || string(b) != "{" {
+		t.Fatalf("modified shared data: %q %v", b, err)
+	}
+}
+
 func TestCancelPendingSkillAdditionPreservesConflictAndDoesNotAutoEnable(t *testing.T) {
 	root := t.TempDir()
 	project := filepath.Join(root, "repo")

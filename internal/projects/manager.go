@@ -116,6 +116,8 @@ func (m *Manager) Summary(path string) ProjectSummary {
 	}
 }
 
+// View returns the available skills even if reading the project's
+// instructions fails. An error leaves the instruction controls unavailable.
 func (m *Manager) View(path string) (View, error) {
 	path = filepath.Clean(path)
 	var v View

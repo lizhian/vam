@@ -54,7 +54,7 @@ type Page struct {
 	ids         pageIDs
 
 	loadErr, errorText, discoveryErr string
-	viewErr, syncErr                 string
+	instructionErr, syncErr          string
 	view                             model.View
 	results                          map[string]model.SyncResult
 
@@ -283,7 +283,7 @@ func (p *Page) selectProject(item projectItem) {
 
 func (p *Page) reloadView() {
 	p.view = model.View{}
-	p.viewErr, p.syncErr = "", ""
+	p.instructionErr, p.syncErr = "", ""
 	p.groups, p.snippets, p.retained = nil, nil, nil
 	if p.preview.key != "" {
 		defer p.openPreview(p.preview.key)
@@ -297,10 +297,6 @@ func (p *Page) reloadView() {
 	}
 	v, err := p.manager.View(p.selected.Path)
 	p.view = v
-	if err != nil {
-		p.viewErr = err.Error()
-		return
-	}
 	// Live link state may have changed since a successful startup sync.
 	if p.syncErr == "" && slices.ContainsFunc(v.Skills, func(skill model.Skill) bool { return skill.Pending() }) {
 		p.syncErr = "项目技能链接未生效"
@@ -308,9 +304,14 @@ func (p *Page) reloadView() {
 	var enabled int
 	p.groups, enabled = p.buildSourceGroups(v.Skills)
 	p.skillCountLabel = fmt.Sprintf("%d/%d", enabled, len(v.Skills))
-	p.snippets, enabled = p.buildSnippetItems(v.Snippets)
-	p.snippetCountLabel = fmt.Sprintf("%d/%d", enabled, len(v.Snippets))
-	p.retained = p.buildRetainedItems(v.Retained)
+	if err != nil {
+		p.instructionErr = "项目指令读取失败：" + err.Error()
+		p.snippetCountLabel = "不可用"
+	} else {
+		p.snippets, enabled = p.buildSnippetItems(v.Snippets)
+		p.snippetCountLabel = fmt.Sprintf("%d/%d", enabled, len(v.Snippets))
+		p.retained = p.buildRetainedItems(v.Retained)
+	}
 	p.filterItems()
 }
 
@@ -613,9 +614,8 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 				p.reloadView()
 			}
 		}
-		if p.viewErr != "" {
-			p.alertBanner(f, theme, p.viewErr, "", true)
-			return
+		if p.instructionErr != "" {
+			p.alertBanner(f, theme, p.instructionErr, "", true)
 		}
 		if p.view.Paused {
 			if p.alertBanner(f, theme, "项目 AGENTS.md 已被外部修改，已暂停自动生成。", "处理项目外部修改", true) {
@@ -632,6 +632,9 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 			}
 		})
 
+		if p.tab == tabInstructions && p.instructionErr != "" {
+			return
+		}
 		placeholder := "搜索技能或来源…"
 		if p.tab == tabInstructions {
 			placeholder = "搜索指令片段…"
