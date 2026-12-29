@@ -519,3 +519,74 @@ func TestInstallRechecksDestinationAfterFetch(t *testing.T) {
 		t.Fatalf("new local directory was modified: %v, %v", entries, err)
 	}
 }
+
+func TestSkillDocumentMustStayWithinItsSkillAfterResolution(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	if err := l.Install(t.Context(), "a/b", nil); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(l.config.Root, "a@b", "tdd")
+	entry := filepath.Join(dir, "SKILL.md")
+	if err := os.Remove(entry); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"notes.md", filepath.Join(dir, "notes.md")} {
+		if err := os.Symlink(target, entry); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.SetEnabled("a@b", "tdd", true); err != nil {
+			t.Fatal("rejected internal link", err)
+		}
+		doc, err := l.Document("a@b", "tdd", "SKILL.md")
+		if err != nil || doc.Body != "notes" {
+			t.Fatalf("local document: %q %v", doc.Body, err)
+		}
+		if err := os.Remove(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("../code-review/SKILL.md", entry); err != nil {
+		t.Fatal(err)
+	}
+	if l.links.Enabled("a@b", "tdd") {
+		t.Error("link escaping the skill counted as enabled")
+	}
+	if err := l.SetEnabled("a@b", "tdd", true); err == nil {
+		t.Error("accepted document outside skill")
+	}
+	if _, err := l.Document("a@b", "tdd", "SKILL.md"); !errors.Is(err, domain.ErrNoDocument) {
+		t.Error("read external document", err)
+	}
+}
+
+func TestRejectReplacedSkillDirectoryWhenFollowingAStaleSelection(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	if err := l.Install(t.Context(), "a/b", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"tdd", "a@b"} {
+		path := filepath.Join(l.config.Root, "a@b", "tdd")
+		if name == "a@b" {
+			path = filepath.Dir(path)
+		}
+		outside := filepath.Join(t.TempDir(), "unrelated")
+		if err := os.Rename(path, outside); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, path); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.Document("a@b", "tdd", "SKILL.md"); !errors.Is(err, domain.ErrNoDocument) {
+			t.Error("read redirected directory", name, err)
+		}
+		if _, err := l.SkillFolder("a@b", "tdd"); !errors.Is(err, domain.ErrNoDocument) {
+			t.Error("revealed redirected directory", name, err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(outside, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

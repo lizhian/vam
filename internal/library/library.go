@@ -145,16 +145,9 @@ func (l *Library) SkillFolder(source, skill string) (string, error) {
 	if !domain.ValidSourceName(source) || !domain.ValidSkillName(skill) {
 		return "", domain.ErrNoDocument
 	}
-	dir, err := filepath.EvalSymlinks(filepath.Join(l.config.Root, source, skill))
+	dir, err := storage.SkillDirectory(l.config.Root, source, skill)
 	if err != nil {
 		return "", err
 	}
-	info, err := os.Stat(dir)
-	if err != nil {
-		return "", err
-	}
-	if !info.IsDir() {
-		return "", fmt.Errorf("技能路径不是目录: %s", dir)
-	}
-	return dir, nil
+	return filepath.EvalSymlinks(dir)
 }

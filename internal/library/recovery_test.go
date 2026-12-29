@@ -240,6 +240,7 @@ func TestRecoveryPreservesUnverifiedBackups(t *testing.T) {
 		{"empty destination", "a@b", "a/b"},
 		{"document is a directory", "a@b", "a/b"},
 		{"different spelling", "a@b", "a/b"},
+		{"document depends on backup", "a@b", "a/b"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -276,6 +277,15 @@ func TestRecoveryPreservesUnverifiedBackups(t *testing.T) {
 			marker := filepath.Join(backup, "SKILL.md")
 			if err := os.WriteFile(marker, []byte("only copy"), 0o600); err != nil {
 				t.Fatal(err)
+			}
+			if tc.name == "document depends on backup" {
+				dir := filepath.Join(cfg.Root, tc.source, "skill")
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(marker, filepath.Join(dir, "SKILL.md")); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if l, err := New(cfg); err == nil {
 				l.Close()

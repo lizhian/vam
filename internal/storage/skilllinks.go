@@ -90,6 +90,9 @@ func (l SkillLinks) Enabled(source, skill string) bool {
 	if !ownsLink(link, filepath.Join(l.root, source, skill)) {
 		return false
 	}
+	if _, err := SkillDirectory(l.root, source, skill); err != nil {
+		return false
+	}
 	return CheckSkillDocument(link) == nil
 }
 
@@ -110,6 +113,9 @@ func (l SkillLinks) Set(source, skill string, on bool) error {
 		}
 		// A project can be working from an older library snapshot.
 		if l.project {
+			if _, err := SkillDirectory(l.root, source, skill); err != nil {
+				return err
+			}
 			if err := CheckSkillDocument(target); err != nil {
 				return err
 			}

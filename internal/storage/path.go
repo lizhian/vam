@@ -18,17 +18,61 @@ func RelativeTo(root, path string) string {
 	return rel
 }
 
-// CheckSkillDocument follows the actual path, including any enabled link.
-// Only a regular file is a skill document. A missing entry remains detectable
-// by errors.Is so discovery can skip ordinary folders.
-func CheckSkillDocument(dir string) error {
-	path := filepath.Join(dir, domain.SkillFile)
-	info, err := os.Stat(path)
+// SkillDirectory rejects replaced source and skill directories. The library
+// root itself may be reached through a platform or user-configured alias.
+func SkillDirectory(root, source, skill string) (string, error) {
+	dir := root
+	for _, name := range []string{source, skill} {
+		dir = filepath.Join(dir, name)
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return "", err
+		}
+		if !info.IsDir() {
+			return "", domain.ErrNoDocument
+		}
+	}
+	return dir, nil
+}
+
+// ResolveSkillFile accepts files and links within a skill. Never use a
+// neighboring skill or an update backup as evidence of a valid publication.
+func ResolveSkillFile(dir, file string) (string, os.FileInfo, error) {
+	rel := filepath.FromSlash(file)
+	if !filepath.IsLocal(rel) {
+		return "", nil, domain.ErrNoDocument
+	}
+	path := filepath.Join(dir, rel)
+	info, err := os.Lstat(path)
 	if err != nil {
-		return err
+		return "", nil, err
+	}
+	// A regular file directly under dir needs no further traversal.
+	if info.Mode()&os.ModeSymlink != 0 || filepath.Base(rel) != rel {
+		root, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			return "", nil, err
+		}
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return "", nil, fmt.Errorf("%w：%s (%v)", domain.ErrNoDocument, path, err)
+		}
+		if RelativeTo(root, resolved) == "" {
+			return "", nil, domain.ErrNoDocument
+		}
+		path = resolved
+		info, err = os.Stat(path)
+		if err != nil {
+			return "", nil, err
+		}
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("技能文档不是普通文件：%s", path)
+		return "", nil, fmt.Errorf("技能文档不是普通文件：%s", path)
 	}
-	return nil
+	return path, info, nil
+}
+
+func CheckSkillDocument(dir string) error {
+	_, _, err := ResolveSkillFile(dir, domain.SkillFile)
+	return err
 }
