@@ -184,8 +184,8 @@ func RewriteManagedLinks(skillsDir, oldSkillsRoot, newSkillsRoot string) error {
 			resolved = filepath.Join(skillsDir, resolved)
 		}
 		resolved = filepath.Clean(resolved)
-		rel, err := filepath.Rel(oldRoot, resolved)
-		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		rel := RelativeTo(oldRoot, resolved)
+		if rel == "" || rel == "." {
 			continue
 		}
 		if err := replaceSymlinkAtomic(skillsDir, linkPath, filepath.Join(newRoot, rel)); err != nil {

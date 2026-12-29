@@ -5,7 +5,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
+
+	"github.com/lizhian/vam/internal/storage"
 )
 
 // copyTree copies a prepared skill into the staging folder. It refuses anything
@@ -28,7 +29,7 @@ func copyTree(src, dst string) error {
 		target := filepath.Join(dst, rel)
 		if entry.Type()&os.ModeSymlink != 0 {
 			link, err := filepath.EvalSymlinks(path)
-			if err != nil || !within(root, link) {
+			if err != nil || storage.RelativeTo(root, link) == "" {
 				return fmt.Errorf("技能内的软链 %s 指向技能之外", rel)
 			}
 			relative, err := filepath.Rel(filepath.Dir(path), link)
@@ -68,13 +69,4 @@ func copyFile(src, dst string, mode os.FileMode) error {
 		return copyErr
 	}
 	return closeErr
-}
-
-// within reports whether path is root or sits inside it.
-func within(root, path string) bool {
-	rel, err := filepath.Rel(root, path)
-	if err != nil {
-		return false
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

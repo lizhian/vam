@@ -15,8 +15,8 @@ pages/projects  → pages, kit, icons, projects, instructions, domain
 pages/settings  → pages, kit, settings
 pages → kit → icons, version
 projects → instructions, domain, storage
-library → domain
-skillinstall → domain
+library → domain, storage
+skillinstall → domain, storage
 instructions, settings → storage
 ```
 

@@ -170,11 +170,7 @@ func buildProjectItem(proj model.Project, home string, summaryOf func(string) mo
 		title = proj.TempDirName
 		lowPriority = false
 	case proj.TempDirParent != "":
-		if proj.TempDirRel != "" {
-			title = proj.TempDirRel
-		} else if rel, err := filepath.Rel(proj.TempDirParent, proj.Path); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			title = filepath.ToSlash(rel)
-		}
+		title = proj.TempDirRel
 	case proj.MainRepo != "" && proj.Branch != "":
 		title = proj.Branch
 	}

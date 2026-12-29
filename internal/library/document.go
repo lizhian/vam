@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lizhian/vam/internal/domain"
+	"github.com/lizhian/vam/internal/storage"
 )
 
 // maxDocumentSize bounds what the window thread reads and parses in one go: a
@@ -51,7 +52,7 @@ func inside(dir, file string) (string, bool) {
 		return "", false
 	}
 	path := filepath.Join(dir, filepath.FromSlash(file))
-	if !within(dir, path) {
+	if storage.RelativeTo(dir, path) == "" {
 		return "", false
 	}
 	// A link inside the skill could point out of it; the copy at install time
@@ -61,7 +62,7 @@ func inside(dir, file string) (string, bool) {
 		return path, true // missing: the read reports it
 	}
 	root, err := filepath.EvalSymlinks(dir)
-	if err != nil || !within(root, resolved) {
+	if err != nil || storage.RelativeTo(root, resolved) == "" {
 		return "", false
 	}
 	return path, true

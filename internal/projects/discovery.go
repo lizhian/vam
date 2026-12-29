@@ -14,6 +14,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/lizhian/vam/internal/storage"
 )
 
 func recordTime(dst map[string]time.Time, path string, ts time.Time) {
@@ -256,10 +258,10 @@ func (m *Manager) Discover() ([]Project, error) {
 		bestLen := -1
 		var bestParent, bestRel string
 		for _, td := range activeTempDirs {
-			if rel, ok := isSubpath(td.canon, pathCanon); ok && len(td.canon) > bestLen {
+			if rel := storage.RelativeTo(td.canon, pathCanon); rel != "" && rel != "." && len(td.canon) > bestLen {
 				bestLen = len(td.canon)
 				bestParent = td.path
-				bestRel = rel
+				bestRel = filepath.ToSlash(rel)
 			}
 		}
 		if bestParent != "" {
@@ -326,12 +328,4 @@ func (m *Manager) Discover() ([]Project, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, errors.Join(failures...)
-}
-
-func isSubpath(parentCanon, childCanon string) (string, bool) {
-	rel, err := filepath.Rel(parentCanon, childCanon)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	return filepath.ToSlash(rel), true
 }
