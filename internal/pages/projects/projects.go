@@ -70,7 +70,7 @@ type Page struct {
 	loadErr, errorText, discoveryErr string
 	viewErr                          error
 	view                             model.View
-	results                          map[string]error
+	results                          map[string]model.SyncResult
 
 	nodes                 []projectNode
 	visibleNodes          []projectNodeVisibility
@@ -130,7 +130,7 @@ func New(tree *gfx.Tree, scope gfx.Scope, config model.Config, library domain.Sk
 		manager:     m,
 		invalidator: invalidator,
 		home:        home,
-		results:     map[string]error{},
+		results:     map[string]model.SyncResult{},
 		modal:       kit.NewModal(tree, scope, "project-confirm"),
 		ids: pageIDs{
 			settings:        tree.ID(scope, "settings"),
@@ -196,6 +196,32 @@ func (p *Page) Sync() {
 	p.results = p.manager.Sync()
 	p.refreshSummaries()
 	p.reloadView()
+}
+
+// The manager has already applied a local edit. Only refresh the affected
+// view. Other projects reconcile on explicit refresh or a shared asset change.
+func (p *Page) selectionChanged(err error) {
+	p.errorText = ""
+	result := p.results[p.selected]
+	if p.tab == tabSkills {
+		result.Skills = err
+	} else {
+		result.Instructions = err
+	}
+	p.results[p.selected] = result
+	p.refreshSummaries()
+	p.reloadView()
+}
+
+func (p *Page) refreshAndSync() {
+	if p.manager == nil {
+		return
+	}
+	p.results = p.manager.Sync()
+	p.refresh()
+	if p.settingsOpen {
+		p.reloadTempDirs()
+	}
 }
 
 func (p *Page) Wake() {
@@ -469,11 +495,7 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 				Label: "刷新项目",
 				Icon:  icons.RefreshCw,
 			}) {
-				p.refresh()
-				p.Sync()
-				if p.settingsOpen {
-					p.reloadTempDirs()
-				}
+				p.refreshAndSync()
 			}
 		})
 		ui.Column(f).PadSides(0, paneInset, 8, paneInset).Children(func() {
@@ -652,8 +674,7 @@ func (p *Page) Header(f ui.C, theme gfx.Theme) {
 				Label: "同步项目",
 				Icon:  icons.RefreshCw,
 			}) {
-				p.refresh()
-				p.Sync()
+				p.refreshAndSync()
 			}
 		})
 		ui.Row(f).Height(1).Shrink(0).FillWidth().Background(theme.Border)
@@ -697,9 +718,11 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 		if p.errorText != "" {
 			p.alertBanner(f, theme, p.errorText, "", true)
 		}
-		if syncErr := p.results[p.selected]; syncErr != nil {
+		if syncErr := p.results[p.selected].Err(); syncErr != nil {
 			if p.alertBanner(f, theme, "项目更新失败："+syncErr.Error(), "重试项目更新", true) {
-				p.Sync()
+				p.results[p.selected] = p.manager.Retry(p.selected)
+				p.refreshSummaries()
+				p.reloadView()
 			}
 		}
 		if p.viewErr != nil {
@@ -1027,10 +1050,7 @@ func (p *Page) skills(f ui.C, theme gfx.Theme) {
 						p.expanded = map[string]bool{}
 					}
 					p.expanded[g.Source] = true
-					p.result(p.manager.SetSkill(p.selected, sk.Source, sk.Name, !sk.Enabled))
-					p.results = p.manager.Sync()
-					p.refreshSummaries()
-					p.reloadView()
+					p.selectionChanged(p.manager.SetSkill(p.selected, sk.Source, sk.Name, !sk.Enabled))
 				}
 			})
 		}
@@ -1102,10 +1122,7 @@ func (p *Page) instructions(f ui.C, theme gfx.Theme) {
 					}
 					p.result(obsErr)
 				} else {
-					p.result(err)
-					p.results = p.manager.Sync()
-					p.refreshSummaries()
-					p.reloadView()
+					p.selectionChanged(err)
 				}
 			}
 		})
@@ -1229,20 +1246,17 @@ func (p *Page) Dialog(f ui.C, theme gfx.Theme) {
 		}
 		if p.resolving {
 			if ui.Button(f, "保留外部内容后重新生成").Clicked() {
-				p.result(p.manager.Resolve(p.selected, p.observation, true))
+				p.selectionChanged(p.manager.Resolve(p.selected, p.observation, true))
 				p.modal.Open = false
-				p.Sync()
 			}
 			if ui.Button(f, "丢弃项目外部修改").Clicked() {
-				p.result(p.manager.Resolve(p.selected, p.observation, false))
+				p.selectionChanged(p.manager.Resolve(p.selected, p.observation, false))
 				p.modal.Open = false
-				p.Sync()
 			}
 		} else if ui.Button(f, "确认接管").Clicked() {
 			err := p.manager.TakeoverSnippet(p.selected, p.observation, p.pending)
-			p.result(err)
+			p.selectionChanged(err)
 			p.modal.Open = false
-			p.Sync()
 		}
 	})
 }

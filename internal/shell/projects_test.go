@@ -988,3 +988,69 @@ func TestSourceMutationReconcilesProjectWithoutOpeningProjects(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectToggleDoesNotRewriteUnrelatedProjects(t *testing.T) {
+	root := t.TempDir()
+	first, other := filepath.Join(root, "one"), filepath.Join(root, "two")
+	cfg := projects.Config{Root: filepath.Join(root, "config"), Skills: filepath.Join(root, "skills"), Pi: filepath.Join(root, "pi")}
+	for _, project := range []string{first, other} {
+		writeProjectSeed(t, project, "marker", "")
+	}
+	seedPiSession(t, cfg.Pi, "local", first)
+	writeProjectSeed(t, cfg.Skills, "owner@repo/a/SKILL.md", "# A")
+	lib, err := library.New(library.Config{Root: cfg.Skills, Tmp: filepath.Join(root, "tmp"), DBPath: filepath.Join(root, "db"), Installer: stubInstaller{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	manager, err := projects.Open(cfg, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.SetSkill(other, "owner@repo", "a", true); err != nil {
+		t.Fatal(err)
+	}
+	observed, err := manager.Observe(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Takeover(first, observed); err != nil {
+		t.Fatal(err)
+	}
+	writeProjectSeed(t, first, "AGENTS.md", "external")
+	session, err := headless.Open(New(lib, cfg, nil).Config(), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	link := filepath.Join(".agents", "skills", "vam@owner@repo@a")
+	if err := os.Remove(filepath.Join(other, link)); err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"Projects", "全部展开", "项目技能 owner@repo/a"} {
+		if err := session.ClickLabel(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(first, link)); err != nil {
+		t.Fatal("selection did not take effect", err)
+	}
+	if _, err := os.Lstat(filepath.Join(other, link)); !os.IsNotExist(err) {
+		t.Error("a local toggle wrote to an unrelated project")
+	}
+	if !hasHitLabel(session, "重试项目更新") || !hasHitLabel(session, "处理项目外部修改") {
+		t.Fatal("skill toggle hid an unresolved instruction error")
+	}
+	if err := session.ClickLabel("重试项目更新"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(other, link)); !os.IsNotExist(err) {
+		t.Error("retry wrote to an unrelated project")
+	}
+	if err := session.ClickLabel("同步项目"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(other, link)); err != nil {
+		t.Fatal("explicit sync did not repair the link", err)
+	}
+}

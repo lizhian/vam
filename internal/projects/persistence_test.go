@@ -88,7 +88,7 @@ func TestFailedProjectSelectionCannotLeakIntoLaterSync(t *testing.T) {
 			}
 			m.Sync()
 			restore()
-			if err := m.Sync()[path]; err != nil {
+			if err := m.Sync()[path].Err(); err != nil {
 				t.Fatal(err)
 			}
 			if err := m.SaveTempConversationDir("", projects.TempConversationDir{Name: "temp", Path: root}); err != nil {
@@ -160,7 +160,7 @@ func TestPartialCatalogRevokesKnownExpirationButPreservesUnknownChoice(t *testin
 	if err := l.SetExpired("source", "expire", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Sync()[project]; err == nil {
+	if err := m.Sync()[project].Err(); err == nil {
 		t.Error("unresolved selection should be reported")
 	}
 	if got := m.Summary(project).Skills; got != 2 {
@@ -206,7 +206,7 @@ func TestResolveDoesNotPublishStaleSharedContentOnReadError(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, target, "external")
-	if err := m.Sync()[path]; err == nil {
+	if err := m.Sync()[path].Err(); err == nil {
 		t.Fatal("missed external modification")
 	}
 	o, err = m.Observe(path)
@@ -266,7 +266,7 @@ func TestSyncDistinguishesMissingSharedLibraryFromSavedEmptyLibrary(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Sync()[path]; err != nil {
+	if err := m.Sync()[path].Err(); err != nil {
 		t.Fatal(err)
 	}
 	if after, err := os.Stat(choices); err != nil || !os.SameFile(before, after) {
@@ -275,7 +275,7 @@ func TestSyncDistinguishesMissingSharedLibraryFromSavedEmptyLibrary(t *testing.T
 	if err := os.Rename(cfg.Instructions.Root, cfg.Instructions.Root+"-offline"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Sync()[path]; err == nil {
+	if err := m.Sync()[path].Err(); err == nil {
 		t.Error("missing shared library treated as an empty one")
 	}
 	if m.Summary(path).Snippets != 1 {
@@ -291,7 +291,7 @@ func TestSyncDistinguishesMissingSharedLibraryFromSavedEmptyLibrary(t *testing.T
 	if err := shared.Save(); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Sync()[path]; err != nil {
+	if err := m.Sync()[path].Err(); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(target); err != nil || string(got) != "original\n" {

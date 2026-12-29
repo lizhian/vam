@@ -192,29 +192,51 @@ func (m *Manager) SetSkill(path, source, name string, on bool) error {
 	return m.syncSkills(path, index)
 }
 
-// Sync uses a single snapshot for the batch. Skill and instruction failures
-// are independent, and unavailable project roots are never created.
-func (m *Manager) Sync() map[string]error {
-	results := map[string]error{}
+// SyncResult keeps independent outcomes so a successful skill edit cannot
+// dismiss an instruction conflict (or the reverse).
+type SyncResult struct {
+	Skills, Instructions error
+}
+
+func (r SyncResult) Err() error {
+	return errors.Join(r.Skills, r.Instructions)
+}
+
+// Sync uses a single snapshot per library for the entire batch.
+func (m *Manager) Sync() map[string]SyncResult {
+	results := make(map[string]SyncResult, len(m.data.Projects))
 	if len(m.data.Projects) == 0 {
 		return results
 	}
 	index := m.skillIndex()
 	readShared := sync.OnceValue(m.shared)
-	for path, s := range m.data.Projects {
-		var skillErr, instructionErr error
-		if index.byRef != nil {
-			skillErr = m.syncSkills(path, index)
-		}
-		if index.err != nil && len(s.Skills)+len(s.Managed) > 0 {
-			skillErr = errors.Join(index.err, skillErr)
-		}
-		if s.Instructions {
-			instructionErr = m.syncInstructions(path, readShared())
-		}
-		results[path] = errors.Join(skillErr, instructionErr)
+	for path := range m.data.Projects {
+		results[path] = m.syncProject(path, index, readShared)
 	}
 	return results
+}
+
+// Retry reapplies only the selected project's persisted intent.
+func (m *Manager) Retry(path string) SyncResult {
+	return m.syncProject(filepath.Clean(path), m.skillIndex(), m.shared)
+}
+
+func (m *Manager) syncProject(path string, index skillIndex, readShared func() sharedLibrary) SyncResult {
+	var result SyncResult
+	s := m.data.Projects[path]
+	if s == nil {
+		return result
+	}
+	if index.byRef != nil {
+		result.Skills = m.syncSkills(path, index)
+	}
+	if index.err != nil && len(s.Skills)+len(s.Managed) > 0 {
+		result.Skills = errors.Join(index.err, result.Skills)
+	}
+	if s.Instructions {
+		result.Instructions = m.syncInstructions(path, readShared())
+	}
+	return result
 }
 
 func (m *Manager) syncSkills(path string, index skillIndex) error {

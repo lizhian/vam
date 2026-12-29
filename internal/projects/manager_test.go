@@ -150,7 +150,7 @@ func TestProjectInstructionsRequireTakeoverAndProtectExternalEdits(t *testing.T)
 	}
 	library.Data.Enable(id, true)
 	library.Save()
-	if err = m.Sync()[project]; err != nil {
+	if err = m.Sync()[project].Err(); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(target); string(b) != "# Original\n" {
@@ -160,7 +160,7 @@ func TestProjectInstructionsRequireTakeoverAndProtectExternalEdits(t *testing.T)
 	library.Save()
 	m.Sync()
 	put(t, target, "# External")
-	if err = m.Sync()[project]; !errors.Is(err, instructions.ErrConflict) {
+	if err = m.Sync()[project].Err(); !errors.Is(err, instructions.ErrConflict) {
 		t.Fatalf("external overwrite: %v", err)
 	}
 	observation, _ = m.Observe(project)
@@ -179,7 +179,7 @@ func TestProjectInstructionsRequireTakeoverAndProtectExternalEdits(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = m.Sync()[project]; err != nil {
+	if err = m.Sync()[project].Err(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -209,7 +209,7 @@ func TestUnavailableProjectIsNotRecreatedAndOtherProjectsUpdate(t *testing.T) {
 	lib.Data.Snippet(id).Body = "Two"
 	lib.Save()
 	results := m.Sync()
-	if results[a] == nil || results[b] != nil {
+	if results[a].Err() == nil || results[b].Err() != nil {
 		t.Fatalf("results %v", results)
 	}
 	if _, err := os.Stat(a); !os.IsNotExist(err) {
@@ -336,7 +336,7 @@ func TestSharedInstructionsReorderRemoveAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = m.Sync()[project]; err != nil {
+	if err = m.Sync()[project].Err(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -406,7 +406,7 @@ func TestConfirmedSnippetIntentSurvivesTakeoverWriteFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = m.Sync()[project]; err != nil {
+	if err = m.Sync()[project].Err(); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(project, "AGENTS.md")); string(b) != "One\n" {
@@ -512,7 +512,7 @@ func TestSyncRewritesLegacyProjectLinksAfterOfflineMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	// First sync while project is still offline: must not create the project directory.
-	if res := m.Sync(); res[project] == nil {
+	if res := m.Sync(); res[project].Err() == nil {
 		t.Fatal("expected error syncing offline project")
 	}
 	if _, err := os.Lstat(project); !os.IsNotExist(err) {
@@ -533,7 +533,7 @@ func TestSyncRewritesLegacyProjectLinksAfterOfflineMigration(t *testing.T) {
 	put(t, filepath.Join(projSkills, "vam@source@conflict"), "mine")
 
 	res := m.Sync()
-	if res[project] == nil {
+	if res[project].Err() == nil {
 		t.Fatal("expected conflict error for vam@source@conflict, got nil")
 	}
 
@@ -887,7 +887,7 @@ func TestUnavailableSkillCatalogDoesNotRevokeSelections(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := m.Sync()[project]; err == nil {
+			if err := m.Sync()[project].Err(); err == nil {
 				t.Error("missing catalog reported as successful reconciliation")
 			}
 			if m.Summary(project).Skills != 1 {
