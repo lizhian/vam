@@ -163,8 +163,10 @@ func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
 			return err
 		}
 	}
-	if repo := domain.RepoOf(name); repo != "" {
-		if err := RecordSourceAddress(final, repo); err != nil {
+	// A name inferred solely from legacy spelling must not turn into
+	// permanent address evidence. Only the confirmed current name qualifies.
+	if old == name {
+		if err := l.preserveCurrentName(name); err != nil {
 			return err
 		}
 	}

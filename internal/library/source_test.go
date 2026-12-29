@@ -199,23 +199,30 @@ func TestReadableURLNameConflictPreservesLocalSource(t *testing.T) {
 func TestAmbiguousRepositoryKeepsItsVerifiedAddress(t *testing.T) {
 	const repo = "a_/_b"
 	name := domain.SafeName(repo)
-	for _, phase := range []string{"installation", "current link", "after publication", "before publication"} {
+	for _, phase := range []string{"installation", "current link", "after publication", "before publication", "absolute metadata", "marker only", "marker with stage"} {
 		t.Run(phase, func(t *testing.T) {
 			var cfg Config
 			switch phase {
-			case "after publication", "before publication":
+			case "after publication", "before publication", "absolute metadata":
 				var current, previous string
 				cfg, current, previous = interruptedPublication(t, repo)
 				// The last enabled skill is exactly the one to be pruned.
 				if err := os.Remove(filepath.Join(cfg.EnabledDir, "vam@"+name+"@tdd")); err != nil {
 					t.Fatal(err)
 				}
-				if phase == "before publication" {
+				if phase == "before publication" || phase == "absolute metadata" {
 					if err := os.Rename(current, filepath.Join(filepath.Dir(previous), nextVersion)); err != nil {
 						t.Fatal(err)
 					}
-					// Simulate a rollback of an older, unmarked version.
-					if err := os.Remove(filepath.Join(previous, ".source.json")); err != nil && !os.IsNotExist(err) {
+					marker := filepath.Join(previous, ".source.json")
+					if phase == "absolute metadata" {
+						if err := os.Rename(marker, filepath.Join(previous, ".internal-address")); err != nil {
+							t.Fatal(err)
+						}
+						if err := os.Symlink(filepath.Join(current, ".internal-address"), marker); err != nil {
+							t.Fatal(err)
+						}
+					} else if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
 						t.Fatal(err)
 					}
 				}
@@ -225,9 +232,24 @@ func TestAmbiguousRepositoryKeepsItsVerifiedAddress(t *testing.T) {
 					t.Fatal(err)
 				}
 				cfg = l.config
-				if phase == "current link" {
-					if err := l.SetEnabled(name, "tdd", true); err != nil {
-						t.Fatal(err)
+				if phase != "installation" {
+					if phase == "current link" {
+						if err := l.SetEnabled(name, "tdd", true); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						work, err := os.MkdirTemp(cfg.Root, swapPrefix)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if err := os.WriteFile(filepath.Join(work, swapAddress), []byte(repo), 0600); err != nil {
+							t.Fatal(err)
+						}
+						if phase == "marker with stage" {
+							if err := os.Mkdir(filepath.Join(work, nextVersion), 0700); err != nil {
+								t.Fatal(err)
+							}
+						}
 					}
 					if err := os.Remove(filepath.Join(cfg.Root, name, ".source.json")); err != nil && !os.IsNotExist(err) {
 						t.Fatal(err)
@@ -288,5 +310,96 @@ func TestAmbiguousSourceMetadataConflictPreservesEvidence(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(cfg.EnabledDir, "vam@a_@_b@code-review")); err != nil {
 		t.Error("lost link", err)
+	}
+}
+
+func TestGuessedLegacyNameIsNotRecordedAsVerified(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	cfg := l.config
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	skill := filepath.Join(cfg.Root, "a__@__b", "tdd")
+	if err := os.MkdirAll(skill, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skill, domain.SkillFile), []byte("mine"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	legacy := filepath.Join(cfg.Root, "a_@_b")
+	if b, err := os.ReadFile(filepath.Join(legacy, "tdd", domain.SkillFile)); err != nil || string(b) != "mine" {
+		t.Fatalf("legacy content: %q %v", b, err)
+	}
+	if _, err := os.Lstat(filepath.Join(legacy, ".source.json")); !os.IsNotExist(err) {
+		t.Fatal("persisted a guess as a verified address", err)
+	}
+}
+
+func TestPartialSourceKeepsIdentityWhenLastLinkIsRemoved(t *testing.T) {
+	for _, expire := range []bool{true, false} {
+		t.Run(fmt.Sprintf("expire-%v", expire), func(t *testing.T) {
+			const repo, source = "a_/_b", "a_@_b"
+			l := newLibrary(t, twoSkills())
+			if err := l.Install(t.Context(), repo, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := l.SetEnabled(source, "tdd", true); err != nil {
+				t.Fatal(err)
+			}
+			cfg := l.config
+			if err := l.Close(); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(cfg.Root, source)
+			if err := os.Remove(filepath.Join(dir, ".source.json")); err != nil {
+				t.Fatal(err)
+			}
+			doc := filepath.Join(dir, "code-review", domain.SkillFile)
+			if err := os.Remove(doc); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("missing", doc); err != nil {
+				t.Fatal(err)
+			}
+			l, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if expire {
+				err = l.SetExpired(source, "tdd", true)
+			} else {
+				err = l.SetEnabled(source, "tdd", false)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := l.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(doc); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(doc, []byte("fixed"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				l, err := New(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := l.Catalog()
+				if err := l.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if got.Err != nil || len(got.Sources) != 1 || got.Sources[0].Repo != repo || len(got.Sources[0].Skills) != 2 || got.Sources[0].Skills[1].Expired != expire {
+					t.Fatalf("lost identity or expiration: %+v", got)
+				}
+			}
+		})
 	}
 }

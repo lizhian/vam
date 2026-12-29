@@ -190,6 +190,15 @@ func statGeneratedName(path string) (os.FileInfo, error) {
 	return nil, os.ErrNotExist
 }
 
+// A current global link can be the last evidence of the remote identity,
+// even if another document prevented migration of the complete source.
+func (l SkillLinks) preserveCurrentName(source string) error {
+	if repo := domain.RepoOf(source); repo != "" {
+		return RecordSourceAddress(filepath.Join(l.root, source), repo)
+	}
+	return nil
+}
+
 // Set reports conflicts even when disabling. Repeating a successful change is safe.
 func (l SkillLinks) Set(source, skill string, on bool) error {
 	if err := l.checkDir(on); err != nil {
@@ -209,6 +218,11 @@ func (l SkillLinks) Set(source, skill string, on bool) error {
 	if !on {
 		if state == linkMissing {
 			return nil
+		}
+		if !l.project {
+			if err := l.preserveCurrentName(source); err != nil {
+				return err
+			}
 		}
 		return os.Remove(link.path)
 	}

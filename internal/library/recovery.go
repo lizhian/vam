@@ -110,16 +110,38 @@ func (l *Library) recoverSwap(work, only string) (string, error) {
 		if err := available(final); err != nil {
 			return source, fmt.Errorf("无法恢复 %s: %w", work, err)
 		}
-		if domain.ValidRepo(address) {
-			if err := storage.RecordSourceAddress(filepath.Join(work, source), address); err != nil {
-				return source, err
-			}
-		}
 		if err := os.Rename(filepath.Join(work, source), final); err != nil {
 			return source, err
 		}
 	}
+	// Absolute internal metadata links become valid again only after rollback.
+	if err := l.preserveSwapAddress(source, address); err != nil {
+		return source, err
+	}
 	return source, discardSwap(work, staged)
+}
+
+// A stop before the first rename or after rollback leaves just the
+// address and possibly .next. Never write via a directory alias inferred
+// from this record. Verify the exact live source before preserving it.
+func (l *Library) preserveSwapAddress(source, address string) error {
+	if !domain.ValidRepo(address) {
+		return nil
+	}
+	if source == "" {
+		source = domain.SafeName(address)
+		current, err := l.installed(source)
+		if errors.Is(err, domain.ErrNoSkills) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if current.Repo != address {
+			return fmt.Errorf("无法确认更新来源：%s", source)
+		}
+	}
+	return storage.RecordSourceAddress(filepath.Join(l.config.Root, source), address)
 }
 
 // The old tree has moved. Absolute document links may now resolve into
@@ -161,10 +183,8 @@ func (l *Library) finishUpdate(work, source, address string, recovering bool) er
 		}
 	}
 	// Retain a known identity before removing its last current link.
-	if domain.ValidRepo(address) {
-		if err := storage.RecordSourceAddress(filepath.Join(l.config.Root, source), address); err != nil {
-			return err
-		}
+	if err := l.preserveSwapAddress(source, address); err != nil {
+		return err
 	}
 	if l.config.EnabledDir != "" {
 		if err := l.pruneEnabled(current.Source, previous); err != nil {
