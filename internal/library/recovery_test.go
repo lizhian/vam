@@ -33,6 +33,10 @@ func TestRecoveryOfInterruptedSourceReplacement(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(next, "tdd", "SKILL.md"), []byte("new"), 0o600); err != nil {
 				t.Fatal(err)
 			}
+
+			if err := os.WriteFile(filepath.Join(work, ".address"), []byte("a/b"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			current := filepath.Join(cfg.Root, "a@b")
 			previous := filepath.Join(work, "a@b")
 			if phase != "before-backup" {
@@ -118,7 +122,7 @@ func TestUnidentifiedPreviousSourceSurvivesStartup(t *testing.T) {
 	if got, err := os.ReadFile(file); err != nil || string(got) != "only copy" {
 		t.Fatalf("lost previous version: %q, %v", got, err)
 	}
-	if got := reopened.Catalog(); len(got.Sources) != 0 {
+	if got := reopened.Catalog(); len(got.Sources) != 0 || got.Err == nil {
 		t.Fatalf("unidentified backup became an installed source: %+v", got)
 	}
 }
@@ -149,5 +153,118 @@ func TestUpdateDoesNotReplaceDirectoryChangedDuringFetch(t *testing.T) {
 	}
 	if got, err := os.ReadFile(marker); err != nil || string(got) != "mine" {
 		t.Fatalf("replaced unrelated directory: %q, %v", got, err)
+	}
+}
+
+func TestBatchUpdateKeepsIdentityFromBeforeTheFirstDownload(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	for _, name := range []string{"a/b", "c/d"} {
+		if err := l.Install(t.Context(), name, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current := filepath.Join(l.config.Root, "c@d")
+	marker := filepath.Join(current, "mine")
+	results := l.UpdateAll(t.Context(), func(p domain.UpdateProgress) {
+		if p.Source != "a/b" || p.Stage != domain.ProgressPreparing {
+			return
+		}
+		if err := os.Rename(current, filepath.Join(l.config.Root, "original")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(current, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(marker, []byte("mine"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if len(results) != 2 || results[0].Err != nil || results[1].Err == nil {
+		t.Errorf("batch ignored directory replacement: %+v", results)
+	}
+	if got, err := os.ReadFile(marker); err != nil || string(got) != "mine" {
+		t.Fatalf("deleted external content: %q, %v", got, err)
+	}
+}
+
+func TestRestartFinishesPruningAfterPublication(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	if err := l.Install(t.Context(), "a/b", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetEnabled("a@b", "", true); err != nil {
+		t.Fatal(err)
+	}
+	cfg := l.config
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(cfg.Root, ".vam-swap-123")
+	if err := os.Mkdir(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, ".address"), []byte("a/b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	current := filepath.Join(cfg.Root, "a@b")
+	if err := os.Rename(current, filepath.Join(work, "a@b")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(current, "tdd"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(current, "tdd", "SKILL.md"), []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if _, err := os.Lstat(filepath.Join(cfg.EnabledDir, "vam@a@b@code-review")); !os.IsNotExist(err) {
+		t.Errorf("stale link after interrupted publication: %v", err)
+	}
+	if err := reopened.UpdateSource(t.Context(), "a@b", nil).Err; err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.Catalog().Sources[0].Skills; got[0].Enabled || !got[1].Enabled {
+		t.Fatalf("returning skill inherited a stale link: %+v", got)
+	}
+}
+
+func TestRecoveryPreservesUnverifiedBackups(t *testing.T) {
+	for _, tc := range []struct{ name, source, address string }{
+		{"unrecognized", "local", ""},
+		{"wrong source", "a@b", "some/other"},
+		{"empty destination", "a@b", "a/b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cfg := Config{Root: filepath.Join(dir, "skills"), Tmp: filepath.Join(dir, "tmp"), DBPath: filepath.Join(dir, "index.db"), Installer: twoSkills()}
+			work := filepath.Join(cfg.Root, ".vam-swap-123")
+			backup := filepath.Join(work, tc.source, "skill")
+			for _, path := range []string{backup, filepath.Join(cfg.Root, tc.source)} {
+				if err := os.MkdirAll(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.address != "" {
+				if err := os.WriteFile(filepath.Join(work, ".address"), []byte(tc.address), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			marker := filepath.Join(backup, "SKILL.md")
+			if err := os.WriteFile(marker, []byte("only copy"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if l, err := New(cfg); err == nil {
+				l.Close()
+				t.Error("recovery accepted unverified contents")
+			}
+			if got, err := os.ReadFile(marker); err != nil || string(got) != "only copy" {
+				t.Fatalf("lost backup: %q, %v", got, err)
+			}
+		})
 	}
 }

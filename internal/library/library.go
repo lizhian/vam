@@ -107,7 +107,7 @@ func (l *Library) Catalog() domain.Catalog {
 		}
 		log.Printf("library: 读取索引失败，改用磁盘扫描: %v", err)
 	}
-	catalog := l.scan("")
+	catalog := l.scan()
 	if l.db != nil {
 		if err := l.readExpiration(catalog.Sources); err != nil {
 			log.Printf("library: 读取过期标记失败: %v", err)

@@ -10,18 +10,47 @@ import (
 	"github.com/lizhian/vam/internal/domain"
 )
 
-// scan lists complete sources, optionally limiting work to one directory.
-// ReadDir sorts both levels. An unreadable entry is not evidence of removal.
-func (l *Library) scan(only string) domain.Catalog {
+// Retain directory identity from discovery through publication. A later
+// source in a batch may be replaced while an earlier one is downloading.
+type installedSource struct {
+	domain.Source
+	dir os.FileInfo
+}
+
+func (l *Library) scan() domain.Catalog {
+	var catalog domain.Catalog
+	catalog.Err = l.walkSources("", func(s installedSource) {
+		catalog.Sources = append(catalog.Sources, s.Source)
+	})
+	return catalog
+}
+
+// installed checks the actual directory before a mutation. A stale index or
+// a same-named symlink must never authorize removal or replacement.
+func (l *Library) installed(name string) (installedSource, error) {
+	var source installedSource
+	if !domain.ValidSourceName(name) {
+		return source, domain.ErrNoSkills
+	}
+	err := l.walkSources(name, func(s installedSource) { source = s })
+	if err == nil && source.Name == "" {
+		err = domain.ErrNoSkills
+	}
+	return source, err
+}
+
+// walkSources visits complete sources, optionally limiting work to one
+// directory. ReadDir sorts both levels. An error is not evidence of removal.
+func (l *Library) walkSources(only string, visit func(installedSource)) error {
 	entries, err := os.ReadDir(l.config.Root)
 	if err != nil {
-		return domain.Catalog{Err: err}
+		return err
 	}
-	var catalog domain.Catalog
+	var failures []error
 	for _, entry := range entries {
 		name := entry.Name()
-		if only == "" && entry.IsDir() && strings.HasPrefix(name, swapPrefix) {
-			catalog.Err = errors.Join(catalog.Err, fmt.Errorf("来源更新尚未清理：%s", name))
+		if only == "" && entry.IsDir() && (strings.HasPrefix(name, swapPrefix) || strings.HasPrefix(name, previousPrefix)) {
+			failures = append(failures, fmt.Errorf("来源更新尚未清理：%s", name))
 			continue
 		}
 		if !entry.IsDir() || strings.HasPrefix(name, ".") || (only != "" && name != only) {
@@ -29,7 +58,7 @@ func (l *Library) scan(only string) domain.Catalog {
 		}
 		skills, err := scanSkills(filepath.Join(l.config.Root, name))
 		if err != nil {
-			catalog.Err = errors.Join(catalog.Err, err)
+			failures = append(failures, err)
 			continue
 		}
 		if len(skills) == 0 {
@@ -37,31 +66,16 @@ func (l *Library) scan(only string) domain.Catalog {
 		}
 		info, err := entry.Info()
 		if err != nil {
-			catalog.Err = errors.Join(catalog.Err, err)
+			failures = append(failures, err)
 			continue
 		}
-		catalog.Sources = append(catalog.Sources, domain.Source{
+		source := domain.Source{
 			Name: name, Repo: l.sourceAddress(name),
 			InstalledAt: info.ModTime(), Skills: skills,
-		})
+		}
+		visit(installedSource{Source: source, dir: info})
 	}
-	return catalog
-}
-
-// installed checks the actual directory before a mutation. A stale index or
-// a same-named symlink must never authorize removal or replacement.
-func (l *Library) installed(name string) (domain.Source, error) {
-	if !domain.ValidSourceName(name) {
-		return domain.Source{}, domain.ErrNoSkills
-	}
-	catalog := l.scan(name)
-	if catalog.Err != nil {
-		return domain.Source{}, catalog.Err
-	}
-	if len(catalog.Sources) == 0 {
-		return domain.Source{}, domain.ErrNoSkills
-	}
-	return catalog.Sources[0], nil
+	return errors.Join(failures...)
 }
 
 func scanSkills(dir string) ([]domain.Skill, error) {

@@ -2,9 +2,6 @@ package library
 
 import (
 	"context"
-	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/lizhian/vam/internal/domain"
 )
@@ -19,16 +16,15 @@ func (l *Library) UpdateAll(ctx context.Context, progress func(domain.UpdateProg
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	var sources []domain.Source
-	catalog := l.scan("")
-	for _, source := range catalog.Sources {
+	var sources []installedSource
+	err := l.walkSources("", func(source installedSource) {
 		if source.Repo != "" {
 			sources = append(sources, source)
 		}
-	}
+	})
 	results := make([]domain.UpdateResult, 0, len(sources))
-	if catalog.Err != nil {
-		results = append(results, domain.UpdateResult{Source: l.config.Root, Err: catalog.Err})
+	if err != nil {
+		results = append(results, domain.UpdateResult{Source: l.config.Root, Err: err})
 	}
 	for i, source := range sources {
 		if ctx.Err() != nil {
@@ -54,26 +50,14 @@ func (l *Library) UpdateSource(ctx context.Context, name string, progress func(d
 	return l.update(ctx, source, 0, 1, progress)
 }
 
-func (l *Library) update(ctx context.Context, source domain.Source, done, total int, progress func(domain.UpdateProgress)) domain.UpdateResult {
+func (l *Library) update(ctx context.Context, source installedSource, done, total int, progress func(domain.UpdateProgress)) domain.UpdateResult {
 	report := func(stage domain.Progress) {
 		if progress != nil {
 			progress(domain.UpdateProgress{Source: source.Repo, Done: done, Total: total, Stage: stage})
 		}
 	}
-	original, err := os.Lstat(filepath.Join(l.config.Root, source.Name))
-	if err != nil {
-		return domain.UpdateResult{Source: source.Repo, Err: err}
-	}
-	if !original.IsDir() {
-		return domain.UpdateResult{Source: source.Repo, Err: domain.ErrNoSkills}
-	}
-	err = l.fetch(ctx, source.Repo, report, func(stage string) error {
-		return l.replace(stage, source.Name, original)
+	err := l.fetch(ctx, source.Repo, report, func(stage string) error {
+		return l.replace(stage, source)
 	})
-	if err == nil {
-		if pruneErr := l.pruneEnabled(source); pruneErr != nil {
-			err = fmt.Errorf("技能已更新，清理已移除技能的软链失败: %w", pruneErr)
-		}
-	}
 	return domain.UpdateResult{Source: source.Repo, Err: err}
 }

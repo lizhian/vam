@@ -63,16 +63,18 @@ func (l *Library) SetEnabled(source, skill string, enabled bool) error {
 }
 
 // pruneEnabled removes only owned links for skills a successful update removed.
-func (l *Library) pruneEnabled(source domain.Source) error {
-	if l.config.EnabledDir == "" {
-		return nil
-	}
+func (l *Library) pruneEnabled(source string, previous []domain.Skill) error {
 	var failures []error
-	for _, skill := range source.Skills {
-		if _, err := os.Stat(filepath.Join(l.config.Root, source.Name, skill.Name, "SKILL.md")); !os.IsNotExist(err) {
+	for _, skill := range previous {
+		_, err := os.Stat(filepath.Join(l.config.Root, source, skill.Name, "SKILL.md"))
+		if err == nil {
 			continue
 		}
-		if err := l.links.RemoveIfOwned(source.Name, skill.Name); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			failures = append(failures, err)
+			continue
+		}
+		if err := l.links.RemoveIfOwned(source, skill.Name); err != nil {
 			failures = append(failures, err)
 		}
 	}

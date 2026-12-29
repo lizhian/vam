@@ -88,7 +88,7 @@ func (l *Library) rebuild() {
 	if l.db == nil {
 		return
 	}
-	catalog := l.scan("")
+	catalog := l.scan()
 	err := catalog.Err
 	if err == nil {
 		err = l.replaceIndex(catalog.Sources)

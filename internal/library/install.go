@@ -19,7 +19,7 @@ func (l *Library) Install(ctx context.Context, repo string, progress func(domain
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	catalog := l.scan("")
+	catalog := l.scan()
 	if catalog.Err != nil {
 		return catalog.Err
 	}

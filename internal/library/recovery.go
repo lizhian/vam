@@ -12,30 +12,37 @@ import (
 )
 
 const (
-	swapPrefix  = ".vam-swap-"
-	nextVersion = ".next"
+	swapPrefix     = ".vam-swap-"
+	previousPrefix = ".previous-"
+	nextVersion    = ".next"
+	swapAddress    = ".address"
 )
 
 // The presence of .next distinguishes an interrupted swap from a completed
 // publication. Keeping the old directory's original name makes rollback possible
 // after a restart, including for URL sources with legacy names.
-func (l *Library) replace(stage, name string, original os.FileInfo) error {
+func (l *Library) replace(stage string, source installedSource) error {
+	name := source.Name
 	final := filepath.Join(l.config.Root, name)
 	current, err := os.Lstat(final)
 	if err != nil {
 		return err
 	}
-	if !os.SameFile(original, current) {
+	if !os.SameFile(source.dir, current) {
 		return fmt.Errorf("更新期间来源目录已更换，保留原内容：%s", final)
 	}
 	work, err := os.MkdirTemp(l.config.Root, swapPrefix)
 	if err != nil {
 		return fmt.Errorf("创建备份目录失败: %w", err)
 	}
+	if err := os.WriteFile(filepath.Join(work, swapAddress), []byte(source.Repo), 0o600); err != nil {
+		_ = os.RemoveAll(work)
+		return err
+	}
 	next := filepath.Join(work, nextVersion)
 	previous := filepath.Join(work, name)
 	if err := os.Rename(stage, next); err != nil {
-		_ = os.Remove(work)
+		_ = os.RemoveAll(work)
 		return err
 	}
 	if err := os.Rename(final, previous); err != nil {
@@ -48,10 +55,7 @@ func (l *Library) replace(stage, name string, original os.FileInfo) error {
 		}
 		return fmt.Errorf("写入新版本失败: %w", err)
 	}
-	if err := os.RemoveAll(work); err != nil {
-		log.Printf("library: 删除旧版本失败: %v", err)
-	}
-	return nil
+	return l.finishUpdate(work, name, source.Repo)
 }
 
 // recoverSwap also handles a crash immediately before or after either rename.
@@ -61,11 +65,17 @@ func (l *Library) recoverSwap(work string) error {
 	if err != nil {
 		return err
 	}
-	var source string
+	var source, address string
 	var pending bool
 	for _, entry := range entries {
 		name := entry.Name()
 		switch {
+		case entry.Type().IsRegular() && name == swapAddress:
+			data, err := os.ReadFile(filepath.Join(work, name))
+			if err != nil {
+				return err
+			}
+			address = string(data)
 		case entry.IsDir() && name == nextVersion:
 			pending = true
 		case entry.IsDir() && source == "" && !strings.HasPrefix(name, ".") && domain.ValidSourceName(name):
@@ -74,7 +84,13 @@ func (l *Library) recoverSwap(work string) error {
 			return fmt.Errorf("无法识别更新备份，保留原内容：%s", work)
 		}
 	}
+	if len(entries) > 0 && !domain.ValidInstallSource(address) {
+		return fmt.Errorf("无法确认更新来源，保留备份：%s", work)
+	}
 	if source != "" {
+		if !domain.MatchesSourceName(source, address) {
+			return fmt.Errorf("更新备份与来源不匹配：%s", work)
+		}
 		final := filepath.Join(l.config.Root, source)
 		if pending {
 			if err := available(final); err != nil {
@@ -83,8 +99,27 @@ func (l *Library) recoverSwap(work string) error {
 			if err := os.Rename(filepath.Join(work, source), final); err != nil {
 				return err
 			}
-		} else if info, err := os.Lstat(final); err != nil || !info.IsDir() {
-			return fmt.Errorf("无法确认更新结果，保留备份：%s", work)
+		} else {
+			return l.finishUpdate(work, source, address)
+		}
+	}
+	return os.RemoveAll(work)
+}
+
+// The previous tree is the recovery record for links dropped by this
+// update. Do not discard it until pruning has succeeded.
+func (l *Library) finishUpdate(work, source, address string) error {
+	current, err := l.installed(source)
+	if err != nil || current.Repo != address {
+		return fmt.Errorf("无法确认更新结果，保留备份：%s", work)
+	}
+	if l.config.EnabledDir != "" {
+		previous, err := scanSkills(filepath.Join(work, source))
+		if err != nil {
+			return err
+		}
+		if err := l.pruneEnabled(source, previous); err != nil {
+			return fmt.Errorf("技能已更新，清理已移除技能的软链失败: %w", err)
 		}
 	}
 	return os.RemoveAll(work)
@@ -106,7 +141,7 @@ func (l *Library) recoverUpdates() error {
 			if err := l.recoverSwap(path); err != nil {
 				return err
 			}
-		case strings.HasPrefix(name, ".previous-"):
+		case strings.HasPrefix(name, previousPrefix):
 			// Older versions lost the source name. Only remove empty folders.
 			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 				log.Printf("library: 旧版备份无法确定来源，保留目录 %s: %v", path, err)

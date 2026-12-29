@@ -59,7 +59,7 @@ func TestURLSourceLifecycle(t *testing.T) {
 				t.Fatalf("after restart: %+v", sources)
 			}
 			// Exercise the disk fallback too, independently of the index.
-			if scanned := reopened.scan(""); scanned.Err != nil || len(scanned.Sources) != 1 || scanned.Sources[0].Repo != address {
+			if scanned := reopened.scan(); scanned.Err != nil || len(scanned.Sources) != 1 || scanned.Sources[0].Repo != address {
 				t.Fatalf("disk scan: %+v", scanned)
 			}
 			installer.err = errors.New("offline")
