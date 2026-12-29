@@ -30,7 +30,7 @@ storage → domain
 | 指令片段 | `instructions.Snapshot` 管顺序和合并，`instructions.Store` 管 `agentsmd/library.json`、接管和生成 | 编辑草稿归页面，`view.json` 只存视图。生成前保存意图，写前复核摘要。外部变化暂停，恢复绑定所见版本。见 ADR 0007 |
 | 项目与临时对话目录 | `projects.Manager` 管 `projects/projects.json`、发现、选择、同步和每项目 `outputs` 快照 | 工具元数据只读。全局继承不删除选择，过期或移除撤销选择。离线保留清理责任。项目原有指令仅存在此项目。见 [Projects 契约](projects.md) |
 | 软件设置 | `settings.Store` 持久化 `settings.json`，`settings.Settings` 定义默认值与范围 | 文本编辑中间态归设置页，生效后通知窗口。缺省值和用户手动输入的越界值语义不同 |
-| 设计系统 | `kit` 管主题、导航、开关、树、弹窗和图标按钮，`icons` 管图形，`pages.Page` 为窗口约定 | 页面持有自己的输入、选中、布局缓存与稳定 ID。开关保留禁用、混合状态和读屏标签。绘制不做持续轮询 |
+| 设计系统 | `kit` 管主题、导航、开关、树、弹窗和图标按钮，`icons` 管图形，`pages.Page` 为窗口约定 | 页面持有输入、选中、布局缓存与稳定 ID，并通过 `pages.FolderOpener` 异步打开由业务模块定位的目录。开关保留禁用、混合状态和读屏标签。绘制不做持续轮询 |
 | 数据目录与迁移 | `storage` 管 `~/.vam`、旧目录和迁移冲突 | 旧名、旧链接及快照版本是已有数据契约。迁移顺序见 ADR 0002、0004、0005、0010 |
 | 打包和版本 | [发布流程](releases.md)、`tools/release.py`、`go.mod` | 标签决定发布版本，清单和内嵌标签同步。目标为 macOS、Linux、Windows 各 amd64、arm64 |
 

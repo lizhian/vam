@@ -126,8 +126,8 @@ func (m *Memory) Document(source, skill, file string) (Document, error) {
 	return Document{}, ErrNoDocument
 }
 
-// OpenFolder reports that this store has no folder to show.
-func (m *Memory) OpenFolder() error { return ErrUnsupported }
+// EnabledFolder reports that this store has no folder to show.
+func (m *Memory) EnabledFolder() (string, error) { return "", ErrUnsupported }
 
 // SetEnabled changes the fake's skills without touching disk.
 func (m *Memory) SetEnabled(source, skill string, enabled bool) error {
@@ -180,7 +180,7 @@ func (m *Memory) SetExpired(source, skill string, expired bool) error {
 	return ErrNoSkills
 }
 
-func (m *Memory) OpenSkillFolder(source, skill string) error { return ErrUnsupported }
+func (m *Memory) SkillFolder(source, skill string) (string, error) { return "", ErrUnsupported }
 
 // Remove deletes a source from the in-memory library.
 func (m *Memory) Remove(name string) error {

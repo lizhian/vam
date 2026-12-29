@@ -123,9 +123,7 @@ type Page struct {
 	query              string
 	collapsed          map[int]bool
 	foldOverride       bool
-	openingFolder      bool
-	folderDone         bool  // guarded by mu
-	folderErr          error // guarded by mu
+	folder             pages.FolderOpener
 	sourceUpdates      []kit.IconButtonSpec
 	branchSwitchLabels []string
 	leafSwitchLabels   [][]string
@@ -825,9 +823,9 @@ func (p *Page) buttons(f ui.C, theme gfx.Theme) {
 			p.startUpdate("")
 		}
 	}
-	folder := kit.IconButtonSpec{ID: p.ids.folder, Label: "本地文件夹", Icon: icons.FolderOpen, Disabled: p.openingFolder}
+	folder := kit.IconButtonSpec{ID: p.ids.folder, Label: "本地文件夹", Icon: icons.FolderOpen, Disabled: p.folder.Busy()}
 	if kit.IconButton(f, theme, folder) {
-		p.openFolder(false)
+		p.folder.Open(p.invalidator, p.store.EnabledFolder)
 	}
 	fold := kit.IconButtonSpec{ID: p.ids.fold, Label: "全部展开", Icon: icons.ChevronsUpDown, Disabled: len(p.sources) == 0}
 	anyOpen := false
@@ -1052,7 +1050,9 @@ func updateResultLabel(results []domain.UpdateResult, cancelled bool) (string, b
 
 // Wake applies whatever the background work published.
 func (p *Page) Wake() {
-	p.wakeFolder()
+	if err := p.folder.Wake(); err != nil {
+		p.notice = notice{text: err.Error(), failed: true}
+	}
 	p.wakeInstall()
 	p.wakeUpdate()
 }
@@ -1217,8 +1217,11 @@ func (p *Page) Header(f ui.C, theme gfx.Theme) {
 			if p.chosen.skill == "" {
 				return
 			}
-			if kit.IconButton(f, theme, kit.IconButtonSpec{ID: p.ids.skillFolder, Label: "技能文件夹", Icon: icons.FolderOpen, Disabled: p.openingFolder}) {
-				p.openFolder(true)
+			if kit.IconButton(f, theme, kit.IconButtonSpec{ID: p.ids.skillFolder, Label: "技能文件夹", Icon: icons.FolderOpen, Disabled: p.folder.Busy()}) {
+				chosen := p.chosen
+				p.folder.Open(p.invalidator, func() (string, error) {
+					return p.store.SkillFolder(chosen.source, chosen.skill)
+				})
 			}
 			if p.main.err == nil {
 				ui.Text(f, p.characterLabel).FontSize(11).Muted().Shrink(0)
@@ -1277,40 +1280,6 @@ func (p *Page) paintExpiry(canvas *gfx.Canvas, theme gfx.Theme) {
 		p.notice = notice{text: "已标记过期并停用"}
 	}
 	p.libraryChanged()
-}
-
-// openFolder lets the file manager launch without blocking the window thread.
-func (p *Page) openFolder(skill bool) {
-	p.openingFolder = true
-	chosen := p.chosen
-	go func() {
-		var err error
-		if skill {
-			err = p.store.OpenSkillFolder(chosen.source, chosen.skill)
-		} else {
-			err = p.store.OpenFolder()
-		}
-		p.mu.Lock()
-		p.folderDone, p.folderErr = true, err
-		p.mu.Unlock()
-		if p.invalidator != nil {
-			p.invalidator.Invalidate()
-		}
-	}()
-}
-
-func (p *Page) wakeFolder() {
-	p.mu.Lock()
-	done, err := p.folderDone, p.folderErr
-	p.folderDone, p.folderErr = false, nil
-	p.mu.Unlock()
-	if !done {
-		return
-	}
-	p.openingFolder = false
-	if err != nil {
-		p.notice = notice{text: "打开目录失败：" + err.Error(), failed: true}
-	}
 }
 
 // compareSkills keeps actionable skills first and expired skills last.

@@ -73,10 +73,10 @@ type Store interface {
 	// SetExpired marks a skill as expired and disables it; clearing the mark
 	// does not enable it. Marks survive source updates.
 	SetExpired(source, skill string, expired bool) error
-	// OpenFolder asks the desktop to show where skills live.
-	OpenFolder() error
-	// OpenSkillFolder shows the actual directory of one installed skill.
-	OpenSkillFolder(source, skill string) error
+	// EnabledFolder ensures the directory exposed to agents exists.
+	EnabledFolder() (string, error)
+	// SkillFolder locates the installed skill, independent of its enabled link.
+	SkillFolder(source, skill string) (string, error)
 }
 
 // PreparedSkill is one skill an installer left in the folder it was given.

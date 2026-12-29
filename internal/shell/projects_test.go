@@ -378,9 +378,10 @@ func TestProjectsSkillsGroupingFilterAndPreview(t *testing.T) {
 	if err = session.ClickLabel("打开项目目录"); err != nil {
 		t.Fatal(err)
 	}
-	if err = session.Rest(); err != nil {
-		t.Fatal(err)
-	}
+	settle(t, session.Driver(), func() bool {
+		got, ok := session.Driver().LastRevealedPath()
+		return ok && got == project
+	})
 }
 
 func TestProjectsInstructionsStatusRetainedAndLayout(t *testing.T) {

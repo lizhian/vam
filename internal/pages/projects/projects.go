@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/lizhian/vam/internal/domain"
 	"github.com/lizhian/vam/internal/icons"
@@ -119,10 +118,7 @@ type Page struct {
 	settingsErr     string
 	tempDirs        []model.TempConversationDir
 	tempDirExists   map[string]bool
-	openingFolder   bool
-	mu              sync.Mutex
-	folderDone      bool
-	folderErr       error
+	folder          pages.FolderOpener
 }
 
 func New(tree *gfx.Tree, scope gfx.Scope, config model.Config, library domain.SkillReader, invalidator *app.Invalidator) *Page {
@@ -203,16 +199,8 @@ func (p *Page) Sync() {
 }
 
 func (p *Page) Wake() {
-	p.mu.Lock()
-	done, err := p.folderDone, p.folderErr
-	p.folderDone, p.folderErr = false, nil
-	p.mu.Unlock()
-	if !done {
-		return
-	}
-	p.openingFolder = false
-	if err != nil {
-		p.errorText = "打开目录失败：" + err.Error()
+	if err := p.folder.Wake(); err != nil {
+		p.result(err)
 	}
 }
 
@@ -654,9 +642,10 @@ func (p *Page) Header(f ui.C, theme gfx.Theme) {
 				ID:       p.ids.revealFolder,
 				Label:    "打开项目目录",
 				Icon:     icons.FolderOpen,
-				Disabled: p.openingFolder,
+				Disabled: p.folder.Busy(),
 			}) {
-				p.openProjectFolder()
+				target := p.selected
+				p.folder.Open(p.invalidator, func() (string, error) { return target, nil })
 			}
 			if kit.IconButton(f, theme, kit.IconButtonSpec{
 				ID:    p.ids.refreshHeader,
@@ -1172,23 +1161,6 @@ func (p *Page) openSkillPreview(sourceLabel string, skill model.Skill) {
 		subtitle += " · 项目追加"
 	}
 	p.preview.show(previewSkill, key, skill.Name, subtitle, formatSkillMarkdown(doc, skill.Name), err)
-}
-
-func (p *Page) openProjectFolder() {
-	if p.openingFolder || p.selected == "" {
-		return
-	}
-	p.openingFolder = true
-	target := p.selected
-	go func() {
-		err := app.RevealPath(target)
-		p.mu.Lock()
-		p.folderDone, p.folderErr = true, err
-		p.mu.Unlock()
-		if p.invalidator != nil {
-			p.invalidator.Invalidate()
-		}
-	}()
 }
 
 func (p *Page) resolve() {

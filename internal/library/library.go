@@ -6,7 +6,6 @@ package library
 import (
 	"database/sql"
 	"fmt"
-	"github.com/vivaui/viva/app"
 	"log"
 	"os"
 	"path/filepath"
@@ -118,15 +117,15 @@ func (l *Library) Catalog() domain.Catalog {
 	return catalog
 }
 
-// OpenFolder locates the enabled skills directory in the system file manager.
-func (l *Library) OpenFolder() error {
+// EnabledFolder locates the directory exposed to agents.
+func (l *Library) EnabledFolder() (string, error) {
 	if l.config.EnabledDir == "" {
-		return domain.ErrUnsupported
+		return "", domain.ErrUnsupported
 	}
 	if err := os.MkdirAll(l.config.EnabledDir, 0o755); err != nil {
-		return err
+		return "", err
 	}
-	return app.RevealPath(l.config.EnabledDir)
+	return l.config.EnabledDir, nil
 }
 
 // clearTmp removes what a previous run left behind: a repository that was half
@@ -143,21 +142,21 @@ func (l *Library) clearTmp() {
 	}
 }
 
-// OpenSkillFolder locates the installed directory, independent of enabled links.
-func (l *Library) OpenSkillFolder(source, skill string) error {
+// SkillFolder locates the installed directory, independent of enabled links.
+func (l *Library) SkillFolder(source, skill string) (string, error) {
 	if !domain.ValidSourceName(source) || !domain.ValidSkillName(skill) {
-		return domain.ErrNoDocument
+		return "", domain.ErrNoDocument
 	}
 	dir, err := filepath.EvalSymlinks(filepath.Join(l.config.Root, source, skill))
 	if err != nil {
-		return err
+		return "", err
 	}
 	info, err := os.Stat(dir)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("技能路径不是目录: %s", dir)
+		return "", fmt.Errorf("技能路径不是目录: %s", dir)
 	}
-	return app.RevealPath(dir)
+	return dir, nil
 }
