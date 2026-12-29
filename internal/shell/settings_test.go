@@ -494,13 +494,13 @@ func TestIdleAutoCloseRespectsAgentsMDCloseRequest(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chmod(agentsDir, 0o700) })
 
 		// Switch to settings page, then fire idle timeout.
-		window.settingsOpen = true
+		window.current = len(window.nav.Items)
 		sched.fireLatest(t)
 		if closed != 0 {
 			t.Fatalf("closed when flush fails = %d, want 0", closed)
 		}
-		if window.settingsOpen {
-			t.Fatal("settingsOpen should clear so AGENTS.md close modal is shown")
+		if window.page() == window.settingsPage {
+			t.Fatal("expected the instruction editor to own its close modal")
 		}
 		if !window.anyNeedsAttention() {
 			t.Fatal("expected AGENTS.md close confirmation modal to need attention")

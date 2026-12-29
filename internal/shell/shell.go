@@ -37,7 +37,6 @@ type Shell struct {
 	pages         []pages.Page
 	current       int
 	settingsPage  *settingspage.Page
-	settingsOpen  bool
 	projectsDirty bool
 	projectPage   *projectpage.Page
 	startupErr    error
@@ -111,12 +110,15 @@ func New(store domain.Store, config projects.Config, settingsStore *settings.Sto
 	)
 
 	s.nav = kit.Nav{
-		Items:      pageNames(s.pages),
-		ItemID:     s.tree.Sub(root, s.tree.Name("nav")).At,
-		SettingsID: s.tree.ID(root, "settings"),
-		ToggleID:   s.tree.ID(root, "theme"),
-		Theme:      &s.theme,
+		Items:         pageNames(s.pages),
+		ItemID:        s.tree.Sub(root, s.tree.Name("nav")).At,
+		SettingsID:    s.tree.ID(root, "settings"),
+		SettingsLabel: s.settingsPage.Name(),
+		ToggleID:      s.tree.ID(root, "theme"),
+		Theme:         &s.theme,
 	}
+	s.pages = append(s.pages, s.settingsPage)
+	s.page().Enter()
 	s.view = ui.NewPage(ui.PageConfig{Tree: &s.tree, Theme: &s.paintTheme})
 	return s
 }
@@ -198,9 +200,6 @@ func (s *Shell) wake() {
 
 // page is the selected page.
 func (s *Shell) page() pages.Page {
-	if s.settingsOpen && s.settingsPage != nil {
-		return s.settingsPage
-	}
 	return s.pages[s.current]
 }
 
@@ -237,32 +236,30 @@ func (s *Shell) paint(canvas *gfx.Canvas, size gfx.Size) {
 
 // declare paints the navigation, the panes and the selected page.
 func (s *Shell) declare(f ui.C, theme gfx.Theme) {
-	{
-		ui.Row(f).Fill().Children(func() {
-			s.nav.Draw(f, s.split.Pos, s.current, s.selectPage, s.settingsOpen, s.openSettings)
+	ui.Row(f).Fill().Children(func() {
+		s.nav.Draw(f, s.split.Pos, s.current, s.selectPage)
 
-			// The sidebar may grow, but not shrink past the width its labels need.
-			// What follows it is either the content, or one row holding the page's
-			// column and the content: a Splitter measures its limits against the
-			// next sibling, so that row has to grow for the sidebar to be able to.
-			pane := s.page().Pane()
-			if pane == nil {
-				ui.Splitter(f, &s.split).Mins(s.natural, contentMin)
-				s.content(f, theme)
-				return
-			}
-			ui.Splitter(f, &s.split).Mins(s.natural, pane.Min)
-			// FillWidth for the same reason as the content column below: the row's
-			// preferred width is the sum of its children's, and the page's column
-			// would otherwise claim the room the navigation needs.
-			ui.Row(f).FillWidth().Grow(1).Children(func() {
-				pane.Draw(f, theme, pane.Split.Pos)
-				ui.Splitter(f, pane.Split).Mins(pane.Min, contentMinBeside)
-				s.content(f, theme)
-			})
+		// The sidebar may grow, but not shrink past the width its labels need.
+		// What follows it is either the content, or one row holding the page's
+		// column and the content: a Splitter measures its limits against the
+		// next sibling, so that row has to grow for the sidebar to be able to.
+		pane := s.page().Pane()
+		if pane == nil {
+			ui.Splitter(f, &s.split).Mins(s.natural, contentMin)
+			s.content(f, theme)
+			return
+		}
+		ui.Splitter(f, &s.split).Mins(s.natural, pane.Min)
+		// FillWidth for the same reason as the content column below: the row's
+		// preferred width is the sum of its children's, and the page's column
+		// would otherwise claim the room the navigation needs.
+		ui.Row(f).FillWidth().Grow(1).Children(func() {
+			pane.Draw(f, theme, pane.Split.Pos)
+			ui.Splitter(f, pane.Split).Mins(pane.Min, contentMinBeside)
+			s.content(f, theme)
 		})
-		s.page().Dialog(f, theme)
-	}
+	})
+	s.page().Dialog(f, theme)
 }
 
 // content paints the body of the selected page.
@@ -335,12 +332,8 @@ func (s *Shell) onKey(event gfx.KeyEvent) gfx.EventResult {
 	if s.startupErr != nil || len(s.pages) == 0 {
 		return gfx.EventResult{}
 	}
-	if page, ok := s.page().(interface {
-		Key(gfx.KeyEvent) gfx.EventResult
-	}); ok {
-		if result := page.Key(event); result.Handled {
-			return result
-		}
+	if result := s.page().Key(event); result.Handled {
+		return result
 	}
 	if result := s.split.Key(event); result.Handled {
 		return result
@@ -352,47 +345,38 @@ func (s *Shell) onKey(event gfx.KeyEvent) gfx.EventResult {
 }
 
 func (s *Shell) selectPage(index int) {
-	if !s.settingsOpen && index == s.current {
+	if index == s.current || !s.page().BeforeLeave() {
 		return
 	}
-	if page, ok := s.page().(interface{ BeforeLeave() bool }); ok && !page.BeforeLeave() {
-		return
-	}
-	s.settingsOpen = false
 	s.current = index
-	if page, ok := s.page().(interface{ Enter() }); ok {
-		page.Enter()
-	}
-}
-
-func (s *Shell) openSettings() {
-	if s.settingsOpen || s.settingsPage == nil {
-		return
-	}
-	if page, ok := s.page().(interface{ BeforeLeave() bool }); ok && !page.BeforeLeave() {
-		return
-	}
-	s.settingsOpen = true
+	s.page().Enter()
 }
 
 func (s *Shell) requestClose(allow func()) {
-	if s.closing {
+	if s.closing || s.startupErr != nil {
 		allow()
 		return
 	}
-	if s.settingsPage != nil {
+	if s.page() == s.settingsPage {
 		s.settingsPage.BeforeLeave()
 	}
-	for i, page := range s.pages {
-		if closer, ok := page.(interface{ RequestClose(func()) }); ok {
-			closer.RequestClose(allow)
-			if attention, ok := page.(interface{ NeedsAttention() bool }); ok && attention.NeedsAttention() {
-				s.settingsOpen = false
-				s.current = i
-				s.invalidator.Invalidate()
-			}
-			return
+	s.closeFrom(0, allow)
+}
+
+// A guard may answer immediately or after its dialog. Resume at the next
+// page so an earlier success never skips a later page's unsaved work.
+func (s *Shell) closeFrom(start int, allow func()) {
+	for i := start; i < len(s.pages); i++ {
+		guard, ok := s.pages[i].(pages.CloseGuard)
+		if !ok {
+			continue
 		}
+		guard.RequestClose(func() { s.closeFrom(i+1, allow) })
+		if guard.NeedsAttention() {
+			s.current = i
+			s.invalidator.Invalidate()
+		}
+		return
 	}
 	allow()
 }
@@ -452,7 +436,7 @@ func (s *Shell) onIdleTimeout(gen uint64) {
 
 func (s *Shell) anyPageBusy() bool {
 	for _, page := range s.pages {
-		if busy, ok := page.(interface{ Busy() bool }); ok && busy.Busy() {
+		if page.Busy() {
 			return true
 		}
 	}
@@ -461,7 +445,7 @@ func (s *Shell) anyPageBusy() bool {
 
 func (s *Shell) anyNeedsAttention() bool {
 	for _, page := range s.pages {
-		if attention, ok := page.(interface{ NeedsAttention() bool }); ok && attention.NeedsAttention() {
+		if guard, ok := page.(pages.CloseGuard); ok && guard.NeedsAttention() {
 			return true
 		}
 	}

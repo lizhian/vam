@@ -14,6 +14,12 @@ import (
 type Page interface {
 	// Name is the navigation label.
 	Name() string
+	// Enter runs after navigation, BeforeLeave may keep an unsaved page active.
+	Enter()
+	BeforeLeave() bool
+	// Busy defers idle close while work is still in progress.
+	Busy() bool
+	Key(gfx.KeyEvent) gfx.EventResult
 	// Pane is the page's own column beside the content, or nil.
 	Pane() *Pane
 	// TextInput supplies only this page's controls, including custom editors.
@@ -41,6 +47,13 @@ type Page interface {
 	Wake()
 }
 
+// CloseGuard lets a page hold the close request until the user addresses
+// unsaved work. Invoke allow once when ready, or discard it on cancellation.
+type CloseGuard interface {
+	RequestClose(allow func())
+	NeedsAttention() bool
+}
+
 // Pane is a page's own column beside the content. The page owns the width, the
 // shell owns the splitter that changes it.
 type Pane struct {
@@ -55,6 +68,11 @@ type Pane struct {
 type Base struct {
 	fields app.TextInputProvider
 }
+
+func (Base) Enter()                           {}
+func (Base) BeforeLeave() bool                { return true }
+func (Base) Busy() bool                       { return false }
+func (Base) Key(gfx.KeyEvent) gfx.EventResult { return gfx.EventResult{} }
 
 // Pane reports that the page has no column of its own.
 func (Base) Pane() *Pane { return nil }

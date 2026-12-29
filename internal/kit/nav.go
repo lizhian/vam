@@ -37,11 +37,12 @@ const (
 // Nav is the window's left column: the pages it lists, and the footer with the
 // version, settings and theme buttons.
 type Nav struct {
-	Items      []string
-	ItemID     func(index int) gfx.ID
-	SettingsID gfx.ID
-	ToggleID   gfx.ID
-	Theme      *Theme
+	Items         []string
+	ItemID        func(index int) gfx.ID
+	SettingsID    gfx.ID
+	SettingsLabel string
+	ToggleID      gfx.ID
+	Theme         *Theme
 }
 
 // Natural is the width that fits the widest item and footer controls, measured
@@ -60,8 +61,8 @@ func (n *Nav) Natural(canvas *gfx.Canvas) float32 {
 }
 
 // Draw paints the column at the given width. onSelect runs on the paint that
-// delivers a click on a page item, and onSettings runs when the settings icon is clicked.
-func (n *Nav) Draw(f ui.C, width float32, selected int, onSelect func(index int), settingsSelected bool, onSettings func()) {
+// delivers a click. The settings footer is the item after the regular pages.
+func (n *Nav) Draw(f ui.C, width float32, selected int, onSelect func(index int)) {
 	theme := n.Theme.Current()
 	ui.Column(f).Width(width).Background(theme.Card).Children(func() {
 		// The strip the traffic lights sit in, and the place the window is dragged
@@ -69,7 +70,7 @@ func (n *Nav) Draw(f ui.C, width float32, selected int, onSelect func(index int)
 		ui.Row(f).Height(Titlebar).MovesWindow()
 		ui.Column(f).Grow(1).PadSides(4, navPadX, 12, navPadX).Gap(2).Children(func() {
 			for i, name := range n.Items {
-				active := !settingsSelected && i == selected
+				active := i == selected
 				item := ui.Row(f).PadSides(7, navItemPadX, 7, navItemPadX).Radius(6).
 					Hover(ui.Look{}.Background(theme.Hover)).
 					HitWith(n.ItemID(i), name, gfx.HitOptions{Selected: active})
@@ -86,14 +87,14 @@ func (n *Nav) Draw(f ui.C, width float32, selected int, onSelect func(index int)
 		ui.Row(f).Height(36).PadSides(0, navFooterPadR, 0, navFooterPadL).Items(ui.Center).Gap(navFooterBtnGap).Children(func() {
 			ui.Text(f, version.Label).FontSize(11).Muted().Shrink(0)
 			ui.Spacer(f)
-			if !n.SettingsID.IsZero() && onSettings != nil {
+			if !n.SettingsID.IsZero() {
 				if IconButton(f, theme, IconButtonSpec{
 					ID:     n.SettingsID,
-					Label:  "软件设置",
+					Label:  n.SettingsLabel,
 					Icon:   icons.Settings,
-					Active: settingsSelected,
+					Active: selected == len(n.Items),
 				}) {
-					onSettings()
+					onSelect(len(n.Items))
 				}
 			}
 			spec := IconButtonSpec{ID: n.ToggleID, Label: n.Theme.Label(), Icon: n.Theme.Icon()}

@@ -107,7 +107,6 @@ type Page struct {
 	modal        *kit.Modal
 	confirmation projectConfirmation
 
-	entered         bool
 	settingsOpen    bool
 	settingsEditing string
 	settingsName    ui.Field
@@ -180,7 +179,6 @@ func New(tree *gfx.Tree, scope gfx.Scope, m *model.Manager, loadErr error, inval
 func (p *Page) Name() string      { return "Projects" }
 func (p *Page) Pane() *pages.Pane { return &p.pane }
 func (p *Page) Enter() {
-	p.entered = true
 	p.refresh()
 }
 
@@ -460,9 +458,6 @@ func (p *Page) toggleProjectNode(path string, open bool) {
 }
 
 func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
-	if !p.entered {
-		p.Enter()
-	}
 	p.filterProjects()
 	ui.Column(f).Width(width).Background(theme.Card).Children(func() {
 		ui.Row(f).Height(kit.Titlebar).PadSides(0, paneInset, 0, paneInset).Items(ui.Center).Gap(6).MovesWindow().Children(func() {
@@ -666,9 +661,6 @@ func (p *Page) Header(f ui.C, theme gfx.Theme) {
 func (p *Page) Content(f ui.C, theme gfx.Theme) {
 	p.preview.slotted = false
 	p.bodyBox = ui.Box{}
-	if !p.entered {
-		p.Enter()
-	}
 	if p.settingsOpen {
 		p.drawSettingsContent(f, theme)
 		return
