@@ -41,18 +41,15 @@ func (l *Library) replace(stage string, source installedSource) error {
 		return fmt.Errorf("创建备份目录失败: %w", err)
 	}
 	if err := os.WriteFile(filepath.Join(work, swapAddress), []byte(source.Repo), 0o600); err != nil {
-		_ = os.RemoveAll(work)
-		return err
+		return errors.Join(err, discardSwap(work, ""))
 	}
 	next := filepath.Join(work, nextVersion)
 	previous := filepath.Join(work, name)
 	if err := os.Rename(stage, next); err != nil {
-		_ = os.RemoveAll(work)
-		return err
+		return errors.Join(err, discardSwap(work, ""))
 	}
 	if err := os.Rename(final, previous); err != nil {
-		_ = os.RemoveAll(work)
-		return fmt.Errorf("备份旧版本失败: %w", err)
+		return errors.Join(fmt.Errorf("备份旧版本失败: %w", err), discardSwap(work, nextVersion))
 	}
 	if err := os.Rename(next, final); err != nil {
 		if _, restore := l.recoverSwap(work, ""); restore != nil {
@@ -66,12 +63,14 @@ func (l *Library) replace(stage string, source installedSource) error {
 // recoverSwap also handles a crash immediately before or after either rename.
 // Conflicting or unrecognized contents are never overwritten.
 func (l *Library) recoverSwap(work, only string) (string, error) {
+	if !workDir(filepath.Base(work), swapPrefix) {
+		return "", fmt.Errorf("无法识别更新备份，保留原内容：%s", work)
+	}
 	entries, err := os.ReadDir(work)
 	if err != nil {
 		return "", err
 	}
-	var source, address string
-	var pending bool
+	var source, address, staged string
 	for _, entry := range entries {
 		name := entry.Name()
 		switch {
@@ -82,7 +81,7 @@ func (l *Library) recoverSwap(work, only string) (string, error) {
 			}
 			address = string(data)
 		case entry.IsDir() && name == nextVersion:
-			pending = true
+			staged = name
 		case entry.IsDir() && source == "" && !strings.HasPrefix(name, ".") && domain.ValidSourceName(name):
 			source = name
 		default:
@@ -100,7 +99,7 @@ func (l *Library) recoverSwap(work, only string) (string, error) {
 			return source, nil
 		}
 		final := filepath.Join(l.config.Root, source)
-		if pending {
+		if staged != "" {
 			if err := available(final); err != nil {
 				return source, fmt.Errorf("无法恢复 %s: %w", work, err)
 			}
@@ -111,7 +110,7 @@ func (l *Library) recoverSwap(work, only string) (string, error) {
 			return source, l.finishUpdate(work, source, address)
 		}
 	}
-	return source, os.RemoveAll(work)
+	return source, discardSwap(work, staged)
 }
 
 // The old tree has moved. Absolute document links may now resolve into
@@ -147,7 +146,22 @@ func (l *Library) finishUpdate(work, source, address string) error {
 			return fmt.Errorf("%w: %w", errPendingLinks, err)
 		}
 	}
-	return os.RemoveAll(work)
+	return discardSwap(work, source)
+}
+
+// Remove just the verified payload first. If a subtree is busy or the
+// process stops, the remaining work still has its recovery marker. Using
+// Remove for the final directory also preserves any unexpected additions.
+func discardSwap(work, payload string) error {
+	if payload != "" {
+		if err := os.RemoveAll(filepath.Join(work, payload)); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(filepath.Join(work, swapAddress)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.Remove(work)
 }
 
 // MkdirTemp appends a decimal random number. A shared prefix alone is

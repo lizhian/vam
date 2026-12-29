@@ -512,11 +512,11 @@ func interruptedPublication(t *testing.T, address string) (cfg Config, current, 
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
-	work := filepath.Join(cfg.Root, swapPrefix+"test")
-	current, previous = filepath.Join(cfg.Root, name), filepath.Join(work, name)
-	if err := os.Mkdir(work, 0700); err != nil {
+	work, err := os.MkdirTemp(cfg.Root, swapPrefix)
+	if err != nil {
 		t.Fatal(err)
 	}
+	current, previous = filepath.Join(cfg.Root, name), filepath.Join(work, name)
 	if err := os.WriteFile(filepath.Join(work, swapAddress), []byte(address), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -605,5 +605,65 @@ func TestRecoveryRequiresIndependentURLMetadata(t *testing.T) {
 				t.Errorf("lost address: %v", err)
 			}
 		})
+	}
+}
+
+func TestSwapCleanupPreservesMarkerUntilTreeIsGone(t *testing.T) {
+	cfg, _, previous := interruptedPublication(t, "a/b")
+	dir := filepath.Join(previous, "tdd")
+	if err := os.Chmod(dir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+	if f, err := os.CreateTemp(dir, "probe"); err == nil {
+		f.Close()
+		t.Skip("filesystem permits writes to a read-only directory")
+	}
+	if l, err := New(cfg); err == nil {
+		l.Close()
+		t.Fatal("cleanup claimed success with a read-only subtree")
+	}
+	work := filepath.Dir(previous)
+	if got, err := os.ReadFile(filepath.Join(work, swapAddress)); err != nil || string(got) != "a/b" {
+		t.Fatalf("cleanup lost the identity of a remaining tree: %q %v", got, err)
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	l, err := New(cfg)
+	if err != nil {
+		t.Fatal("cleanup could not resume", err)
+	}
+	defer l.Close()
+	if _, err := os.Stat(work); !os.IsNotExist(err) {
+		t.Fatalf("left swap: %v", err)
+	}
+	if catalog := l.Catalog(); catalog.Err != nil || len(catalog.Sources) != 1 || len(catalog.Sources[0].Skills) != 1 || !catalog.Sources[0].Skills[0].Enabled {
+		t.Fatalf("lost current publication: %+v", catalog)
+	}
+}
+
+func TestUnrecognizedSwapNameDoesNotAuthorizeCleanup(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(l.config.Root, swapPrefix+"user")
+	mine := filepath.Join(work, nextVersion, "notes")
+	if err := os.MkdirAll(filepath.Dir(mine), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mine, []byte("mine"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, swapAddress), []byte("a/b"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if opened, err := New(l.config); err == nil {
+		opened.Close()
+		t.Error("silently accepted an unrecognized swap directory")
+	}
+	if got, err := os.ReadFile(mine); err != nil || string(got) != "mine" {
+		t.Fatalf("lost unrelated contents: %q %v", got, err)
 	}
 }
