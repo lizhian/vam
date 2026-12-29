@@ -16,7 +16,7 @@ import (
 	"github.com/vivaui/viva/headless"
 )
 
-func writeProjectSeed(t *testing.T, dir, file, content string) {
+func writeProjectSeed(t testing.TB, dir, file, content string) {
 	t.Helper()
 	full := filepath.Join(dir, file)
 	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
@@ -27,7 +27,7 @@ func writeProjectSeed(t *testing.T, dir, file, content string) {
 	}
 }
 
-func seedPiSession(t *testing.T, piDir, name, cwd string) {
+func seedPiSession(t testing.TB, piDir, name, cwd string) {
 	t.Helper()
 	header, _ := json.Marshal(map[string]string{"type": "session", "cwd": cwd})
 	writeProjectSeed(t, piDir, filepath.Join("sessions", "x", name+".jsonl"), string(header))
@@ -1083,5 +1083,91 @@ func TestProjectToggleDoesNotRewriteUnrelatedProjects(t *testing.T) {
 	}
 	if hasHitLabel(session, "重试项目更新") {
 		t.Fatal("retry did not clear the repaired skill conflict")
+	}
+}
+
+func BenchmarkProjectsPaint(b *testing.B) {
+	for _, state := range []string{"ready", "expanded", "instructions", "conflict", "discovery-error"} {
+		b.Run(state, func(b *testing.B) {
+			root := b.TempDir()
+			path := filepath.Join(root, "project")
+			cfg := projects.Config{Root: filepath.Join(root, "config"), Pi: filepath.Join(root, "pi")}
+			seedPiSession(b, cfg.Pi, "work", path)
+			writeProjectSeed(b, path, "AGENTS.md", "original")
+			switch state {
+			case "instructions":
+				cfg.Instructions.Root = filepath.Join(root, "library")
+				lib, err := instructions.Open(cfg.Instructions)
+				if err != nil {
+					b.Fatal(err)
+				}
+				id := lib.Data.Add("example", "active")
+				if err := lib.Save(); err != nil {
+					b.Fatal(err)
+				}
+				m, err := projects.Open(cfg, nil)
+				if err != nil {
+					b.Fatal(err)
+				}
+				o, err := m.Observe(path)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if err := m.TakeoverSnippet(path, o, id); err != nil {
+					b.Fatal(err)
+				}
+			case "conflict":
+				m, err := projects.Open(cfg, nil)
+				if err != nil {
+					b.Fatal(err)
+				}
+				observed, err := m.Observe(path)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if err := m.Takeover(path, observed); err != nil {
+					b.Fatal(err)
+				}
+				writeProjectSeed(b, path, "AGENTS.md", "external")
+			case "discovery-error":
+				writeProjectSeed(b, cfg.Pi, "sessions/bad.jsonl", "not JSON")
+			}
+			window := New(domain.NewMemory(), cfg, nil)
+			session, err := headless.Open(window.Config(), nil, headless.Options{})
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer session.Close()
+			if err := session.ClickLabel("Projects"); err != nil {
+				b.Fatal(err)
+			}
+			if state == "conflict" && !hasHitLabel(session, "处理项目外部修改") {
+				b.Fatal("not measuring a conflict")
+			}
+			switch state {
+			case "instructions":
+				if err := session.ClickLabel("项目指令"); err != nil {
+					b.Fatal(err)
+				}
+			case "expanded":
+				if err := session.ClickLabel("全部展开"); err != nil {
+					b.Fatal(err)
+				}
+			}
+			driver := session.Driver()
+			for range 5 {
+				window.invalidator.Invalidate()
+				if err := driver.Pump(); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				window.invalidator.Invalidate()
+				if err := driver.Pump(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }

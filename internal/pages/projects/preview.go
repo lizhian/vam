@@ -12,15 +12,6 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
-type previewTargetKind uint8
-
-const (
-	previewNone previewTargetKind = iota
-	previewSkill
-	previewSnippet
-	previewRetained
-)
-
 const (
 	previewBodySize    = 13
 	previewBodyLeading = 19
@@ -29,7 +20,6 @@ const (
 
 type previewReader struct {
 	open      bool
-	kind      previewTargetKind
 	key       string
 	title     string
 	subtitle  string
@@ -47,11 +37,10 @@ type previewReader struct {
 	selecting bool
 }
 
-func (r *previewReader) show(kind previewTargetKind, key, title, subtitle, md string, err error) {
+func (r *previewReader) show(key, title, subtitle, md string, err error) {
 	links := r.links
 	*r = previewReader{
 		open:     true,
-		kind:     kind,
 		key:      key,
 		title:    title,
 		subtitle: subtitle,

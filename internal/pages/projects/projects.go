@@ -26,22 +26,23 @@ const (
 	defaultPreview = 240
 )
 
+type filterOption struct {
+	id          gfx.ID
+	text, label string
+}
+
 type pageIDs struct {
 	settings        gfx.ID
 	refreshPane     gfx.ID
 	projectSearch   gfx.ID
-	filterCommon    gfx.ID
-	filterConfig    gfx.ID
-	filterAll       gfx.ID
+	projectFilters  []filterOption
 	revealFolder    gfx.ID
 	refreshHeader   gfx.ID
 	tabSkills       gfx.ID
 	tabInstructions gfx.ID
 	fold            gfx.ID
 	itemSearch      gfx.ID
-	statusAll       gfx.ID
-	statusEnabled   gfx.ID
-	statusAdded     gfx.ID
+	statusFilters   []filterOption
 	settingsName    gfx.ID
 	settingsPath    gfx.ID
 }
@@ -67,7 +68,7 @@ type Page struct {
 	tempDeleteScope    gfx.Scope
 
 	loadErr, errorText, discoveryErr string
-	viewErr                          error
+	viewErr, syncErr                 string
 	view                             model.View
 	results                          map[string]model.SyncResult
 
@@ -122,6 +123,9 @@ type Page struct {
 
 func New(tree *gfx.Tree, scope gfx.Scope, m *model.Manager, loadErr error, invalidator *app.Invalidator) *Page {
 	home, _ := os.UserHomeDir()
+	option := func(key, group, text string) filterOption {
+		return filterOption{id: tree.ID(scope, key), text: text, label: group + " " + text}
+	}
 	p := &Page{
 		tree:        tree,
 		scope:       scope,
@@ -131,23 +135,27 @@ func New(tree *gfx.Tree, scope gfx.Scope, m *model.Manager, loadErr error, inval
 		results:     map[string]model.SyncResult{},
 		modal:       kit.NewModal(tree, scope, "project-confirm"),
 		ids: pageIDs{
-			settings:        tree.ID(scope, "settings"),
-			refreshPane:     tree.ID(scope, "refresh-pane"),
-			projectSearch:   tree.ID(scope, "project-search"),
-			filterCommon:    tree.ID(scope, "filter-common"),
-			filterConfig:    tree.ID(scope, "filter-configured"),
-			filterAll:       tree.ID(scope, "filter-all"),
+			settings:      tree.ID(scope, "settings"),
+			refreshPane:   tree.ID(scope, "refresh-pane"),
+			projectSearch: tree.ID(scope, "project-search"),
+			projectFilters: []filterOption{
+				projectFilterCommon:     option("filter-common", "项目筛选", "常用"),
+				projectFilterConfigured: option("filter-configured", "项目筛选", "已配置"),
+				projectFilterAll:        option("filter-all", "项目筛选", "全部"),
+			},
 			revealFolder:    tree.ID(scope, "reveal-folder"),
 			refreshHeader:   tree.ID(scope, "refresh-header"),
 			tabSkills:       tree.ID(scope, "tab-skills"),
 			tabInstructions: tree.ID(scope, "tab-instructions"),
 			fold:            tree.ID(scope, "fold"),
 			itemSearch:      tree.ID(scope, "item-search"),
-			statusAll:       tree.ID(scope, "status-all"),
-			statusEnabled:   tree.ID(scope, "status-enabled"),
-			statusAdded:     tree.ID(scope, "status-added"),
-			settingsName:    tree.ID(scope, "settings-name"),
-			settingsPath:    tree.ID(scope, "settings-path"),
+			statusFilters: []filterOption{
+				statusFilterAll:     option("status-all", "状态筛选", "全部"),
+				statusFilterEnabled: option("status-enabled", "状态筛选", "已启用"),
+				statusFilterAdded:   option("status-added", "状态筛选", "项目追加"),
+			},
+			settingsName: tree.ID(scope, "settings-name"),
+			settingsPath: tree.ID(scope, "settings-path"),
 		},
 		projListScope:      tree.Sub(scope, tree.Name("proj-list")),
 		projToggleScope:    tree.Sub(scope, tree.Name("proj-toggles")),
@@ -235,7 +243,7 @@ func (p *Page) refresh() {
 	list, err := p.manager.Discover()
 	p.discoveryErr = ""
 	if err != nil {
-		p.discoveryErr = err.Error()
+		p.discoveryErr = "项目发现部分失败：" + err.Error()
 	}
 	p.nodes = buildProjectTree(
 		list,
@@ -343,25 +351,20 @@ func (p *Page) selectProject(path string) {
 }
 
 func (p *Page) reloadView() {
+	p.view = model.View{}
+	p.viewErr, p.syncErr = "", ""
+	p.groups, p.snippets, p.retained = nil, nil, nil
+	p.skillCountLabel, p.snippetCountLabel = "0/0", "0/0"
 	if p.manager == nil || p.selected == "" {
-		p.view = model.View{}
-		p.viewErr = nil
-		p.groups = nil
-		p.snippets = nil
-		p.retained = nil
-		p.skillCountLabel = "0/0"
-		p.snippetCountLabel = "0/0"
 		return
+	}
+	if err := p.results[p.selected].Err(); err != nil {
+		p.syncErr = "项目更新失败：" + err.Error()
 	}
 	v, err := p.manager.View(p.selected)
 	p.view = v
-	p.viewErr = err
 	if err != nil {
-		p.groups = nil
-		p.snippets = nil
-		p.retained = nil
-		p.skillCountLabel = "0/0"
-		p.snippetCountLabel = "0/0"
+		p.viewErr = err.Error()
 		return
 	}
 	groups, enabledSkills := buildSourceGroups(
@@ -500,9 +503,14 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 			ui.TextField(f, &p.projectSearch, "搜索项目", "搜索项目名称或路径…", ui.WithID(p.ids.projectSearch)).FillWidth()
 		})
 		ui.Row(f).PadSides(0, paneInset, 8, paneInset).Gap(4).Items(ui.Center).Children(func() {
-			p.projectFilterButton(f, theme, p.ids.filterCommon, projectFilterCommon, "常用")
-			p.projectFilterButton(f, theme, p.ids.filterConfig, projectFilterConfigured, "已配置")
-			p.projectFilterButton(f, theme, p.ids.filterAll, projectFilterAll, "全部")
+			for i, option := range p.ids.projectFilters {
+				kind := projectFilter(i)
+				if option.clicked(f, theme, p.projectFilter == kind) {
+					p.projectFilter = kind
+					p.projectFilterExpanded = nil
+					p.recomputeVisibleProjects()
+				}
+			}
 		})
 		ui.Scroll(f.Key("projects-list")).Grow(1).FillWidth().PadSides(2, 8, 12, 8).Gap(2).Children(func() {
 			for i, node := range p.nodes {
@@ -609,11 +617,10 @@ func (p *Page) drawProjectCard(f ui.C, theme gfx.Theme, item projectItem, countL
 	}
 }
 
-func (p *Page) projectFilterButton(f ui.C, theme gfx.Theme, id gfx.ID, kind projectFilter, label string) {
-	active := p.projectFilter == kind
+func (o filterOption) clicked(f ui.C, theme gfx.Theme, active bool) bool {
 	chip := ui.Row(f).Radius(6).PadSides(4, 8, 4, 8).Center().
 		Hover(ui.Look{}.Background(theme.Hover)).
-		HitWith(id, "项目筛选 "+label, gfx.HitOptions{
+		HitWith(o.id, o.label, gfx.HitOptions{
 			Role:     gfx.RoleRadio,
 			Cursor:   gfx.PointerCursorHand,
 			Checked:  active,
@@ -622,21 +629,14 @@ func (p *Page) projectFilterButton(f ui.C, theme gfx.Theme, id gfx.ID, kind proj
 	if active {
 		chip = chip.Background(theme.Secondary)
 	}
-	if chip.Children(func() {
-		text := ui.Text(f, label).FontSize(11)
+	return chip.Children(func() {
+		text := ui.Text(f, o.text).FontSize(11)
 		if active {
 			text.Color(theme.Foreground)
 		} else {
 			text.Muted()
 		}
-	}).Clicked() {
-		if p.projectFilter != kind {
-			p.projectFilter = kind
-			p.projectFilterExpanded = nil
-			p.projectsDirty = true
-			p.recomputeVisibleProjects()
-		}
-	}
+	}).Clicked() && !active
 }
 
 func (p *Page) Header(f ui.C, theme gfx.Theme) {
@@ -698,7 +698,7 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 		}
 		if p.selected == "" {
 			if p.discoveryErr != "" {
-				p.alertBanner(f, theme, "项目发现部分失败："+p.discoveryErr, "", false)
+				p.alertBanner(f, theme, p.discoveryErr, "", false)
 			}
 			ui.Paragraph(f, "从左侧选择一个本地项目。", 3).FontSize(13).Muted()
 			return
@@ -711,20 +711,20 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 		ui.Text(f, pathText).FontSize(11).Muted().FillWidth().Ellipsis()
 
 		if p.discoveryErr != "" {
-			p.alertBanner(f, theme, "项目发现部分失败："+p.discoveryErr, "", false)
+			p.alertBanner(f, theme, p.discoveryErr, "", false)
 		}
 		if p.errorText != "" {
 			p.alertBanner(f, theme, p.errorText, "", true)
 		}
-		if syncErr := p.results[p.selected].Err(); syncErr != nil {
-			if p.alertBanner(f, theme, "项目更新失败："+syncErr.Error(), "重试项目更新", true) {
+		if p.syncErr != "" {
+			if p.alertBanner(f, theme, p.syncErr, "重试项目更新", true) {
 				p.results[p.selected] = p.manager.Retry(p.selected)
 				p.refreshSummaries()
 				p.reloadView()
 			}
 		}
-		if p.viewErr != nil {
-			p.alertBanner(f, theme, p.viewErr.Error(), "", true)
+		if p.viewErr != "" {
+			p.alertBanner(f, theme, p.viewErr, "", true)
 			return
 		}
 		if p.view.Paused {
@@ -751,9 +751,13 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 				ui.TextField(f, &p.itemSearch, "搜索项目内容", placeholder, ui.WithID(p.ids.itemSearch)).FillWidth()
 			})
 			ui.Row(f).Shrink(0).Gap(4).Items(ui.Center).Children(func() {
-				p.statusFilterButton(f, theme, p.ids.statusAll, statusFilterAll, "全部")
-				p.statusFilterButton(f, theme, p.ids.statusEnabled, statusFilterEnabled, "已启用")
-				p.statusFilterButton(f, theme, p.ids.statusAdded, statusFilterAdded, "项目追加")
+				for i, option := range p.ids.statusFilters {
+					kind := statusFilter(i)
+					if option.clicked(f, theme, p.statusFilter == kind) {
+						p.statusFilter = kind
+						p.foldOverride = false
+					}
+				}
 			})
 		})
 
@@ -872,32 +876,6 @@ func (p *Page) tabButton(f ui.C, theme gfx.Theme, id gfx.ID, kind tabKind, label
 	}
 }
 
-func (p *Page) statusFilterButton(f ui.C, theme gfx.Theme, id gfx.ID, kind statusFilter, label string) {
-	active := p.statusFilter == kind
-	chip := ui.Row(f).Radius(6).PadSides(4, 8, 4, 8).Center().
-		Hover(ui.Look{}.Background(theme.Hover)).
-		HitWith(id, "状态筛选 "+label, gfx.HitOptions{
-			Role:     gfx.RoleRadio,
-			Cursor:   gfx.PointerCursorHand,
-			Checked:  active,
-			Selected: active,
-		})
-	if active {
-		chip = chip.Background(theme.Secondary)
-	}
-	if chip.Children(func() {
-		text := ui.Text(f, label).FontSize(11)
-		if active {
-			text.Color(theme.Foreground)
-		} else {
-			text.Muted()
-		}
-	}).Clicked() && p.statusFilter != kind {
-		p.statusFilter = kind
-		p.foldOverride = false
-	}
-}
-
 func (p *Page) drawFoldButton(f ui.C, theme gfx.Theme) {
 	hasVisible := false
 	anyOpen := false
@@ -997,7 +975,7 @@ func (p *Page) skills(f ui.C, theme gfx.Theme) {
 		if open {
 			marker = "▼"
 		}
-		header := ui.Row(f.Key("src:"+g.Source)).FillWidth().PadSides(6, 8, 6, 8).Radius(6).
+		header := ui.Row(f.Key(g.Key)).FillWidth().PadSides(6, 8, 6, 8).Radius(6).
 			Items(ui.Center).Gap(6).
 			Hover(ui.Look{}.Background(theme.Hover)).
 			HitWith(g.HeaderID, g.Label, gfx.HitOptions{
@@ -1020,9 +998,8 @@ func (p *Page) skills(f ui.C, theme gfx.Theme) {
 			if !matchSkill(g, sk, p.statusFilter, p.itemQuery) {
 				continue
 			}
-			key := sk.Source + "/" + sk.Name
-			active := p.preview.open && p.preview.kind == previewSkill && p.preview.key == key
-			ui.Row(f.Key("sk:" + key)).FillWidth().Items(ui.Center).Gap(4).Children(func() {
+			active := p.preview.key == sk.Key
+			ui.Row(f.Key(sk.Key)).FillWidth().Items(ui.Center).Gap(4).Children(func() {
 				row := ui.Row(f).Basis(0).Grow(1).PadSides(5, 8, 5, 24).Radius(6).Items(ui.Center).Gap(6).
 					Hover(ui.Look{}.Background(theme.Hover)).
 					HitWith(sk.RowID, sk.RowLabel, gfx.HitOptions{
@@ -1041,7 +1018,7 @@ func (p *Page) skills(f ui.C, theme gfx.Theme) {
 						ui.Text(f, "追加").FontSize(11).Color(theme.Success).Shrink(0)
 					}
 				}).Clicked() {
-					p.openSkillPreview(g.Label, sk.Skill)
+					p.openSkillPreview(g.Label, sk)
 				}
 				if projectSwitch(f, theme, sk.SwitchID, sk.SwitchLabel, sk.Enabled, sk.Global) {
 					if p.expanded == nil {
@@ -1080,8 +1057,8 @@ func (p *Page) instructions(f ui.C, theme gfx.Theme) {
 			continue
 		}
 		shownSnippets++
-		active := p.preview.open && p.preview.kind == previewSnippet && p.preview.key == sn.ID
-		ui.Row(f.Key("sn:" + sn.ID)).FillWidth().Items(ui.Center).Gap(4).Children(func() {
+		active := p.preview.key == sn.Key
+		ui.Row(f.Key(sn.Key)).FillWidth().Items(ui.Center).Gap(4).Children(func() {
 			row := ui.Row(f).Basis(0).Grow(1).PadSides(5, 8, 5, 8).Radius(6).Items(ui.Center).Gap(6).
 				Hover(ui.Look{}.Background(theme.Hover)).
 				HitWith(sn.RowID, sn.RowLabel, gfx.HitOptions{
@@ -1106,7 +1083,7 @@ func (p *Page) instructions(f ui.C, theme gfx.Theme) {
 				} else if sn.Selected {
 					subtitle = "项目追加"
 				}
-				p.preview.show(previewSnippet, sn.ID, sn.Name, subtitle, sn.Body, nil)
+				p.preview.show(sn.Key, sn.Name, subtitle, sn.Body, nil)
 			}
 			if projectSwitch(f, theme, sn.SwitchID, sn.SwitchLabel, sn.Enabled, sn.Global) {
 				err := p.manager.SetSnippet(p.selected, sn.ID, !sn.Enabled)
@@ -1126,38 +1103,36 @@ func (p *Page) instructions(f ui.C, theme gfx.Theme) {
 		})
 	}
 
-	var matchedRetained []retainedItem
+	shownRetained := false
 	for _, r := range p.retained {
-		if matchRetained(r, p.statusFilter, p.itemQuery) {
-			matchedRetained = append(matchedRetained, r)
+		if !matchRetained(r, p.statusFilter, p.itemQuery) {
+			continue
+		}
+		if !shownRetained {
+			shownRetained = true
+			ui.Slot(f).Height(6)
+			ui.Divider(f).Background(theme.Border)
+			ui.Text(f, "本项目保留内容").FontSize(11).Bold().Muted().PadSides(6, 4, 2, 4)
+		}
+		active := p.preview.key == r.Key
+		row := ui.Row(f.Key(r.Key)).FillWidth().PadSides(5, 8, 5, 8).Radius(6).Items(ui.Center).Gap(6).
+			Hover(ui.Look{}.Background(theme.Hover)).
+			HitWith(r.RowID, r.RowLabel, gfx.HitOptions{
+				Role:     gfx.RoleButton,
+				Cursor:   gfx.PointerCursorHand,
+				Selected: active,
+			})
+		if active {
+			row = row.Background(theme.Secondary)
+		}
+		if row.Children(func() {
+			ui.Text(f, r.Name).FontSize(12).Basis(0).Grow(1).Ellipsis()
+			ui.Text(f, r.StatusLabel).FontSize(11).Muted().Shrink(0)
+		}).Clicked() {
+			p.preview.show(r.Key, r.Name, "本项目保留内容 · "+r.StatusLabel, r.Body, nil)
 		}
 	}
-	if len(matchedRetained) > 0 {
-		ui.Slot(f).Height(6)
-		ui.Divider(f).Background(theme.Border)
-		ui.Text(f, "本项目保留内容").FontSize(11).Bold().Muted().PadSides(6, 4, 2, 4)
-		for _, r := range matchedRetained {
-			active := p.preview.open && p.preview.kind == previewRetained && p.preview.key == r.ID
-			row := ui.Row(f.Key("ret:"+r.ID)).FillWidth().PadSides(5, 8, 5, 8).Radius(6).Items(ui.Center).Gap(6).
-				Hover(ui.Look{}.Background(theme.Hover)).
-				HitWith(r.RowID, r.RowLabel, gfx.HitOptions{
-					Role:     gfx.RoleButton,
-					Cursor:   gfx.PointerCursorHand,
-					Selected: active,
-				})
-			if active {
-				row = row.Background(theme.Secondary)
-			}
-			if row.Children(func() {
-				ui.Text(f, r.Name).FontSize(12).Basis(0).Grow(1).Ellipsis()
-				ui.Text(f, r.StatusLabel).FontSize(11).Muted().Shrink(0)
-			}).Clicked() {
-				p.preview.show(previewRetained, r.ID, r.Name, "本项目保留内容 · "+r.StatusLabel, r.Body, nil)
-			}
-		}
-	}
-
-	if shownSnippets == 0 && len(matchedRetained) == 0 {
+	if shownSnippets == 0 && !shownRetained {
 		msg := "没有匹配的指令片段。"
 		if len(p.snippets) == 0 && p.statusFilter == statusFilterAdded {
 			msg = "请先在 AGENTS.md 页面创建指令片段。"
@@ -1166,16 +1141,15 @@ func (p *Page) instructions(f ui.C, theme gfx.Theme) {
 	}
 }
 
-func (p *Page) openSkillPreview(sourceLabel string, skill model.Skill) {
+func (p *Page) openSkillPreview(sourceLabel string, skill skillItem) {
 	doc, err := p.manager.Document(skill.SkillRef)
-	key := skill.Source + "/" + skill.Name
 	subtitle := sourceLabel
 	if skill.Global {
 		subtitle += " · 全局继承"
 	} else if skill.Selected {
 		subtitle += " · 项目追加"
 	}
-	p.preview.show(previewSkill, key, skill.Name, subtitle, formatSkillMarkdown(doc, skill.Name), err)
+	p.preview.show(skill.Key, skill.Name, subtitle, formatSkillMarkdown(doc, skill.Name), err)
 }
 
 func (p *Page) resolve() {

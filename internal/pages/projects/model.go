@@ -68,6 +68,7 @@ type projectNodeVisibility struct {
 }
 
 type skillItem struct {
+	Key string
 	model.Skill
 	LowerName   string
 	RowID       gfx.ID
@@ -77,18 +78,19 @@ type skillItem struct {
 }
 
 type sourceGroup struct {
+	Key          string
 	Source       string
 	Label        string
 	LowerLabel   string
 	HeaderID     gfx.ID
 	Skills       []skillItem
 	AddedCount   int
-	GlobalCount  int
 	EnabledCount int
 	SummaryLabel string
 }
 
 type snippetItem struct {
+	Key string
 	model.Snippet
 	LowerName   string
 	LowerBody   string
@@ -99,6 +101,7 @@ type snippetItem struct {
 }
 
 type retainedItem struct {
+	Key string
 	instructions.Snippet
 	LowerName   string
 	LowerBody   string
@@ -415,6 +418,7 @@ func buildSourceGroups(skills []model.Skill, headerID func(string) gfx.ID, rowID
 				hid = headerID(sk.Source)
 			}
 			g = &sourceGroup{
+				Key:        "src:" + sk.Source,
 				Source:     sk.Source,
 				Label:      label,
 				LowerLabel: strings.ToLower(label),
@@ -433,13 +437,11 @@ func buildSourceGroups(skills []model.Skill, headerID func(string) gfx.ID, rowID
 		if sk.Selected && !sk.Global {
 			g.AddedCount++
 		}
-		if sk.Global {
-			g.GlobalCount++
-		}
 		if sk.Enabled {
 			g.EnabledCount++
 		}
 		g.Skills = append(g.Skills, skillItem{
+			Key:         "sk:" + sk.Source + "/" + sk.Name,
 			Skill:       sk,
 			LowerName:   strings.ToLower(sk.Name),
 			RowID:       rid,
@@ -524,6 +526,7 @@ func buildSnippetItems(snippets []model.Snippet, rowID, switchID func(string) gf
 			sid = switchID(sn.ID)
 		}
 		items = append(items, snippetItem{
+			Key:         "sn:" + sn.ID,
 			Snippet:     sn,
 			LowerName:   strings.ToLower(sn.Name),
 			LowerBody:   strings.ToLower(sn.Body),
@@ -565,6 +568,7 @@ func buildRetainedItems(retained []instructions.Snippet, rowID func(string) gfx.
 			status = "已启用"
 		}
 		items = append(items, retainedItem{
+			Key:         "ret:" + n.ID,
 			Snippet:     n,
 			LowerName:   strings.ToLower(n.Name),
 			LowerBody:   strings.ToLower(n.Body),
