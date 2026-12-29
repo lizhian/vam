@@ -417,3 +417,44 @@ func TestDataRootMigrationKeepsInternalEntryAndSiblingTraversal(t *testing.T) {
 		}
 	}
 }
+
+func TestDataRootMoveRestoresDocumentsWithAbsoluteIntermediateLinks(t *testing.T) {
+	home := t.TempDir()
+	paths := storage.Paths(home)
+	dir := filepath.Join(paths.LegacySkills, "a@b", "review")
+	writeFile(t, filepath.Join(dir, "data.md"), "original")
+	makeSymlink(t, filepath.Join(dir, "data.md"), filepath.Join(dir, "notes.md"))
+	makeSymlink(t, "notes.md", filepath.Join(dir, "SKILL.md"))
+	link := filepath.Join(paths.Enabled, "vam@a@b@review")
+	makeSymlink(t, dir, link)
+	for range 2 {
+		if err := storage.Migrate(home, projects.PathsForMigration); err == nil {
+			t.Error("moved a chain that still depends on the old root")
+		}
+		if got, err := os.ReadFile(filepath.Join(link, "SKILL.md")); err != nil || string(got) != "original" {
+			t.Fatalf("lost entry after root move: %q, %v", got, err)
+		}
+		if _, err := os.Lstat(paths.Data); !os.IsNotExist(err) {
+			t.Errorf("left partial new data root: %v", err)
+		}
+	}
+}
+
+func TestDataRootMigrationPreservesSourceAddressEntry(t *testing.T) {
+	home := t.TempDir()
+	paths := storage.Paths(home)
+	source := filepath.Join(paths.LegacySkills, "a_@_b")
+	writeFile(t, filepath.Join(source, "tdd", "SKILL.md"), "original")
+	writeFile(t, filepath.Join(source, "address.json"), `{"address":"a_/_b"}`)
+	makeSymlink(t, filepath.Join(source, "address.json"), filepath.Join(source, ".source.json"))
+	if address, err := storage.ReadSourceAddress(source); err != nil || address != "a_/_b" {
+		t.Fatalf("invalid original address %q: %v", address, err)
+	}
+	if err := storage.Migrate(home, projects.PathsForMigration); err != nil {
+		t.Fatal(err)
+	}
+	address, err := storage.ReadSourceAddress(filepath.Join(paths.Skills, "a_@_b"))
+	if err != nil || address != "a_/_b" {
+		t.Fatalf("lost address %q: %v", address, err)
+	}
+}

@@ -218,56 +218,66 @@ func (l SkillLinks) MigrateSource(old string, skills []domain.Skill, protected .
 	return nil
 }
 
-// Make direct, internal absolute entry links independent of the directory
-// being moved. A missing or already invalid entry does not authorize edits.
-func prepareEntryMove(dir string) error {
-	entry := filepath.Join(dir, domain.SkillFile)
+// Prepare an existing, usable entry for relocation. Missing or already
+// invalid documents neither authorize an edit nor prevent moving other skills.
+func prepareEntryMove(dir, file string) (bool, error) {
+	entry := filepath.Join(dir, file)
 	info, err := os.Lstat(entry)
 	if os.IsNotExist(err) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if info.Mode()&os.ModeSymlink == 0 {
-		return nil
+		return info.Mode().IsRegular(), nil
+	}
+	if _, err := libraryFile(dir, file); err != nil {
+		return false, nil
 	}
 	target, err := os.Readlink(entry)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if !filepath.IsAbs(target) || CheckSkillDocument(dir) != nil {
-		return nil
+	if !filepath.IsAbs(target) {
+		return true, nil
 	}
 	rel, err := absoluteInternalTarget(dir, filepath.ToSlash(target))
 	if err != nil {
-		return err
+		return false, err
 	}
 	relative := filepath.FromSlash(rel)
 	if !filepath.IsLocal(relative) {
-		return domain.ErrNoDocument
+		return false, domain.ErrNoDocument
 	}
 	link := skillLink{path: entry, target: filepath.Clean(target)}
-	return link.replace(relative)
+	return true, link.replace(relative)
 }
 
 func (l SkillLinks) renameSource(old, name string, skills []domain.Skill) error {
 	from, to := filepath.Join(l.root, old), filepath.Join(l.root, name)
+	files := make([]string, 0, len(skills))
 	for _, skill := range skills {
-		if err := prepareEntryMove(filepath.Join(from, skill.Name)); err != nil {
+		if _, err := prepareEntryMove(filepath.Join(from, skill.Name), domain.SkillFile); err != nil {
 			return err
 		}
+		files = append(files, filepath.Join(skill.Name, domain.SkillFile))
 	}
 	if err := recordRename(l.root, old, name); err != nil {
 		return err
 	}
+	return renameSkillTree(from, to, files)
+}
+
+// Check the final location before changing any old activation link. An
+// intermediate document link may still depend on the previous absolute path.
+func renameSkillTree(from, to string, files []string) error {
 	if err := os.Rename(from, to); err != nil {
 		return err
 	}
-	// Check the final location before retiring any old links. A more
-	// complex chain can still depend on an absolute intermediate target.
-	for _, skill := range skills {
-		if err := CheckSkillDocument(filepath.Join(to, skill.Name)); err != nil {
+	for _, file := range files {
+		dir, name := filepath.Split(file)
+		if _, err := libraryFile(filepath.Join(to, dir), name); err != nil {
 			return errors.Join(err, os.Rename(to, from))
 		}
 	}

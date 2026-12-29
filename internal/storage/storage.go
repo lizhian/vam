@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/lizhian/vam/internal/domain"
 )
 
 const (
@@ -56,10 +58,11 @@ func Migrate(home string, projectPaths func(string) ([]string, error)) error {
 		if !oldInfo.IsDir() || oldInfo.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("旧数据路径 %s 不是独立目录，已中止迁移", oldDir)
 		}
-		if err := prepareSkillsMove(paths.LegacySkills); err != nil {
+		files, err := prepareSkillsMove(paths.LegacySkills)
+		if err != nil {
 			return fmt.Errorf("准备迁移技能入口失败: %w", err)
 		}
-		if err := os.Rename(oldDir, newDir); err != nil {
+		if err := renameSkillTree(oldDir, newDir, files); err != nil {
 			return fmt.Errorf("迁移数据目录 %s 到 %s 失败: %w", oldDir, newDir, err)
 		}
 	case newErr == nil:
@@ -99,38 +102,51 @@ func Migrate(home string, projectPaths func(string) ([]string, error)) error {
 
 // Only inspect the two levels owned by the library. Do not follow a
 // redirected skills root, source or skill into unrelated content.
-func prepareSkillsMove(root string) error {
+func prepareSkillsMove(root string) ([]string, error) {
 	info, err := os.Lstat(root)
 	if os.IsNotExist(err) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !info.IsDir() {
-		return nil
+		return nil, nil
 	}
 	sources, err := os.ReadDir(root)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	var files []string
+	prepare := func(rel, file string) error {
+		valid, err := prepareEntryMove(filepath.Join(root, rel), file)
+		if err != nil {
+			return err
+		}
+		if valid {
+			files = append(files, filepath.Join(filepath.Base(root), rel, file))
+		}
+		return nil
 	}
 	for _, source := range sources {
 		if !IsLibraryDirectory(source) {
 			continue
 		}
-		dir := filepath.Join(root, source.Name())
-		skills, err := os.ReadDir(dir)
+		if err := prepare(source.Name(), sourceMetadata); err != nil {
+			return nil, err
+		}
+		skills, err := os.ReadDir(filepath.Join(root, source.Name()))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, skill := range skills {
 			if !IsLibraryDirectory(skill) {
 				continue
 			}
-			if err := prepareEntryMove(filepath.Join(dir, skill.Name())); err != nil {
-				return err
+			if err := prepare(filepath.Join(source.Name(), skill.Name()), domain.SkillFile); err != nil {
+				return nil, err
 			}
 		}
 	}
-	return nil
+	return files, nil
 }
