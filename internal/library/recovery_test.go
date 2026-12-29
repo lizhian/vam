@@ -791,3 +791,98 @@ func TestUnrecognizedSwapNameDoesNotAuthorizeCleanup(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoveryPreservesConfiguredSwapContents(t *testing.T) {
+	for _, phase := range []string{"staged", "published"} {
+		t.Run(phase, func(t *testing.T) {
+			cfg, _, previous := interruptedPublication(t, "a/b")
+			work := filepath.Dir(previous)
+			payload := previous
+			if phase == "staged" {
+				payload = filepath.Join(work, nextVersion)
+				if err := os.Rename(previous, payload); err != nil {
+					t.Fatal(err)
+				}
+			}
+			data := filepath.Join(payload, "data")
+			if err := os.Mkdir(data, 0700); err != nil {
+				t.Fatal(err)
+			}
+			mine := filepath.Join(data, "mine")
+			if err := os.WriteFile(mine, []byte("user"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			alias := filepath.Join(filepath.Dir(cfg.EnabledDir), "alias")
+			if err := os.Symlink(data, alias); err != nil {
+				t.Fatal(err)
+			}
+			enabled := cfg.EnabledDir
+			cfg.EnabledDir = alias
+			if l, err := New(cfg); err == nil {
+				defer l.Close()
+				if l.Catalog().Err == nil {
+					t.Error("unresolved work reported as complete")
+				}
+			}
+			if got, err := os.ReadFile(mine); err != nil || string(got) != "user" {
+				t.Fatalf("lost configured data: %q %v", got, err)
+			}
+			if _, err := os.Stat(filepath.Join(work, swapAddress)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(mine); err != nil {
+				t.Fatal(err)
+			}
+			cfg.EnabledDir = enabled
+			l, err := New(cfg)
+			if err != nil {
+				t.Fatal("retry", err)
+			}
+			defer l.Close()
+			if got := l.Catalog(); got.Err != nil {
+				t.Fatal(got.Err)
+			}
+		})
+	}
+}
+
+func TestStartupPreservesIntermediateLinksUsedByWorkRoots(t *testing.T) {
+	for _, kind := range []string{"library", "temporary"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			cfg := Config{Root: filepath.Join(root, "skills"), Tmp: filepath.Join(root, "tmp"), DBPath: filepath.Join(root, "index.db"), Installer: twoSkills()}
+			alias := filepath.Join(root, "alias")
+			work := filepath.Join(cfg.Root, stagePrefix+"123")
+			target := cfg.Root
+			if kind == "temporary" {
+				work = filepath.Join(cfg.Tmp, fetchPrefix+"123")
+				target = root
+				cfg.Tmp = filepath.Join(alias, "tmp")
+			} else {
+				cfg.Root = alias
+			}
+			if err := os.MkdirAll(work, 0700); err != nil {
+				t.Fatal(err)
+			}
+			via := filepath.Join(work, "via")
+			if err := os.Symlink(target, via); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(via, alias); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				l, err := New(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := l.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.Stat(via); err != nil {
+					t.Fatal("cleanup broke its own configured path", err)
+				}
+			}
+		})
+	}
+}

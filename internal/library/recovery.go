@@ -57,7 +57,7 @@ func (l *Library) replace(stage string, source installedSource) error {
 		}
 		return fmt.Errorf("写入新版本失败: %w", err)
 	}
-	return l.finishUpdate(work, name, source.Repo)
+	return l.finishUpdate(work, name, source.Repo, false)
 }
 
 // recoverSwap also handles a crash immediately before or after either rename.
@@ -98,21 +98,25 @@ func (l *Library) recoverSwap(work, only string) (string, error) {
 		if only != "" && source != only {
 			return source, nil
 		}
+		if staged == "" {
+			return source, l.finishUpdate(work, source, address, true)
+		}
+	}
+	if err := l.config.checkAbandoned(work); err != nil {
+		return source, err
+	}
+	if source != "" {
 		final := filepath.Join(l.config.Root, source)
-		if staged != "" {
-			if err := available(final); err != nil {
-				return source, fmt.Errorf("无法恢复 %s: %w", work, err)
-			}
-			if domain.ValidRepo(address) {
-				if err := storage.RecordSourceAddress(filepath.Join(work, source), address); err != nil {
-					return source, err
-				}
-			}
-			if err := os.Rename(filepath.Join(work, source), final); err != nil {
+		if err := available(final); err != nil {
+			return source, fmt.Errorf("无法恢复 %s: %w", work, err)
+		}
+		if domain.ValidRepo(address) {
+			if err := storage.RecordSourceAddress(filepath.Join(work, source), address); err != nil {
 				return source, err
 			}
-		} else {
-			return source, l.finishUpdate(work, source, address)
+		}
+		if err := os.Rename(filepath.Join(work, source), final); err != nil {
+			return source, err
 		}
 	}
 	return source, discardSwap(work, staged)
@@ -133,11 +137,11 @@ func checkPreviousEntry(dir string) error {
 	return nil
 }
 
-var errPendingLinks = errors.New("技能已更新，清理已移除技能的软链失败")
+var errPendingCleanup = errors.New("技能已更新，清理尚未完成")
 
 // The previous tree is the recovery record for links dropped by this
 // update. Do not discard it until pruning has succeeded.
-func (l *Library) finishUpdate(work, source, address string) error {
+func (l *Library) finishUpdate(work, source, address string, recovering bool) error {
 	current, err := l.installed(source)
 	if err != nil {
 		return fmt.Errorf("无法确认更新结果，保留备份 %s：%w", work, err)
@@ -149,6 +153,13 @@ func (l *Library) finishUpdate(work, source, address string) error {
 	if err != nil {
 		return err
 	}
+	// A recovered directory predates the current configuration. A newly
+	// created private swap cannot be part of a pre-existing configured path.
+	if recovering {
+		if err := l.config.checkAbandoned(work); err != nil {
+			return fmt.Errorf("%w: %w", errPendingCleanup, err)
+		}
+	}
 	// Retain a known identity before removing its last current link.
 	if domain.ValidRepo(address) {
 		if err := storage.RecordSourceAddress(filepath.Join(l.config.Root, source), address); err != nil {
@@ -157,7 +168,7 @@ func (l *Library) finishUpdate(work, source, address string) error {
 	}
 	if l.config.EnabledDir != "" {
 		if err := l.pruneEnabled(current.Source, previous); err != nil {
-			return fmt.Errorf("%w: %w", errPendingLinks, err)
+			return fmt.Errorf("%w，清理已移除技能的软链失败: %w", errPendingCleanup, err)
 		}
 	}
 	return discardSwap(work, source)
@@ -190,6 +201,24 @@ func workDir(name string, prefixes ...string) bool {
 	return false
 }
 
+// A private work directory must not carry any persistent configuration.
+func (c Config) separateFromData(info os.FileInfo) bool {
+	return storage.DirectoryUnused(info, c.Root, c.EnabledDir, c.DBPath)
+}
+
+// Additionally protect the download root itself, even if it is reached
+// through an intermediate link inside the directory about to be deleted.
+func (c Config) checkAbandoned(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || !c.separateFromData(info) || !storage.DirectoryUnused(info, c.Tmp) {
+		return fmt.Errorf("无法确认临时目录与配置路径相互独立，保留目录：%s", path)
+	}
+	return nil
+}
+
 // Only clean a dedicated, non-redirected download directory. A configured
 // alias may point to the library or the agents' shared links.
 func (l *Library) clearTmp() {
@@ -198,7 +227,7 @@ func (l *Library) clearTmp() {
 	if err != nil || !expected.IsDir() {
 		return
 	}
-	if !storage.DirectoryUnused(expected, l.config.Root, l.config.EnabledDir, l.config.DBPath) {
+	if !l.config.separateFromData(expected) {
 		return
 	}
 	root, err := os.OpenRoot(path)
@@ -217,13 +246,17 @@ func (l *Library) clearTmp() {
 		if !entry.IsDir() || !workDir(entry.Name(), fetchPrefix, "install-", "update-") {
 			continue
 		}
+		info, err := entry.Info()
+		if err != nil || !storage.DirectoryUnused(info, l.config.Tmp) {
+			continue
+		}
 		if err := root.RemoveAll(entry.Name()); err != nil {
 			log.Printf("library: 清理临时目录失败: %v", err)
 		}
 	}
 }
 
-// On startup only a verified publication awaiting link cleanup can be
+// On startup only a verified publication awaiting cleanup can be
 // exposed. An unknown backup or a failed rollback must still stop startup.
 func (l *Library) prepareSources() error {
 	blocked, err := l.resumeSwaps("")
@@ -231,7 +264,7 @@ func (l *Library) prepareSources() error {
 		return err
 	}
 	for name, err := range blocked {
-		if !errors.Is(err, errPendingLinks) {
+		if !errors.Is(err, errPendingCleanup) {
 			return err
 		}
 		log.Printf("library: %s: %v", name, err)
@@ -248,8 +281,8 @@ func (l *Library) prepareSources() error {
 		path := filepath.Join(l.config.Root, name)
 		switch {
 		case workDir(name, previousPrefix, stagePrefix, ".update-"):
-			info, err := entry.Info()
-			if err != nil || !storage.DirectoryUnused(info, l.config.EnabledDir, l.config.Tmp, l.config.DBPath) {
+			if err := l.config.checkAbandoned(path); err != nil {
+				log.Printf("library: %v", err)
 				continue
 			}
 			if strings.HasPrefix(name, previousPrefix) {
