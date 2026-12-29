@@ -37,6 +37,10 @@ func recordRename(root, old, name string) error {
 	return writeAddressFile(dir, addressRecord{PreviousName: old})
 }
 
+func ambiguousLocalName(name string) bool {
+	return domain.ValidSkillName(name) && HasLegacySpelling(name)
+}
+
 // RecordSourceAddress keeps the address only when the directory name
 // alone cannot recover it. An exact, verified address may also come from
 // a swap or a current link. An empty address means a confirmed local name.
@@ -45,7 +49,7 @@ func RecordSourceAddress(dir, address string) error {
 	record := addressRecord{Address: address}
 	if address == "" {
 		name := filepath.Base(dir)
-		if !domain.ValidSkillName(name) || !HasLegacySpelling(name) {
+		if !ambiguousLocalName(name) {
 			return nil
 		}
 		record.LocalName = name
@@ -108,7 +112,7 @@ func readAddressFile(dir string) (string, error) {
 	}
 	name := filepath.Base(dir)
 	if local := metadata.LocalName; local != "" {
-		if local != name || !domain.ValidSkillName(local) || !HasLegacySpelling(local) || metadata.Address != "" || metadata.PreviousName != "" {
+		if local != name || !ambiguousLocalName(local) || metadata.Address != "" || metadata.PreviousName != "" {
 			return "", fmt.Errorf("本机来源名称与当前位置或其他记录冲突")
 		}
 		return "", nil
