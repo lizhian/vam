@@ -131,14 +131,21 @@ func resolveInSkill(dir, rel string) (string, os.FileInfo, error) {
 // Recognize the configured root and its physical spelling. Keep ".."
 // intact until all preceding links have been resolved.
 func absoluteSkillTarget(dir, target string) (string, error) {
-	if rel, ok := strings.CutPrefix(target, filepath.ToSlash(dir)+"/"); ok {
+	under := func(root string) (string, bool) {
+		root = filepath.ToSlash(root)
+		if target == root {
+			return ".", true
+		}
+		return strings.CutPrefix(target, root+"/")
+	}
+	if rel, ok := under(dir); ok {
 		return rel, nil
 	}
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return "", err
 	}
-	rel, ok := strings.CutPrefix(target, filepath.ToSlash(real)+"/")
+	rel, ok := under(real)
 	if !ok {
 		return "", domain.ErrNoDocument
 	}

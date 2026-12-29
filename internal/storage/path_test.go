@@ -39,6 +39,8 @@ func TestSkillFileFollowsOnlyUsableInternalLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	makeSymlink(t, real, filepath.Join(dir, "physical"))
+	makeSymlink(t, alias, filepath.Join(dir, "configured"))
 	makeSymlink(t, filepath.Join(real, "docs"), filepath.Join(dir, "section"))
 	makeSymlink(t, filepath.Join(alias, "section", "note"), filepath.Join(dir, "alias.md"))
 	makeSymlink(t, dir, filepath.Join(base, "backup"))
@@ -46,7 +48,7 @@ func TestSkillFileFollowsOnlyUsableInternalLinks(t *testing.T) {
 	makeSymlink(t, "cycle.md", filepath.Join(dir, "cycle.md"))
 	makeSymlink(t, "note.md/", filepath.Join(dir, "broken.md"))
 
-	for _, name := range []string{"alias.md", "section/note", "docs/note"} {
+	for _, name := range []string{"alias.md", "section/note", "docs/note", "configured/note.md", "physical/note.md"} {
 		f, err := storage.OpenSkillFile(alias, name)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
