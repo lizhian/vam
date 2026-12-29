@@ -673,3 +673,58 @@ func TestStartupCleanupPreservesUnknownAndRedirectedContent(t *testing.T) {
 		})
 	}
 }
+
+func TestStartupCleanupKeepsTreesUsedByConfiguredPaths(t *testing.T) {
+	for _, kind := range []string{"root", "enabled", "database", "staged-enabled", "staged-temp", "intermediate-link", "offline-alias"} {
+		t.Run(kind, func(t *testing.T) {
+			base := t.TempDir()
+			cfg := Config{Root: filepath.Join(base, "skills"), Tmp: filepath.Join(base, "tmp"), EnabledDir: filepath.Join(base, "enabled"), DBPath: filepath.Join(base, "index.db"), Installer: twoSkills()}
+			work := filepath.Join(cfg.Tmp, "fetch-123")
+			if strings.HasPrefix(kind, "staged-") {
+				work = filepath.Join(cfg.Root, ".staging-123")
+			}
+			data := filepath.Join(work, "data")
+			if err := os.MkdirAll(data, 0700); err != nil {
+				t.Fatal(err)
+			}
+			marker := filepath.Join(data, "mine")
+			if err := os.WriteFile(marker, []byte("preserve"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			symlink := func(target, link string) {
+				t.Helper()
+				if err := os.Symlink(target, link); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch kind {
+			case "root":
+				symlink(work, cfg.Root)
+			case "enabled", "staged-enabled":
+				symlink(data, cfg.EnabledDir)
+			case "database":
+				cfg.DBPath = filepath.Join(data, "index.db")
+			case "staged-temp":
+				symlink(data, cfg.Tmp)
+			case "offline-alias":
+				symlink(filepath.Join(base, "offline"), cfg.EnabledDir)
+			case "intermediate-link":
+				shared := filepath.Join(base, "shared")
+				if err := os.Mkdir(shared, 0700); err != nil {
+					t.Fatal(err)
+				}
+				via := filepath.Join(data, "via")
+				symlink(shared, via)
+				symlink(via, cfg.EnabledDir)
+			}
+			l, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			if body, err := os.ReadFile(marker); err != nil || string(body) != "preserve" {
+				t.Errorf("deleted managed tree: %q %v", body, err)
+			}
+		})
+	}
+}

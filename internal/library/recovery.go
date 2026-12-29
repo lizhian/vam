@@ -187,17 +187,8 @@ func (l *Library) clearTmp() {
 	if err != nil || !expected.IsDir() {
 		return
 	}
-	for _, shared := range []string{l.config.Root, l.config.EnabledDir} {
-		if shared == "" {
-			continue
-		}
-		info, err := os.Stat(shared)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil || os.SameFile(info, expected) {
-			return
-		}
+	if !storage.DirectoryUnused(expected, l.config.Root, l.config.EnabledDir, l.config.DBPath) {
+		return
 	}
 	root, err := os.OpenRoot(path)
 	if err != nil {
@@ -245,14 +236,19 @@ func (l *Library) prepareSources() error {
 		}
 		path := filepath.Join(l.config.Root, name)
 		switch {
-		case workDir(name, previousPrefix):
-			// Older versions lost the source name. Only remove empty folders.
-			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-				log.Printf("library: 旧版备份无法确定来源，保留目录 %s: %v", path, err)
+		case workDir(name, previousPrefix, stagePrefix, ".update-"):
+			info, err := entry.Info()
+			if err != nil || !storage.DirectoryUnused(info, l.config.EnabledDir, l.config.Tmp, l.config.DBPath) {
+				continue
 			}
-		case workDir(name, stagePrefix, ".update-"):
-			if err := os.RemoveAll(path); err != nil {
-				log.Printf("library: 清理 %s 失败: %v", name, err)
+			if strings.HasPrefix(name, previousPrefix) {
+				// Older versions lost the source name. Only remove empty folders.
+				err = os.Remove(path)
+			} else {
+				err = os.RemoveAll(path)
+			}
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				log.Printf("library: 清理 %s 失败，保留原内容: %v", path, err)
 			}
 		case !strings.HasPrefix(name, "."):
 			// Unreadable sources prevent indexing, but their readable skills

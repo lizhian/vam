@@ -19,6 +19,49 @@ func RelativeTo(root, path string) string {
 	return rel
 }
 
+// DirectoryUnused permits cleanup only when no configured path depends
+// on dir. Examine the ancestors of both the original paths and each link
+// target: a final EvalSymlinks can hide a required intermediate directory.
+func DirectoryUnused(dir os.FileInfo, paths ...string) bool {
+	seen := make(map[string]bool)
+	for i := 0; i < len(paths); i++ {
+		if paths[i] == "" {
+			continue
+		}
+		path, err := filepath.Abs(paths[i])
+		if err != nil {
+			return false
+		}
+		for ; !seen[path]; path = filepath.Dir(path) {
+			seen[path] = true
+			info, err := os.Lstat(path)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil || os.SameFile(dir, info) {
+				return false
+			}
+			if info.Mode()&os.ModeSymlink == 0 {
+				continue
+			}
+			if _, err := os.Stat(path); err != nil {
+				return false
+			}
+			// A parent traversal can depend on an intermediate alias.
+			// Preserve the tree if cleaning the target would lose evidence.
+			target, err := os.Readlink(path)
+			if err != nil || strings.Contains("/"+filepath.ToSlash(target)+"/", "/../") {
+				return false
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(path), target)
+			}
+			paths = append(paths, target)
+		}
+	}
+	return true
+}
+
 // SkillDirectory rejects replaced source and skill directories. The library
 // root itself may be reached through a platform or user-configured alias.
 func SkillDirectory(root, source, skill string) (string, error) {
