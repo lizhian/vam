@@ -47,6 +47,15 @@ var read = disk.Readlink`, "SkillLinks"},
 		{"internal/pages/skills/doc.go", `package skills;import c "github.com/vivaui/viva/components";var view c.MarkdownView`, "pages.Reader"},
 		{"internal/pages/projects/modal.go", `package projects;import kit "example/internal/kit";var create=kit.NewModal`, "Base.NewModal"},
 		{"internal/pages/skills/dialog.go", `package skills;import "github.com/vivaui/viva/ui";var dialog=ui.Dialog`, "Base.NewModal"},
+		{"internal/projects/copy.go", `package projects;import "os";var copyTree=os.CopyFS`, "storage"},
+		{"internal/projects/link.go", `package projects;import fs "io/fs";var link=fs.ReadLink`, "SkillLinks"},
+		{"internal/projects/rename.go", `package projects;import "syscall";var move=syscall.Rename`, "cannot import syscall"},
+		{"internal/pages/skills/delete.go", `package skills;import sc "syscall";var del=sc.Unlink`, "cannot import syscall"},
+		{"internal/projects/link_unix.go", `package projects;import "golang.org/x/sys/unix";var link=unix.Readlink`, "cannot import golang.org/x/sys/unix"},
+		{"internal/projects/process_windows.go", `package projects;import "syscall";var launch=syscall.CreateProcess`, "cannot import syscall"},
+		{"internal/storage/process_windows.go", `package storage;import "syscall";var launch=syscall.CreateProcess`, "syscall.ENAMETOOLONG"},
+		{"internal/storage/errno.go", `package storage;import sys "syscall";const limit=sys.ENAMETOOLONG`, ""},
+		{"internal/projects/shadow.go", `package projects;import "os"; func f(os interface{ Remove() }){os.Remove()}`, ""},
 		{"internal/projects/read.go", `package projects;import "os";var read=os.Open`, ""},
 		{"internal/projects/save_test.go", `package projects;import "os";var write=os.WriteFile`, ""},
 	}
@@ -148,46 +157,8 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 			if !ok || id.Obj != nil {
 				return true
 			}
-			call := imports[id.Name] + "." + sel.Sel.Name
-			switch call {
-			case prefix + "internal/sqlitefile.Open":
-				if pkg != "internal/library" {
-					report("%s: only the skill index can open a writable database", files.Position(n.Pos()))
-				}
-			case "database/sql.Open", "database/sql.OpenDB":
-				if pkg != "internal/sqlitefile" {
-					report("%s: use sqlitefile for database paths and access modes", files.Position(n.Pos()))
-				}
-			case "os.StartProcess", "syscall.StartProcess", "syscall.ForkExec", "syscall.Exec", "golang.org/x/sys/unix.Exec":
-				if pkg != "internal/skillinstall" {
-					report("%s: start child processes only in skillinstall", files.Position(n.Pos()))
-				}
-			case "os.Readlink":
-				if pkg != "internal/storage" {
-					report("%s: use storage.SkillLinks for link ownership", files.Position(n.Pos()))
-				}
-			case "os.OpenFile", "os.OpenRoot", "os.Create", "os.CreateTemp", "os.WriteFile", "os.Truncate",
-				"os.Rename", "os.Remove", "os.RemoveAll", "os.Mkdir", "os.MkdirAll", "os.MkdirTemp", "os.Symlink", "os.Link",
-				"io/ioutil.WriteFile", "io/ioutil.TempFile", "io/ioutil.TempDir":
-				if pkg != "internal/storage" && pkg != "internal/library" {
-					report("%s: use storage for file mutations, or os.Open for reading", files.Position(n.Pos()))
-				}
-			case prefix + "internal/kit.NewModal":
-				if pkg != "internal/pages" {
-					report("%s: register page dialogs with pages.Base.NewModal", files.Position(n.Pos()))
-				}
-			case "github.com/vivaui/viva/ui.Dialog":
-				if pkg != "internal/kit" {
-					report("%s: register page dialogs with pages.Base.NewModal", files.Position(n.Pos()))
-				}
-			case "github.com/vivaui/viva/components.MarkdownView":
-				if pkg != "internal/pages" && pkg != "internal/pages/agentsmd" {
-					report("%s: use pages.Reader for read-only Markdown", files.Position(n.Pos()))
-				}
-			case "github.com/vivaui/viva/app.RevealPath":
-				if pkg != "internal/pages" {
-					report("%s: use pages.FolderOpener", files.Position(n.Pos()))
-				}
+			if problem := selectorIssue(pkg, prefix, imports[id.Name], sel.Sel.Name); problem != "" {
+				report("%s: %s", files.Position(n.Pos()), problem)
 			}
 			return true
 		})
@@ -199,6 +170,56 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 	return issues
 }
 
+// Inspect references as well as direct calls. Assigning a function to a
+// local variable must not circumvent the same boundary.
+func selectorIssue(pkg, prefix, target, name string) string {
+	if target == "syscall" && pkg == "internal/storage" && name != "ENAMETOOLONG" {
+		return "only syscall.ENAMETOOLONG is needed for generated link names"
+	}
+	switch target + "." + name {
+	case prefix + "internal/sqlitefile.Open":
+		if pkg != "internal/library" {
+			return "only the skill index can open a writable database"
+		}
+	case "database/sql.Open", "database/sql.OpenDB":
+		if pkg != "internal/sqlitefile" {
+			return "use sqlitefile for database paths and access modes"
+		}
+	case "os.StartProcess":
+		if pkg != "internal/skillinstall" {
+			return "start child processes only in skillinstall"
+		}
+	case "os.Readlink", "io/fs.ReadLink":
+		if pkg != "internal/storage" {
+			return "use storage.SkillLinks for link ownership"
+		}
+	case "os.OpenFile", "os.OpenRoot", "os.Create", "os.CreateTemp", "os.WriteFile", "os.Truncate",
+		"os.Rename", "os.Remove", "os.RemoveAll", "os.Mkdir", "os.MkdirAll", "os.MkdirTemp", "os.Symlink", "os.Link",
+		"os.CopyFS", "os.Chmod", "os.Chown", "os.Lchown", "os.Chtimes",
+		"io/ioutil.WriteFile", "io/ioutil.TempFile", "io/ioutil.TempDir":
+		if pkg != "internal/storage" && pkg != "internal/library" {
+			return "use storage for file mutations, or os.Open for reading"
+		}
+	case prefix + "internal/kit.NewModal":
+		if pkg != "internal/pages" {
+			return "register page dialogs with pages.Base.NewModal"
+		}
+	case "github.com/vivaui/viva/ui.Dialog":
+		if pkg != "internal/kit" {
+			return "register page dialogs with pages.Base.NewModal"
+		}
+	case "github.com/vivaui/viva/components.MarkdownView":
+		if pkg != "internal/pages" && pkg != "internal/pages/agentsmd" {
+			return "use pages.Reader for read-only Markdown"
+		}
+	case "github.com/vivaui/viva/app.RevealPath":
+		if pkg != "internal/pages" {
+			return "use pages.FolderOpener"
+		}
+	}
+	return ""
+}
+
 func allowedImport(pkg, target string) bool {
 	switch target {
 	case "database/sql":
@@ -207,8 +228,14 @@ func allowedImport(pkg, target string) bool {
 		return pkg == "internal/sqlitefile"
 	case "os/exec":
 		return pkg == "internal/skillinstall"
-	case "os", "io/fs", "io/ioutil", "net/http", "syscall":
+	case "syscall":
+		return pkg == "internal/storage"
+	case "os", "io/fs", "io/ioutil", "net/http":
 		return pkg != "internal/domain"
+	}
+	// Bind new platform-specific I/O explicitly before adopting it.
+	if strings.HasPrefix(target, "golang.org/x/sys/") {
+		return false
 	}
 	if strings.HasPrefix(target, "github.com/vivaui/viva/") {
 		return pkg == "." || pkg == "internal/shell" || pkg == "internal/icons" || pkg == "internal/kit" || pkg == "internal/pages" || strings.HasPrefix(pkg, "internal/pages/")
