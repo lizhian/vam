@@ -590,3 +590,81 @@ func TestRejectReplacedSkillDirectoryWhenFollowingAStaleSelection(t *testing.T) 
 		}
 	}
 }
+
+func TestStartupCleanupPreservesUnknownAndRedirectedContent(t *testing.T) {
+	for _, kind := range []string{"dedicated", "redirected", "same-as-library", "same-as-enabled"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			skills, tmp := filepath.Join(root, "skills"), filepath.Join(root, ".tmp")
+			if err := os.Mkdir(skills, 0700); err != nil {
+				t.Fatal(err)
+			}
+			switch kind {
+			case "redirected":
+				target := filepath.Join(root, "personal")
+				if err := os.Mkdir(target, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, tmp); err != nil {
+					t.Fatal(err)
+				}
+			case "same-as-library":
+				tmp = skills
+			default:
+				if err := os.Mkdir(tmp, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var keep, remove []string
+			for _, name := range []string{"fetch-123", "install-456", "update-789"} {
+				if kind == "dedicated" {
+					remove = append(remove, filepath.Join(tmp, name))
+				} else {
+					keep = append(keep, filepath.Join(tmp, name))
+				}
+			}
+			keep = append(keep, filepath.Join(tmp, "foreign"), filepath.Join(tmp, "fetch-my-documents"), filepath.Join(skills, ".staging-mine"), filepath.Join(skills, ".update-notes"))
+			for _, path := range append(keep, remove...) {
+				if err := os.Mkdir(path, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(path, "mine"), []byte("data"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			regular := filepath.Join(tmp, "fetch-222")
+			if err := os.WriteFile(regular, []byte("notes"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(tmp, "update-3")
+			if err := os.Symlink(keep[0], link); err != nil {
+				t.Fatal(err)
+			}
+			cfg := Config{Root: skills, Tmp: tmp + string(filepath.Separator), DBPath: filepath.Join(root, "db"), Installer: twoSkills()}
+			if kind == "same-as-enabled" {
+				cfg.EnabledDir = tmp
+			}
+			l, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			for _, path := range keep {
+				if b, err := os.ReadFile(filepath.Join(path, "mine")); err != nil || string(b) != "data" {
+					t.Errorf("removed %s", filepath.Base(path))
+				}
+			}
+			for _, path := range remove {
+				if _, err := os.Lstat(path); !os.IsNotExist(err) {
+					t.Errorf("abandoned download remains: %v", path)
+				}
+			}
+			if b, err := os.ReadFile(regular); err != nil || string(b) != "notes" {
+				t.Error("removed a plain file")
+			}
+			if got, err := os.Readlink(link); err != nil || got != keep[0] {
+				t.Error("removed a symbolic link")
+			}
+		})
+	}
+}

@@ -42,9 +42,8 @@ type Library struct {
 	mu sync.Mutex
 }
 
-// New prepares a library at the given places: it makes the folders, clears what
-// a previous run left in the temporary folder, and rebuilds the index from the
-// disk.
+// New prepares the directories, cleans known abandoned work, recovers
+// interrupted publications and rebuilds the derived index from disk.
 func New(config Config) (*Library, error) {
 	if config.Installer == nil {
 		return nil, fmt.Errorf("library: no installer")
@@ -124,20 +123,6 @@ func (l *Library) EnabledFolder() (string, error) {
 		return "", err
 	}
 	return l.config.EnabledDir, nil
-}
-
-// clearTmp removes what a previous run left behind: a repository that was half
-// fetched when the application quit has no use now.
-func (l *Library) clearTmp() {
-	entries, err := os.ReadDir(l.config.Tmp)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		if err := os.RemoveAll(filepath.Join(l.config.Tmp, entry.Name())); err != nil {
-			log.Printf("library: 清理临时目录失败: %v", err)
-		}
-	}
 }
 
 // SkillFolder locates the installed directory, independent of enabled links.

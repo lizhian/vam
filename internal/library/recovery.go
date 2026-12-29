@@ -3,15 +3,19 @@ package library
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/lizhian/vam/internal/domain"
 )
 
 const (
+	fetchPrefix    = "fetch-"
+	stagePrefix    = ".staging-"
 	swapPrefix     = ".vam-swap-"
 	previousPrefix = ".previous-"
 	nextVersion    = ".next"
@@ -143,6 +147,60 @@ func (l *Library) finishUpdate(work, source, address string) error {
 	return os.RemoveAll(work)
 }
 
+// MkdirTemp appends a decimal random number. A shared prefix alone is
+// insufficient evidence to delete a directory with unrelated contents.
+func workDir(name string, prefixes ...string) bool {
+	for _, prefix := range prefixes {
+		if suffix, ok := strings.CutPrefix(name, prefix); ok {
+			_, err := strconv.ParseUint(suffix, 10, 32)
+			return err == nil
+		}
+	}
+	return false
+}
+
+// Only clean a dedicated, non-redirected download directory. A configured
+// alias may point to the library or the agents' shared links.
+func (l *Library) clearTmp() {
+	path := filepath.Clean(l.config.Tmp)
+	expected, err := os.Lstat(path)
+	if err != nil || !expected.IsDir() {
+		return
+	}
+	for _, shared := range []string{l.config.Root, l.config.EnabledDir} {
+		if shared == "" {
+			continue
+		}
+		info, err := os.Stat(shared)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || os.SameFile(info, expected) {
+			return
+		}
+	}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	if info, err := root.Stat("."); err != nil || !os.SameFile(expected, info) {
+		return
+	}
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !workDir(entry.Name(), fetchPrefix, "install-", "update-") {
+			continue
+		}
+		if err := root.RemoveAll(entry.Name()); err != nil {
+			log.Printf("library: 清理临时目录失败: %v", err)
+		}
+	}
+}
+
 func (l *Library) recoverUpdates() error {
 	entries, err := os.ReadDir(l.config.Root)
 	if err != nil {
@@ -159,12 +217,12 @@ func (l *Library) recoverUpdates() error {
 			if _, err := l.recoverSwap(path, ""); err != nil {
 				return err
 			}
-		case strings.HasPrefix(name, previousPrefix):
+		case workDir(name, previousPrefix):
 			// Older versions lost the source name. Only remove empty folders.
 			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 				log.Printf("library: 旧版备份无法确定来源，保留目录 %s: %v", path, err)
 			}
-		case strings.HasPrefix(name, ".staging-"), strings.HasPrefix(name, ".update-"):
+		case workDir(name, stagePrefix, ".update-"):
 			if err := os.RemoveAll(path); err != nil {
 				log.Printf("library: 清理 %s 失败: %v", name, err)
 			}

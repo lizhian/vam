@@ -61,7 +61,7 @@ func (l *Library) fetch(ctx context.Context, repo string, progress func(domain.P
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	temp, err := os.MkdirTemp(l.config.Tmp, "fetch-")
+	temp, err := os.MkdirTemp(l.config.Tmp, fetchPrefix)
 	if err != nil {
 		return fmt.Errorf("创建临时目录失败: %w", err)
 	}
@@ -80,7 +80,7 @@ func (l *Library) fetch(ctx context.Context, repo string, progress func(domain.P
 
 	// The staging folder lives inside the library, so the rename that publishes
 	// it stays on one volume and is atomic.
-	stage, err := os.MkdirTemp(l.config.Root, ".staging-")
+	stage, err := os.MkdirTemp(l.config.Root, stagePrefix)
 	if err != nil {
 		return fmt.Errorf("创建暂存目录失败: %w", err)
 	}
