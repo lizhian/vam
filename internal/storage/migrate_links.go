@@ -36,6 +36,13 @@ func (l SkillLinks) RewriteRoot(oldRoot string) error {
 	if err != nil {
 		return err
 	}
+	// A data-root move also relocates siblings of skills. A raw target
+	// can legitimately pass through one of them before returning to skills.
+	from, to := oldRoot, l.root
+	layout := Paths(filepath.Dir(filepath.Dir(oldRoot)))
+	if oldRoot == layout.LegacySkills && l.root == layout.Skills {
+		from, to = layout.Legacy, layout.Data
+	}
 	var failures []error
 	for _, entry := range entries {
 		if entry.Type()&os.ModeSymlink == 0 || !strings.HasPrefix(entry.Name(), "vam") {
@@ -56,8 +63,8 @@ func (l SkillLinks) RewriteRoot(oldRoot string) error {
 		// relocated tree, and never inspect unrelated applications' targets.
 		dirs := parentSteps(raw)
 		for i, dir := range dirs {
-			if sub := RelativeTo(oldRoot, dir); sub != "" {
-				dirs[i] = filepath.Join(l.root, sub)
+			if sub := RelativeTo(from, dir); sub != "" {
+				dirs[i] = filepath.Join(to, sub)
 			}
 		}
 		state, err := checkParents(dirs)
@@ -133,7 +140,7 @@ type migratedLink struct {
 // MigrateSource upgrades a scanned source and both previous link formats.
 // The library supplies the verified skill names from that source.
 // Preflight the entire source, create new links, rename, then remove old links.
-func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
+func (l SkillLinks) MigrateSource(old string, skills []domain.Skill, protected ...string) error {
 	name, err := l.migratedName(old, skills)
 	if err != nil {
 		return err
@@ -141,6 +148,13 @@ func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
 
 	final := filepath.Join(l.root, name)
 	if old != name {
+		info, err := os.Lstat(filepath.Join(l.root, old))
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() || !l.CanReplaceSource(info, protected...) {
+			return fmt.Errorf("来源 %s 包含配置所需的路径或目录已变化，保留原内容", old)
+		}
 		if _, err := os.Lstat(final); err == nil {
 			return fmt.Errorf("目标路径已存在：%s", final)
 		} else if !os.IsNotExist(err) {
@@ -204,33 +218,43 @@ func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
 	return nil
 }
 
-// An absolute entry inside its own skill would stop working after the
-// rename. Preserve the same target with a relative path before moving it.
+// Make direct, internal absolute entry links independent of the directory
+// being moved. A missing or already invalid entry does not authorize edits.
+func prepareEntryMove(dir string) error {
+	entry := filepath.Join(dir, domain.SkillFile)
+	info, err := os.Lstat(entry)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return nil
+	}
+	target, err := os.Readlink(entry)
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(target) || CheckSkillDocument(dir) != nil {
+		return nil
+	}
+	rel, err := absoluteInternalTarget(dir, filepath.ToSlash(target))
+	if err != nil {
+		return err
+	}
+	relative := filepath.FromSlash(rel)
+	if !filepath.IsLocal(relative) {
+		return domain.ErrNoDocument
+	}
+	link := skillLink{path: entry, target: filepath.Clean(target)}
+	return link.replace(relative)
+}
+
 func (l SkillLinks) renameSource(old, name string, skills []domain.Skill) error {
 	from, to := filepath.Join(l.root, old), filepath.Join(l.root, name)
 	for _, skill := range skills {
-		dir := filepath.Join(from, skill.Name)
-		entry := filepath.Join(dir, domain.SkillFile)
-		info, err := os.Lstat(entry)
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSymlink == 0 {
-			continue
-		}
-		target, err := os.Readlink(entry)
-		if err != nil {
-			return err
-		}
-		if !filepath.IsAbs(target) {
-			continue
-		}
-		rel, err := absoluteInternalTarget(dir, filepath.ToSlash(target))
-		if err != nil {
-			return err
-		}
-		link := skillLink{path: entry, target: filepath.Clean(target)}
-		if err := link.replace(filepath.FromSlash(rel)); err != nil {
+		if err := prepareEntryMove(filepath.Join(from, skill.Name)); err != nil {
 			return err
 		}
 	}

@@ -56,6 +56,9 @@ func Migrate(home string, projectPaths func(string) ([]string, error)) error {
 		if !oldInfo.IsDir() || oldInfo.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("旧数据路径 %s 不是独立目录，已中止迁移", oldDir)
 		}
+		if err := prepareSkillsMove(paths.LegacySkills); err != nil {
+			return fmt.Errorf("准备迁移技能入口失败: %w", err)
+		}
 		if err := os.Rename(oldDir, newDir); err != nil {
 			return fmt.Errorf("迁移数据目录 %s 到 %s 失败: %w", oldDir, newDir, err)
 		}
@@ -92,4 +95,42 @@ func Migrate(home string, projectPaths func(string) ([]string, error)) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// Only inspect the two levels owned by the library. Do not follow a
+// redirected skills root, source or skill into unrelated content.
+func prepareSkillsMove(root string) error {
+	info, err := os.Lstat(root)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return nil
+	}
+	sources, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	for _, source := range sources {
+		if !IsLibraryDirectory(source) {
+			continue
+		}
+		dir := filepath.Join(root, source.Name())
+		skills, err := os.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		for _, skill := range skills {
+			if !IsLibraryDirectory(skill) {
+				continue
+			}
+			if err := prepareEntryMove(filepath.Join(dir, skill.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

@@ -48,8 +48,8 @@ func DirectoryUnused(dir os.FileInfo, paths ...string) bool {
 // CanReplaceSource checks live configuration before changing an installed
 // source. The global link directory can temporarily be offline. Walk its
 // configured path and all aliases even then. Link pruning handles availability.
-func (l SkillLinks) CanReplaceSource(dir os.FileInfo) bool {
-	return pathsIndependent(dir, false, l.root, l.dir)
+func (l SkillLinks) CanReplaceSource(dir os.FileInfo, protected ...string) bool {
+	return pathsIndependent(dir, false, l.root, l.dir) && DirectoryUnused(dir, protected...)
 }
 
 func pathsIndependent(dir os.FileInfo, requireOnline bool, paths ...string) bool {
@@ -92,6 +92,12 @@ func pathsIndependent(dir os.FileInfo, requireOnline bool, paths ...string) bool
 		}
 	}
 	return true
+}
+
+// IsLibraryDirectory selects real, non-hidden source and skill folders.
+// Hidden work directories and aliases must never become installed content.
+func IsLibraryDirectory(entry os.DirEntry) bool {
+	return entry.IsDir() && !strings.HasPrefix(entry.Name(), ".")
 }
 
 // SkillDirectory rejects replaced source and skill directories. The library
@@ -211,7 +217,10 @@ func absoluteInternalTarget(dir, target string) (string, error) {
 		if target == root {
 			return ".", true
 		}
-		return strings.CutPrefix(target, root+"/")
+		rel, ok := strings.CutPrefix(target, root+"/")
+		// Repeated separators must never turn an internal path back into
+		// an absolute target when it is made portable for a directory move.
+		return strings.TrimLeft(rel, "/"), ok
 	}
 	if rel, ok := under(dir); ok {
 		return rel, nil

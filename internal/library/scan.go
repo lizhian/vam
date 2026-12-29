@@ -71,14 +71,10 @@ func (l *Library) checkReplacement(source installedSource) error {
 	if err := l.links.CheckCurrentSource(source.Name, source.Skills); err != nil {
 		return err
 	}
-	if !l.links.CanReplaceSource(current) || !storage.DirectoryUnused(current, l.config.Tmp, l.config.DBPath) {
+	if !l.links.CanReplaceSource(current, l.config.Tmp, l.config.DBPath) {
 		return fmt.Errorf("来源包含配置依赖的路径，保留原内容：%s", final)
 	}
 	return nil
-}
-
-func sourceDirectory(entry os.DirEntry) bool {
-	return entry.IsDir() && !strings.HasPrefix(entry.Name(), ".")
 }
 
 func (l *Library) installed(name string) (installedSource, error) {
@@ -92,7 +88,7 @@ func (l *Library) installed(name string) (installedSource, error) {
 		return installedSource{}, err
 	}
 	for _, entry := range entries {
-		if entry.Name() != name || !sourceDirectory(entry) {
+		if entry.Name() != name || !storage.IsLibraryDirectory(entry) {
 			continue
 		}
 		source := l.readSource(name)
@@ -141,7 +137,7 @@ func (l *Library) walkSources(blocked map[string]error, visit func(installedSour
 	var failures []error
 	for _, entry := range entries {
 		name := entry.Name()
-		if !sourceDirectory(entry) {
+		if !storage.IsLibraryDirectory(entry) {
 			if !entry.IsDir() {
 				continue
 			}
@@ -193,7 +189,7 @@ func scanSkills(dir string, checkEntry func(string) error) ([]domain.Skill, erro
 	skills := make([]domain.Skill, 0, len(entries))
 	var failures []error
 	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+		if !storage.IsLibraryDirectory(entry) {
 			continue
 		}
 		err := checkEntry(filepath.Join(dir, entry.Name()))

@@ -149,7 +149,7 @@ func (l *Library) sourceForMarker(address string) (string, error) {
 	// only to report its failure against the right source.
 	var candidates, verified []string
 	for _, entry := range entries {
-		if !sourceDirectory(entry) || !domain.MatchesSourceName(entry.Name(), address) {
+		if !storage.IsLibraryDirectory(entry) || !domain.MatchesSourceName(entry.Name(), address) {
 			continue
 		}
 		candidates = append(candidates, entry.Name())
@@ -350,14 +350,14 @@ func (l *Library) prepareSources() error {
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				log.Printf("library: 清理 %s 失败，保留原内容: %v", path, err)
 			}
-		case !strings.HasPrefix(name, "."):
+		case storage.IsLibraryDirectory(entry):
 			// Unreadable sources prevent indexing, but their readable skills
 			// remain available. Only migrate a fully verified name and tree.
 			skills, err := scanSkills(path, storage.CheckSkillDocument)
 			if err != nil {
 				continue
 			}
-			if err := l.links.MigrateSource(name, skills); err != nil {
+			if err := l.links.MigrateSource(name, skills, l.config.Tmp, l.config.DBPath); err != nil {
 				return fmt.Errorf("迁移来源 %s 失败，保留冲突内容：%w", name, err)
 			}
 		}

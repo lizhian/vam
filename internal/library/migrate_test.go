@@ -380,7 +380,13 @@ func TestPartialLegacySourceCannotChangeActivationBeforeMigration(t *testing.T) 
 func TestAbsoluteSkillEntrySurvivesLegacyDirectoryRename(t *testing.T) {
 	cfg := legacyConfig(t, "___")
 	dir := filepath.Join(cfg.Root, "a___b", "tdd")
-	makeAbsoluteEntry(t, dir)
+	entry := filepath.Join(dir, "SKILL.md")
+	if err := os.Rename(entry, filepath.Join(dir, "notes.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir+filepath.FromSlash("//notes.md"), entry); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		l, err := New(cfg)
 		if err != nil {
@@ -480,6 +486,39 @@ func TestMisplacedMigrationRecordPreventsUpdates(t *testing.T) {
 			}
 			if got, err := os.ReadFile(file); err != nil || string(got) != data {
 				t.Errorf("changed inconsistent evidence: %q %v", got, err)
+			}
+		})
+	}
+}
+
+func TestLegacyRenameCannotMoveConfiguredDirectories(t *testing.T) {
+	for _, kind := range []string{"enabled", "temporary", "index"} {
+		t.Run(kind, func(t *testing.T) {
+			cfg := legacyConfig(t, "___")
+			source := filepath.Join(cfg.Root, "a___b")
+			switch kind {
+			case "enabled":
+				inside := filepath.Join(source, ".links")
+				if err := os.Rename(cfg.EnabledDir, inside); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(inside, cfg.EnabledDir); err != nil {
+					t.Fatal(err)
+				}
+			case "temporary":
+				cfg.Tmp = filepath.Join(source, ".temp")
+			case "index":
+				cfg.DBPath = filepath.Join(source, "data.db")
+			}
+			if l, err := New(cfg); err == nil {
+				l.Close()
+				t.Error("renamed a source containing configuration")
+			}
+			if got, err := os.ReadFile(filepath.Join(cfg.EnabledDir, "vam___a___b___tdd", "SKILL.md")); err != nil || string(got) != "original" {
+				t.Fatalf("lost active legacy link: %q %v", got, err)
+			}
+			if _, err := os.Lstat(filepath.Join(cfg.EnabledDir, "vam@a@b@tdd")); !os.IsNotExist(err) {
+				t.Error("created new link before preflight", err)
 			}
 		})
 	}

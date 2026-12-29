@@ -389,3 +389,31 @@ func TestMigrationCannotUseAProjectSnapshotRejectedByTheManager(t *testing.T) {
 		})
 	}
 }
+
+func TestDataRootMigrationKeepsInternalEntryAndSiblingTraversal(t *testing.T) {
+	home := t.TempDir()
+	paths := storage.Paths(home)
+	dir := filepath.Join(paths.LegacySkills, "a@b", "review")
+	writeFile(t, filepath.Join(dir, "notes.md"), "original")
+	makeSymlink(t, dir+filepath.FromSlash("//notes.md"), filepath.Join(dir, "SKILL.md"))
+	if err := os.MkdirAll(filepath.Join(paths.Legacy, "other"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	raw := paths.Legacy + filepath.FromSlash("/other/../skills/a@b/review")
+	link := filepath.Join(paths.Enabled, "vam@a@b@review")
+	makeSymlink(t, raw, link)
+	if !storage.GlobalLinks(paths.LegacySkills, paths.Enabled).Enabled("a@b", "review") {
+		t.Fatal("invalid original link")
+	}
+	for range 2 {
+		if err := storage.Migrate(home, projects.PathsForMigration); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(filepath.Join(link, "SKILL.md")); err != nil || string(b) != "original" {
+			t.Fatalf("lost skill entry: %q %v", b, err)
+		}
+		if !storage.GlobalLinks(paths.Skills, paths.Enabled).Enabled("a@b", "review") {
+			t.Fatal("skill disabled by move")
+		}
+	}
+}
