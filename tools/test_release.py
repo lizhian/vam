@@ -78,6 +78,24 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(manifest.read_bytes(), before.replace(b"1.0.0", b"2.3.4"))
             self.assertEqual(version.read_bytes(), b"2.3.4\n")
 
+    def test_prepare_changes_only_the_parsed_version(self):
+        version = self.root / "internal/version/version.txt"
+        version.parent.mkdir(parents=True)
+        version.write_text("1.4.0\n")
+        manifest = self.root / "viva.toml"
+        for header, value in [("[ app ]", '"1.4.0"'), ("[app]", "'1.4.0'")]:
+            with self.subTest(header=header):
+                original = (
+                    f"{header}\nversion = {value}\n"
+                    '[mac.info]\nHelpText = """\n[app]\nversion = "4" # example\n"""\n'
+                )
+                manifest.write_text(original)
+                self.command("prepare", "v2.3.4")
+                expected = original.replace("1.4.0", "2.3.4")
+                self.assertEqual(manifest.read_text(), expected)
+                self.assertEqual(tomllib.loads(expected)["app"]["version"], "2.3.4")
+                self.assertEqual(version.read_text(), "2.3.4\n")
+
     def test_bad_manifest_does_not_change_either_file(self):
         version = self.root / "internal/version/version.txt"
         version.parent.mkdir(parents=True)

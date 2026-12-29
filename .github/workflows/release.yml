@@ -43,6 +43,10 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - uses: actions/setup-python@v6
+        if: runner.os == 'macOS'
+        with:
+          python-version: '3.12'
       - name: Prepare tag version
         run: python3 tools/release.py prepare "$RELEASE_TAG"
       - name: Install pinned Viva packager

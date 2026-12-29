@@ -8,7 +8,7 @@
 
 发布说明优先读取 `docs/releases/<版本>.md`，不存在时使用 GitHub 自动生成的说明。目前不配置签名、公证、更新源或包管理器发布。
 
-构建机、输出格式和上传文件由 `tools/release.py` 统一生成，见 [ADR 0017](adr/0017-release-contracts.md)。本地使用 Python 3.11 以上版本运行契约测试和完整校验。可以先查看标签对应的构建计划，这两条命令不会修改版本。
+构建机、输出格式和上传文件由 `tools/release.py` 统一生成，见 [ADR 0017](adr/0017-release-contracts.md)。本地使用 Python 3.11 或更新版本。准备版本时通过标准库 tomllib 核对只有 app.version 发生变化，多行文本和其他分区保持原样。可以先查看标签对应的构建计划，这两条命令不会修改版本。
 
 ```sh
 python3 -B -m unittest discover -s tools

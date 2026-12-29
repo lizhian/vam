@@ -23,30 +23,35 @@ def version_of(tag):
     return tag[1:]
 
 
+def manifest_with_version(text, version):
+    import tomllib
+
+    expected = tomllib.loads(text)
+    app = expected.get("app")
+    if not isinstance(app, dict) or not isinstance(app.get("version"), str):
+        raise ValueError("viva.toml requires a string app.version")
+    if app["version"] == version:
+        return text
+
+    # Preserve the original formatting. Text that looks like a version can
+    # appear in any table or even in a multiline string. Only accept the
+    # edit whose parsed result changes exactly the requested field.
+    app["version"] = version
+    for match in re.finditer(r"""(?m)^[ \t]*version[ \t]*=[ \t]*(["'])([^"'\r\n]*)\1""", text):
+        start, end = match.span(2)
+        candidate = text[:start] + version + text[end:]
+        if tomllib.loads(candidate) == expected:
+            return candidate
+    raise ValueError("cannot locate the quoted app.version in viva.toml")
+
+
 def prepare(version):
-    # Edit the one quoted value in [app]. Preserve comments, line endings
-    # and unrelated versions without reserializing the whole manifest.
     manifest = ROOT / "viva.toml"
     embedded = ROOT / "internal/version/version.txt"
     if any(not path.is_file() or path.is_symlink() for path in (manifest, embedded)):
         raise ValueError("expected regular manifest and embedded version files")
-    lines = manifest.read_bytes().splitlines(keepends=True)
-    in_app = False
-    matches = []
-    for i, line in enumerate(lines):
-        key = line.partition(b"#")[0].strip()
-        if key.startswith(b"["):
-            in_app = key == b"[app]"
-        if in_app:
-            match = re.fullmatch(rb'[ \t]*version[ \t]*=[ \t]*"([^"\r\n]*)"[ \t]*(?:#[^\r\n]*)?\r?\n?', line)
-            if match:
-                matches.append((i, match))
-    if len(matches) != 1:
-        raise ValueError("viva.toml must contain exactly one quoted [app] version")
-    i, match = matches[0]
-    start, end = match.span(1)
-    lines[i] = lines[i][:start] + version.encode() + lines[i][end:]
-    manifest.write_bytes(b"".join(lines))
+    content = manifest_with_version(manifest.read_bytes().decode(), version)
+    manifest.write_bytes(content.encode())
     embedded.write_bytes((version + "\n").encode())
 
 
