@@ -47,8 +47,7 @@ type Page struct {
 	store              *instructions.Store
 	loadErr, errorText string
 	saveFailed         bool
-	opened             bool
-	view               instructions.View
+	libraryHidden      bool
 	editor             *editorView
 	drafts             map[string]*draft
 	ids                pageIDs
@@ -84,8 +83,8 @@ func New(tree *gfx.Tree, scope gfx.Scope, opts Options) *Page {
 		add: kit.IconButtonSpec{ID: tree.ID(scope, "add"), Label: "新建片段", Icon: icons.SquarePen},
 	}
 	p.modal = p.NewModal(tree, scope, "dialog")
-	p.split.Pos = 244
-	p.pane = pages.Pane{Split: &p.split, Min: 196, Draw: p.drawPane}
+	p.split.Pos = pages.DefaultPaneWidth
+	p.pane = pages.Pane{Split: &p.split, Draw: p.drawPane}
 	p.editor = newEditor(p, scope)
 	p.tagQuery.Bind(&p.tagEditor)
 	p.BindFields(&p.search, &p.name, &p.tagQuery, &p.editor.findField)
@@ -95,30 +94,45 @@ func New(tree *gfx.Tree, scope gfx.Scope, opts Options) *Page {
 }
 func (p *Page) Name() string { return "AGENTS.md" }
 func (p *Page) Pane() *pages.Pane {
-	if p.view.Hidden {
+	if p.libraryHidden {
 		return nil
 	}
 	return &p.pane
 }
-func (p *Page) ensure() {
-	if p.opened {
-		return
+
+// Load once on first navigation, before the shell asks for the pane.
+// A failed read stays on the retry screen until an explicit retry.
+func (p *Page) Enter() {
+	if p.store == nil {
+		p.loadLibrary()
 	}
-	p.opened = true
+}
+
+func (p *Page) loadLibrary() {
+	p.loadErr = ""
 	var err error
 	p.store, err = instructions.Open(p.opts.Storage)
 	if err != nil {
 		p.loadErr = err.Error()
 		return
 	}
-	p.view = p.store.LoadView()
-	p.split.Pos = p.view.Width
+	view := p.store.LoadView()
+	p.libraryHidden = view.Hidden
+	// Older views may store widths below the current splitter minimum.
+	if view.Width >= 180 {
+		p.split.Pos = view.Width
+	}
 	if err = p.store.Initialize(); err != nil {
 		p.result(err)
 	}
-	p.editor.selected = p.view.Selected
-	p.editor.mode = p.view.Mode
-	p.editor.split.Pos = p.view.EditorSplit
+	p.editor.selected = view.Selected
+	for _, m := range workspaceModes {
+		if m.mode == view.Mode {
+			p.editor.mode = m.mode
+			break
+		}
+	}
+	p.editor.split.Pos = view.EditorSplit
 	if p.store.Data.Snippet(p.editor.selected) == nil {
 		if len(p.store.Data.Snippets) > 0 {
 			p.editor.selected = p.store.Data.Snippets[0].ID
@@ -306,11 +320,11 @@ func (p *Page) persistView() {
 	if p.store == nil || p.loadErr != "" {
 		return
 	}
-	p.view.Selected = p.editor.selected
-	p.view.Mode = p.editor.mode
-	p.view.Width = p.split.Pos
-	p.view.EditorSplit = p.editor.split.Pos
-	if err := p.store.SaveView(p.view); err != nil {
+	view := instructions.View{
+		Selected: p.editor.selected, Mode: p.editor.mode,
+		Hidden: p.libraryHidden, Width: p.split.Pos, EditorSplit: p.editor.split.Pos,
+	}
+	if err := p.store.SaveView(view); err != nil {
 		p.result(err)
 	}
 }
@@ -320,20 +334,17 @@ func (p *Page) selectSnippet(id string) {
 	}
 	p.tagsOpen = false
 	p.editor.selected = id
-	p.view.Selected = id
 	p.editor.bind()
 	p.persistView()
 }
 func (p *Page) Header(f ui.C, theme gfx.Theme) {}
 func (p *Page) Content(f ui.C, theme gfx.Theme) {
-	p.ensure()
 	if p.loadErr != "" {
 		ui.Column(f).Pad(24).Gap(12).Children(func() {
 			ui.Text(f, "读取指令库失败").Bold()
 			ui.Paragraph(f, p.loadErr, 4).Color(theme.Danger)
 			if ui.Button(f, "重新读取").Clicked() {
-				p.opened = false
-				p.loadErr = ""
+				f.After(p.loadLibrary)
 			}
 		})
 		return
@@ -377,7 +388,6 @@ func (p *Page) Overlay(c *gfx.Canvas, theme gfx.Theme) {
 	}
 }
 func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
-	p.ensure()
 	if p.loadErr != "" {
 		return
 	}

@@ -27,10 +27,7 @@ const (
 	// of it: the pane's own drag strip is exactly that tall.
 	searchInset = 12
 	// paneWidth is the column's first width; the splitter fits it afterwards.
-	paneWidth = 220
-	// paneMin is the narrowest the column may get: wide enough for the search box
-	// and for a source's name beside the tree's chevron.
-	paneMin        = 196
+	paneWidth      = 220
 	noticeDuration = 3 * time.Second
 )
 
@@ -160,7 +157,7 @@ func New(tree *gfx.Tree, scope gfx.Scope, store domain.Store, invalidator *app.I
 	p.preview = p.NewReader(tree.Sub(scope, tree.Name("preview-links")))
 	p.modal = p.NewModal(tree, scope, "install")
 	p.removeModal = p.NewModal(tree, scope, "remove")
-	p.pane = pages.Pane{Split: &p.split, Min: paneMin, Draw: p.drawPane}
+	p.pane = pages.Pane{Split: &p.split, Draw: p.drawPane}
 	p.collapsed = make(map[string]bool)
 	p.reloadSources()
 	p.load()

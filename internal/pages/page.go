@@ -55,13 +55,18 @@ type CloseGuard interface {
 	BeforeClose(resume func()) bool
 }
 
+// Every list pane leaves enough space for a search field and row controls.
+// Skills intentionally opens narrower than the editor and project lists.
+const (
+	MinPaneWidth     = 196
+	DefaultPaneWidth = 244
+)
+
 // Pane is a page's own column beside the content. The page owns the width, the
 // shell owns the splitter that changes it.
 type Pane struct {
 	Split *ui.SplitterState
-	// Min is the narrowest the column may get.
-	Min  float32
-	Draw func(f ui.C, theme gfx.Theme, width float32)
+	Draw  func(f ui.C, theme gfx.Theme, width float32)
 }
 
 // Base answers for the parts a page does not have, so a page declares only what

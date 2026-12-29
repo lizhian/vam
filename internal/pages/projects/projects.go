@@ -18,8 +18,6 @@ import (
 )
 
 const (
-	paneWidth      = 244
-	paneMin        = 196
 	paneInset      = 12
 	defaultPreview = 240
 )
@@ -142,8 +140,8 @@ func New(tree *gfx.Tree, scope gfx.Scope, home string, m *model.Manager, loadErr
 	} else {
 		p.results = m.Sync()
 	}
-	p.split.Pos = paneWidth
-	p.pane = pages.Pane{Split: &p.split, Min: paneMin, Draw: p.drawPane}
+	p.split.Pos = pages.DefaultPaneWidth
+	p.pane = pages.Pane{Split: &p.split, Draw: p.drawPane}
 	return p
 }
 

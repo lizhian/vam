@@ -24,7 +24,7 @@ func testPageTheme(t testing.TB, theme gfx.Theme) (*Page, app.Config) {
 	var tree gfx.Tree
 	invalidator := &app.Invalidator{}
 	p := New(&tree, tree.Feature("instructions"), Options{Invalidator: invalidator, Storage: instructions.Config{Root: filepath.Join(root, "library"), Target: filepath.Join(root, "agents", "AGENTS.md")}})
-	p.ensure()
+	p.Enter()
 	if p.loadErr != "" {
 		t.Fatal(p.loadErr)
 	}
@@ -653,5 +653,51 @@ func TestWorkspaceModesKeepStableSelectionAndStoredNames(t *testing.T) {
 		if count != 3 || len(seen) != 3 {
 			t.Fatalf("unstable mode controls: %d hits, %v", count, seen)
 		}
+	}
+}
+
+func TestEditorViewRestoredBeforeFirstLayout(t *testing.T) {
+	for _, tc := range []struct {
+		input        string
+		hidden       bool
+		mode         string
+		width, split float32
+	}{
+		{`{"hidden":true,"mode":"split","width":264,"editor_split":320,"selected":"lost"}`, true, "split", 264, 320},
+		{`{"mode":"preview","width":182}`, false, "preview", 182, 0},
+		{`{"mode":"unknown","width":120}`, false, "source", 244, 0},
+		{`{"mode":"split","width":`, false, "source", 244, 0},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			root := t.TempDir()
+			cfg := instructions.Config{Root: filepath.Join(root, "library"), Target: filepath.Join(root, "AGENTS.md")}
+			if err := os.Mkdir(cfg.Root, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(cfg.Root, "view.json"), []byte(tc.input), 0600); err != nil {
+				t.Fatal(err)
+			}
+			tree := new(gfx.Tree)
+			p := New(tree, tree.Feature("page"), Options{Storage: cfg})
+			if _, err := os.Stat(filepath.Join(cfg.Root, "library.json")); !os.IsNotExist(err) {
+				t.Fatal("constructed page claimed the output")
+			}
+			p.Enter()
+			if p.store == nil {
+				t.Fatal("editor was not opened on enter")
+			}
+			if (p.Pane() == nil) != tc.hidden || p.split.Pos != tc.width || p.editor.mode != tc.mode || p.editor.split.Pos != tc.split || p.editor.selected != "" {
+				t.Fatalf("restored hidden=%v width=%v mode=%q split=%v selection=%q", p.Pane() == nil, p.split.Pos, p.editor.mode, p.editor.split.Pos, p.editor.selected)
+			}
+			p.toggleLibrary()
+			p.Enter()
+			if (p.Pane() == nil) == tc.hidden {
+				t.Error("editor reset its active view on re-entry")
+			}
+			saved := p.store.LoadView()
+			if saved.Hidden == tc.hidden || saved.Width != tc.width || saved.EditorSplit != tc.split || saved.Mode != tc.mode {
+				t.Errorf("persisted %+v", saved)
+			}
+		})
 	}
 }

@@ -249,13 +249,13 @@ func (s *Shell) declare(f ui.C, theme gfx.Theme) {
 			s.content(f, theme)
 			return
 		}
-		ui.Splitter(f, &s.split).Mins(s.natural, pane.Min)
+		ui.Splitter(f, &s.split).Mins(s.natural, pages.MinPaneWidth)
 		// FillWidth for the same reason as the content column below: the row's
 		// preferred width is the sum of its children's, and the page's column
 		// would otherwise claim the room the navigation needs.
 		ui.Row(f).FillWidth().Grow(1).Children(func() {
 			pane.Draw(f, theme, pane.Split.Pos)
-			ui.Splitter(f, pane.Split).Mins(pane.Min, contentMinBeside)
+			ui.Splitter(f, pane.Split).Mins(pages.MinPaneWidth, contentMinBeside)
 			s.content(f, theme)
 		})
 	})

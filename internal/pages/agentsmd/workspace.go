@@ -188,7 +188,11 @@ func (v *editorView) declareTags(f ui.C, theme gfx.Theme, tags []string) {
 	})
 }
 
-func (p *Page) toggleLibrary() { p.view.Hidden = !p.view.Hidden; p.persistView(); p.invalidate() }
+func (p *Page) toggleLibrary() {
+	p.libraryHidden = !p.libraryHidden
+	p.persistView()
+	p.invalidate()
+}
 
 // drawModes delegates joined corners, dividers and selected fills to Viva.
 func (v *editorView) drawModes(d *ui.DrawContext) {

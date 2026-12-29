@@ -20,6 +20,7 @@ import (
 	"github.com/lizhian/vam/internal/instructions"
 	"github.com/lizhian/vam/internal/kit"
 	"github.com/lizhian/vam/internal/library"
+	"github.com/lizhian/vam/internal/pages"
 	"github.com/lizhian/vam/internal/projects"
 	"github.com/lizhian/vam/internal/settings"
 	"github.com/lizhian/vam/internal/storage"
@@ -449,7 +450,7 @@ func TestEmptyLibrarySaysSo(t *testing.T) {
 func TestPaneButtonsSitAboveTheSearchBox(t *testing.T) {
 	window, driver := newWindow(t)
 	pane := window.page().Pane()
-	pane.Split.Pos = pane.Min
+	pane.Split.Pos = pages.MinPaneWidth
 	if err := driver.Resize(1100, 720); err != nil {
 		t.Fatal(err)
 	}

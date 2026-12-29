@@ -283,19 +283,15 @@ func (s *Store) Resolve(observed Observation, keep bool) (saved bool, err error)
 	return saved, err
 }
 
+// LoadView reads optional editor preferences. The editor supplies defaults
+// for absent, unreadable and out-of-range settings.
 func (s *Store) LoadView() View {
-	v := View{Mode: "source", Width: 244}
 	b, err := os.ReadFile(filepath.Join(s.Config.Root, "view.json"))
-	if err == nil {
-		var saved View
-		if json.Unmarshal(b, &saved) == nil {
-			v = saved
-		}
+	var view View
+	if err != nil || json.Unmarshal(b, &view) != nil {
+		return View{}
 	}
-	if v.Width < 180 {
-		v.Width = 244
-	}
-	return v
+	return view
 }
 
 func (s *Store) SaveView(v View) error {
