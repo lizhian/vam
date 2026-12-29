@@ -518,3 +518,22 @@ func TestMigrationMustNotEnableAnOldTraversalViaTheFutureRoot(t *testing.T) {
 		})
 	}
 }
+
+func TestDataRootMoveDoesNotReviveAnInvalidDocument(t *testing.T) {
+	home := t.TempDir()
+	paths := storage.Paths(home)
+	old := filepath.Join(paths.LegacySkills, "a@b", "review")
+	writeFile(t, filepath.Join(old, "actual.md"), "original")
+	makeSymlink(t, filepath.Join(paths.Skills, "a@b", "review", "actual.md"), filepath.Join(old, "SKILL.md"))
+	link := filepath.Join(paths.Enabled, "vam@a@b@review")
+	makeSymlink(t, old, link)
+	if err := storage.Migrate(home, projects.PathsForMigration); err == nil {
+		t.Fatal("invalid document became active during migration")
+	}
+	if target, err := os.Readlink(link); err != nil || target != old {
+		t.Errorf("rewrote inactive link: %q %v", target, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(old, "actual.md")); err != nil || string(data) != "original" {
+		t.Errorf("lost original: %q %v", data, err)
+	}
+}

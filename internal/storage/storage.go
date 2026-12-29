@@ -102,7 +102,7 @@ func Migrate(home string, projectPaths func(string) ([]string, error)) error {
 
 // Only inspect the two levels owned by the library. Do not follow a
 // redirected skills root, source or skill into unrelated content.
-func prepareSkillsMove(root string) ([]string, error) {
+func prepareSkillsMove(root string) ([]movingEntry, error) {
 	info, err := os.Lstat(root)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -117,15 +117,13 @@ func prepareSkillsMove(root string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var files []string
+	var files []movingEntry
 	prepare := func(rel, file string) error {
 		valid, err := prepareEntryMove(filepath.Join(root, rel), file)
 		if err != nil {
 			return err
 		}
-		if valid {
-			files = append(files, filepath.Join(filepath.Base(root), rel, file))
-		}
+		files = append(files, movingEntry{path: filepath.Join(filepath.Base(root), rel, file), valid: valid})
 		return nil
 	}
 	for _, source := range sources {

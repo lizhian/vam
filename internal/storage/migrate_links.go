@@ -281,12 +281,12 @@ func prepareEntryMove(dir, file string) (bool, error) {
 
 func (l SkillLinks) renameSource(old, name string, skills []domain.Skill) error {
 	from, to := filepath.Join(l.root, old), filepath.Join(l.root, name)
-	files := make([]string, 0, len(skills))
+	files := make([]movingEntry, 0, len(skills))
 	for _, skill := range skills {
 		if _, err := prepareEntryMove(filepath.Join(from, skill.Name), domain.SkillFile); err != nil {
 			return err
 		}
-		files = append(files, filepath.Join(skill.Name, domain.SkillFile))
+		files = append(files, movingEntry{path: filepath.Join(skill.Name, domain.SkillFile), valid: true})
 	}
 	if err := recordRename(l.root, old, name); err != nil {
 		return err
@@ -294,17 +294,27 @@ func (l SkillLinks) renameSource(old, name string, skills []domain.Skill) error 
 	return renameSkillTree(from, to, files)
 }
 
+type movingEntry struct {
+	path  string
+	valid bool
+}
+
 // Check the final location before changing any old activation link. An
 // intermediate document link may still depend on the previous absolute path.
-func renameSkillTree(from, to string, files []string) error {
+func renameSkillTree(from, to string, files []movingEntry) error {
 	if err := os.Rename(from, to); err != nil {
 		return err
 	}
 	for _, file := range files {
-		dir, name := filepath.Split(file)
-		if _, err := libraryFile(filepath.Join(to, dir), name); err != nil {
-			return errors.Join(err, os.Rename(to, from))
+		dir, name := filepath.Split(file.path)
+		_, err := libraryFile(filepath.Join(to, dir), name)
+		if (err == nil) == file.valid {
+			continue
 		}
+		if err == nil {
+			err = fmt.Errorf("迁移会使原本不可用的文件生效：%s", file.path)
+		}
+		return errors.Join(err, os.Rename(to, from))
 	}
 	return nil
 }
