@@ -10,9 +10,17 @@ import (
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/markdown"
+	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/text/find"
 	"github.com/vivaui/viva/ui"
 )
+
+// Draft text persists across selections, but native event handlers belong
+// only to the current binding. Revisiting a draft creates a new binding.
+type editorBinding struct {
+	*draft
+	titleInput, bodyInput app.TextInput
+}
 
 type editorView struct {
 	p                     *Page
@@ -25,7 +33,7 @@ type editorView struct {
 	selected, mode        string
 	ids                   map[string]gfx.ID
 	titleField, findField ui.Field
-	input                 app.TextInput
+	binding               *editorBinding
 	code                  components.CodeEditor
 	doc                   markdown.Document
 	rendered              components.MarkdownView
@@ -80,11 +88,14 @@ func (v *editorView) bind() {
 	v.ready = false
 	v.selection = ui.TextRange{}
 	v.images.clear()
+	v.binding = nil
 	if d := v.p.buffer(v.selected); d != nil {
+		v.binding = &editorBinding{draft: d}
+		v.binding.titleInput = v.newTextInput(d.title)
+		v.binding.bodyInput = v.newTextInput(d.body)
 		v.titleField.Bind(d.title)
 	}
 }
-func (v *editorView) activate() bool { return v.p.buffer(v.selected) != nil }
 
 func (v *editorView) paint(c *gfx.Canvas, theme gfx.Theme) {
 	v.source = gfx.Rect{}
@@ -92,7 +103,7 @@ func (v *editorView) paint(c *gfx.Canvas, theme gfx.Theme) {
 	if !v.slotted {
 		return
 	}
-	d := v.p.buffer(v.selected)
+	d := v.binding
 	if d == nil {
 		return
 	}
@@ -240,7 +251,7 @@ func (v *editorView) scroll(e gfx.ScrollEvent) gfx.EventResult {
 }
 func (v *editorView) pointer(e gfx.PointerEvent) gfx.EventResult {
 	if e.Kind == gfx.PointerDown && (e.Target == v.ids["body"] || e.Target == v.ids["title"]) {
-		if !v.activate() {
+		if v.binding == nil {
 			return gfx.EventResult{Handled: true}
 		}
 	}
@@ -290,43 +301,30 @@ func (v *editorView) pointer(e gfx.PointerEvent) gfx.EventResult {
 	}
 	return gfx.EventResult{}
 }
-func (v *editorView) textInput(ctx app.TextInputContext) *app.TextInput {
-	if ctx.ID != v.ids["body"] && ctx.ID != v.ids["title"] {
-		return nil
-	}
-	d := v.p.buffer(v.selected)
-	if d == nil || v.p.store.Data.Snippet(v.selected) == nil {
-		return nil
-	}
-	editor := d.body
-	if ctx.ID == v.ids["title"] {
-		editor = d.title
-	}
-	state := app.TextStateOf(editor)
-	v.input = app.TextInput{State: state, NavigationKeys: ctx.NavigationKeys, HideNativeOverlays: ctx.ID == v.ids["body"]}
-	id := v.selected
-	v.input.OnEvent = func(event app.TextEvent) (app.TextState, error) {
-		if v.selected != id || v.p.store.Data.Snippet(id) == nil || v.p.buffer(id) != d {
-			return app.TextState{}, nil
-		}
-		if !v.activate() {
+func (v *editorView) newTextInput(editor *text.Editor) app.TextInput {
+	bound := v.binding
+	body := editor == bound.body
+	return app.TextInput{
+		HideNativeOverlays: body,
+		OnEvent: func(event app.TextEvent) (app.TextState, error) {
+			if v.binding != bound || v.p.store.Data.Snippet(v.selected) == nil {
+				return app.TextState{}, nil
+			}
+			event.Apply(editor)
+			if body {
+				v.code.Reveal(editor.ByteOffset(editor.Caret()))
+			}
+			v.p.invalidate()
 			return app.TextStateOf(editor), nil
-		}
-		event.Apply(editor)
-		if editor == d.body {
-			v.code.Reveal(d.body.ByteOffset(d.body.Caret()))
-		}
-		v.p.invalidate()
-		return app.TextStateOf(editor), nil
+		},
 	}
-	return &v.input
 }
 
 func (v *editorView) stepFind(forward bool) {
-	if !v.activate() {
+	if v.binding == nil {
 		return
 	}
-	d := v.p.buffer(v.selected)
+	d := v.binding
 	v.find.Update(d.body.String())
 	v.find.Step(d.body, forward)
 	v.code.Reveal(d.body.ByteOffset(d.body.Caret()))
@@ -355,10 +353,10 @@ func (v *editorView) key(e gfx.KeyEvent) gfx.EventResult {
 		v.findOpen = false
 		return gfx.EventResult{Handled: true, Repaint: true, Focus: v.ids["body"]}
 	}
-	if e.Target != v.ids["body"] || !v.activate() {
+	if e.Target != v.ids["body"] || v.binding == nil {
 		return gfx.EventResult{}
 	}
-	d := v.p.buffer(v.selected)
+	d := v.binding
 	if _, composing := d.body.Composition(); composing {
 		return gfx.EventResult{}
 	}
@@ -380,10 +378,10 @@ func (v *editorView) key(e gfx.KeyEvent) gfx.EventResult {
 var formatLabels = []string{"H1", "B", "I", "`", "{ }", "•", "1.", "☑", "❞", "↗", "表格", "—"}
 
 func (v *editorView) format(index int) {
-	if !v.activate() {
+	if v.binding == nil {
 		return
 	}
-	d := v.p.buffer(v.selected)
+	d := v.binding
 	if _, composing := d.body.Composition(); composing {
 		return
 	}

@@ -60,7 +60,7 @@ func (p *Page) Wake() {
 	if v.images.results == nil {
 		return
 	}
-	d := p.buffer(v.selected)
+	d := v.binding
 	if d == nil || d.body.String() != v.cachedSource {
 		v.images.clear()
 		v.ready = false

@@ -80,7 +80,7 @@ func New(tree *gfx.Tree, scope gfx.Scope, opts Options) *Page {
 	p.pane = pages.Pane{Split: &p.split, Min: 196, Draw: p.drawPane}
 	p.editor = newEditor(p, scope)
 	p.tagQuery.Bind(&p.tagEditor)
-	p.BindFields(&p.search, &p.name, &p.tagQuery, &p.editor.titleField, &p.editor.findField)
+	p.BindFields(&p.search, &p.name, &p.tagQuery, &p.editor.findField)
 	p.acceptDrop = p.canDrop
 	p.dropOn = p.drop
 	return p

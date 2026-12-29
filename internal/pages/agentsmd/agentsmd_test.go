@@ -62,7 +62,7 @@ func testPageTheme(t testing.TB, theme gfx.Theme) (*Page, app.Config) {
 	}
 	return p, config
 }
-func click(t *testing.T, d *app.Driver, label string) {
+func click(t testing.TB, d *app.Driver, label string) {
 	t.Helper()
 	for _, h := range d.Snapshot().Hits {
 		if h.Label == label {
@@ -137,7 +137,7 @@ func TestEditorCompositionNotSavedUntilCommit(t *testing.T) {
 	p, _ := testPage(t)
 	v := p.editor
 	d := p.buffer(v.selected)
-	input := v.textInput(app.TextInputContext{ID: v.ids["body"]})
+	input := p.TextInput(app.TextInputContext{ID: v.ids["body"]})
 	input.OnEvent(app.TextEvent{Kind: app.TextSetMarked, Text: "输入", MarkedSelection: app.TextRange{Start: 2, End: 2}})
 	if p.flush() {
 		t.Fatal("saved composing text")
@@ -526,5 +526,70 @@ func TestResolutionCommitsOnlyOnceWhenOutputIsReadOnly(t *testing.T) {
 	}
 	if b, err := os.ReadFile(target); err != nil || string(b) != reopened.Data.Merge() {
 		t.Fatalf("output never caught up: %s, %v", b, err)
+	}
+}
+
+func TestDraftInputEventsCannotReachAnotherBinding(t *testing.T) {
+	p, _ := testPage(t)
+	v := p.editor
+	first := v.selected
+	other := p.store.Data.Add("other", "second")
+	d := p.buffer(first)
+	want := d.body.String()
+	old := p.TextInput(app.TextInputContext{ID: v.ids["body"]}).OnEvent
+	p.selectSnippet(other)
+	late := app.TextEvent{Kind: app.TextInsert, Text: "late"}
+	old(late)
+	if d.body.String() != want || p.buffer(other).body.String() != "second" {
+		t.Error("stale input edited a different selection")
+	}
+	p.selectSnippet(first)
+	p.TextInput(app.TextInputContext{ID: v.ids["body"]})
+	old(late)
+	if d.body.String() != want {
+		t.Error("an obsolete binding was revived by revisiting its snippet")
+	}
+}
+
+func BenchmarkFocusedEditorPaint(b *testing.B) {
+	for _, label := range []string{"片段名称", "Markdown 源码"} {
+		b.Run(label, func(b *testing.B) {
+			_, config := testPage(b)
+			d, err := app.NewDriver(config, new(gfx.Canvas))
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer d.Close()
+			click(b, d, label)
+			config.Invalidator.Invalidate()
+			if err := d.Pump(); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				config.Invalidator.Invalidate()
+				if err := d.Pump(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestDraftProvidersReuseTheBindingWithoutMixingOverlays(t *testing.T) {
+	p, _ := testPage(t)
+	body := app.TextInputContext{ID: p.editor.ids["body"]}
+	title := app.TextInputContext{ID: p.editor.ids["title"]}
+	b, n := p.TextInput(body), p.TextInput(title)
+	if !b.HideNativeOverlays || n.HideNativeOverlays || n.State.Value == b.State.Value {
+		t.Fatal("the two editors shared their presentation")
+	}
+	if got := testing.AllocsPerRun(100, func() {
+		if p.TextInput(body) != b || p.TextInput(title) != n {
+			t.Fatal("replaced an active binding")
+		}
+	}); got != 0 {
+		t.Errorf("provider allocs per pair = %.1f", got)
 	}
 }

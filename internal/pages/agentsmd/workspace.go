@@ -31,9 +31,8 @@ func (v *editorView) declare(f ui.C, theme gfx.Theme) {
 		ui.Paragraph(f, message, 3).FontSize(13).Color(theme.MutedForeground)
 		return
 	}
-	d := v.p.buffer(v.selected)
+	d := v.binding
 	v.updateDocument(d.body.String(), false)
-	v.titleField.Bind(d.title)
 	if v.updatedAt != n.Updated || v.updatedLabel == "" {
 		v.updatedAt = n.Updated
 		v.updatedLabel = "更新于 " + n.Updated.Local().Format("2006-01-02 15:04")
