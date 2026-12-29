@@ -16,6 +16,9 @@ func (l *Library) Remove(name string) error {
 	}
 	l.catalogMu.Lock()
 	defer l.catalogMu.Unlock()
+	if err := l.checkReplacement(selected); err != nil {
+		return err
+	}
 	for _, skill := range selected.Skills {
 		if err := l.links.RemoveIfOwned(name, skill.Name); err != nil {
 			return err

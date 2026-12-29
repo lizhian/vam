@@ -912,3 +912,46 @@ func TestRecoveryAllowsIndependentRelativeEnabledDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveSourceMutationCannotDiscardConfiguredData(t *testing.T) {
+	for _, operation := range []string{"update", "batch", "remove"} {
+		t.Run(operation, func(t *testing.T) {
+			l := newLibrary(t, twoSkills())
+			if err := l.Install(t.Context(), "a/b", nil); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(l.config.Root, "a@b", ".links")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(dir, l.config.EnabledDir); err != nil {
+				t.Fatal(err)
+			}
+			mine := filepath.Join(dir, "user")
+			if err := os.WriteFile(mine, []byte("keep"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := l.SetEnabled("a@b", "tdd", true); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			switch operation {
+			case "update":
+				err = l.UpdateSource(t.Context(), "a@b", nil).Err
+			case "batch":
+				err = batchResults(t, l.UpdateAll(t.Context(), nil))[0].Err
+			case "remove":
+				err = l.Remove("a@b")
+			}
+			if err == nil {
+				t.Error("allowed discarding configured user data")
+			}
+			if got, err := os.ReadFile(mine); err != nil || string(got) != "keep" {
+				t.Fatalf("lost user file: %q %v", got, err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "vam@a@b@tdd")); err != nil {
+				t.Fatal("changed active link", err)
+			}
+		})
+	}
+}

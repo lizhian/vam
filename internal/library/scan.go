@@ -49,6 +49,31 @@ func (l *Library) forReplacement(name string) (installedSource, error) {
 	return l.installed(name)
 }
 
+// Recheck at commit time, after any download and before even removing
+// a link. Configured paths can be redirected into the tree at runtime.
+func (l *Library) checkReplacement(source installedSource) error {
+	final := filepath.Join(l.config.Root, source.Name)
+	current, err := os.Lstat(final)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(source.dir, current) {
+		return fmt.Errorf("操作期间来源目录已更换，保留原内容：%s", final)
+	}
+	// A metadata edit does not change directory identity.
+	address, err := storage.ReadSourceAddress(final)
+	if err != nil {
+		return err
+	}
+	if address != source.Repo {
+		return fmt.Errorf("操作期间来源地址已更换，保留原内容：%s", final)
+	}
+	if !l.links.CanReplaceSource(current) || !storage.DirectoryUnused(current, l.config.Tmp, l.config.DBPath) {
+		return fmt.Errorf("来源包含配置依赖的路径，保留原内容：%s", final)
+	}
+	return nil
+}
+
 func (l *Library) installed(name string) (installedSource, error) {
 	if !domain.ValidSourceName(name) || strings.HasPrefix(name, ".") {
 		return installedSource{}, domain.ErrNoSkills

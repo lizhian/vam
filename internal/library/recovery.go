@@ -29,20 +29,8 @@ const (
 func (l *Library) replace(stage string, source installedSource) error {
 	name := source.Name
 	final := filepath.Join(l.config.Root, name)
-	current, err := os.Lstat(final)
-	if err != nil {
+	if err := l.checkReplacement(source); err != nil {
 		return err
-	}
-	if !os.SameFile(source.dir, current) {
-		return fmt.Errorf("更新期间来源目录已更换，保留原内容：%s", final)
-	}
-	// A metadata edit does not change directory identity.
-	address, err := storage.ReadSourceAddress(final)
-	if err != nil {
-		return err
-	}
-	if address != source.Repo {
-		return fmt.Errorf("更新期间来源地址已更换，保留原内容：%s", final)
 	}
 	work, err := os.MkdirTemp(l.config.Root, swapPrefix)
 	if err != nil {

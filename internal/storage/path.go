@@ -42,6 +42,17 @@ func parentSteps(path string) []string {
 // on dir. Examine the ancestors of both the original paths and each link
 // target: a final EvalSymlinks can hide a required intermediate directory.
 func DirectoryUnused(dir os.FileInfo, paths ...string) bool {
+	return pathsIndependent(dir, true, paths...)
+}
+
+// CanReplaceSource checks live configuration before changing an installed
+// source. The global link directory can temporarily be offline. Walk its
+// configured path and all aliases even then. Link pruning handles availability.
+func (l SkillLinks) CanReplaceSource(dir os.FileInfo) bool {
+	return pathsIndependent(dir, false, l.root, l.dir)
+}
+
+func pathsIndependent(dir os.FileInfo, requireOnline bool, paths ...string) bool {
 	seen := make(map[string]bool)
 	for i := 0; i < len(paths); i++ {
 		if paths[i] == "" {
@@ -63,8 +74,10 @@ func DirectoryUnused(dir os.FileInfo, paths ...string) bool {
 			if info.Mode()&os.ModeSymlink == 0 {
 				continue
 			}
-			if _, err := os.Stat(path); err != nil {
-				return false
+			if requireOnline {
+				if _, err := os.Stat(path); err != nil {
+					return false
+				}
 			}
 			target, err := rawLinkTarget(path)
 			if err != nil {
