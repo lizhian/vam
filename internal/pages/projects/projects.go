@@ -4,6 +4,7 @@ package projects
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -299,6 +300,10 @@ func (p *Page) reloadView() {
 	if err != nil {
 		p.viewErr = err.Error()
 		return
+	}
+	// Live link state may have changed since a successful startup sync.
+	if p.syncErr == "" && slices.ContainsFunc(v.Skills, func(skill model.Skill) bool { return skill.Pending() }) {
+		p.syncErr = "项目技能链接未生效"
 	}
 	var enabled int
 	p.groups, enabled = p.buildSourceGroups(v.Skills)

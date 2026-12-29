@@ -1160,6 +1160,36 @@ func TestProjectToggleDoesNotRewriteUnrelatedProjects(t *testing.T) {
 	if hasHitLabel(session, "重试项目更新") {
 		t.Fatal("retry did not clear the repaired skill conflict")
 	}
+
+	// An externally removed link is discovered on entry without a failed
+	// sync result. It must still have a targeted retry.
+	if err := session.ClickLabel("Skills"); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{first, other} {
+		if err := os.Remove(filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := session.ClickLabel("Projects"); err != nil {
+		t.Fatal(err)
+	}
+	if !hasTextLabel(session, "追加未生效") || !hasHitLabel(session, "重试项目更新") {
+		t.Fatal("a pending link discovered on entry needs a project retry")
+	}
+	if err := session.ClickLabel("重试项目更新"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(first, link)); err != nil {
+		t.Fatalf("retry did not repair the selected project: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(other, link)); !os.IsNotExist(err) {
+		t.Fatal("retry touched another project")
+	}
+	if hasHitLabel(session, "重试项目更新") || hasTextLabel(session, "追加未生效") {
+		t.Fatal("retry left stale state")
+	}
+
 }
 
 func TestCancelPendingSkillAdditionPreservesConflictAndDoesNotAutoEnable(t *testing.T) {
