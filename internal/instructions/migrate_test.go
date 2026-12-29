@@ -2,6 +2,8 @@ package instructions
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -79,5 +81,67 @@ func TestMalformedLegacyHierarchyDoesNotOverwriteFiles(t *testing.T) {
 	saved, _ := os.ReadFile(s.Config.path())
 	if string(saved) != string(data) || output(t, s) != "untouched" {
 		t.Fatal("modified files after failed migration")
+	}
+}
+
+func TestMigrationOrdersLegacySiblingsWithoutIntegerOverflow(t *testing.T) {
+	s := fixture(t)
+	old := fmt.Sprintf(`{"version":1,"folders":[{"id":"late","order":%d},{"id":"first","order":%d},{"id":"tied","order":%d}],"snippets":[{"id":"b","folder":"first","order":%d},{"id":"a","folder":"first","order":%d},{"id":"c","folder":"tied"},{"id":"d","folder":"late"},{"id":"e"}]}`, math.MaxInt, math.MinInt, math.MinInt, math.MaxInt, math.MinInt)
+	if err := storage.WriteFileAtomic(s.Config.path(), []byte(old)); err != nil {
+		t.Fatal(err)
+	}
+	data, err := s.Config.ReadSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids string
+	for _, n := range data.Ordered() {
+		ids += n.ID
+	}
+	if ids != "abcde" {
+		t.Fatalf("legacy traversal = %q", ids)
+	}
+}
+
+func TestOrphanAndConflictingLegacyEntriesRejected(t *testing.T) {
+	for _, data := range []string{
+		`{"version":1,"folders":[{"id":"lost","parent":"missing"}]}`,
+		`{"version":1,"folders":[{"id":"same"}],"snippets":[{"id":"same"}]}`,
+		`{"version":1,"snippets":[{"id":"lost","folder":"missing"}]}`,
+		`{"version":1,"folders":[{"id":"f"},{"id":"f"}]}`,
+		`{"version":1,"folders":[{"id":"self","parent":"self"}]}`,
+	} {
+		s := fixture(t)
+		if err := storage.WriteFileAtomic(s.Config.path(), []byte(data)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Config.ReadSnapshot(); err == nil {
+			t.Errorf("accepted %s", data)
+		}
+	}
+}
+
+func BenchmarkMigrateLegacyFolders(b *testing.B) {
+	var folders, snippets []map[string]string
+	parent := ""
+	for i := range 400 {
+		id := fmt.Sprint("d-", i)
+		folders = append(folders, map[string]string{"id": id, "parent": parent})
+		snippets = append(snippets, map[string]string{"id": fmt.Sprint("n-", i), "folder": id})
+		parent = id
+	}
+	data, err := json.Marshal(map[string]any{"version": 1, "folders": folders, "snippets": snippets})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		var s Snapshot
+		if err := json.Unmarshal(data, &s); err != nil {
+			b.Fatal(err)
+		}
+		if err := migrateV1(data, &s); err != nil || s.Snippets[0].Order != 399 {
+			b.Fatal(err)
+		}
 	}
 }

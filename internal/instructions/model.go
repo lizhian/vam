@@ -67,6 +67,8 @@ func (s *Snapshot) Enable(id string, value bool) {
 	}
 }
 
+func compareSnippetOrder(a, b *Snippet) int { return cmp.Compare(a.Order, b.Order) }
+
 // Ordered returns a stable view in manual order without moving the stored
 // records. The pointers belong to this snapshot and are valid until Add.
 func (s *Snapshot) Ordered() []*Snippet {
@@ -74,7 +76,7 @@ func (s *Snapshot) Ordered() []*Snippet {
 	for i := range s.Snippets {
 		list[i] = &s.Snippets[i]
 	}
-	slices.SortStableFunc(list, func(a, b *Snippet) int { return cmp.Compare(a.Order, b.Order) })
+	slices.SortStableFunc(list, compareSnippetOrder)
 	return list
 }
 
