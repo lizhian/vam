@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/lizhian/vam/internal/domain"
 )
@@ -96,6 +97,27 @@ func (l SkillLinks) Enabled(source, skill string) bool {
 	return CheckSkillDocument(link) == nil
 }
 
+// Link prefixes and former separators can make a generated name longer
+// than any legal entry. Check its parent before treating it as absent: the
+// same error may instead mean that the whole path exceeds the platform limit.
+func statGeneratedName(path string) (os.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if !errors.Is(err, syscall.ENAMETOOLONG) {
+		return info, err
+	}
+	entries, readErr := os.ReadDir(filepath.Dir(path))
+	if readErr != nil {
+		return nil, readErr
+	}
+	name := filepath.Base(path)
+	for _, entry := range entries {
+		if entry.Name() == name {
+			return nil, err
+		}
+	}
+	return nil, os.ErrNotExist
+}
+
 // Set reports conflicts even when disabling. Repeating a successful change is safe.
 func (l SkillLinks) Set(source, skill string, on bool) error {
 	if err := l.checkDir(on); err != nil {
@@ -106,7 +128,7 @@ func (l SkillLinks) Set(source, skill string, on bool) error {
 	}
 	link := l.path(source, skill)
 	target := filepath.Join(l.root, source, skill)
-	_, err := os.Lstat(link)
+	_, err := statGeneratedName(link)
 	if errors.Is(err, os.ErrNotExist) {
 		if !on {
 			return nil
@@ -147,7 +169,7 @@ func (l SkillLinks) RemoveIfOwned(source, skill string) error {
 		return err
 	}
 	link := l.path(source, skill)
-	info, err := os.Lstat(link)
+	info, err := statGeneratedName(link)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}

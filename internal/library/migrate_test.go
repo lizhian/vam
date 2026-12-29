@@ -3,6 +3,7 @@ package library
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -189,6 +190,44 @@ func TestCoexistingSourceCannotClaimAnotherDirectorysLegacyLink(t *testing.T) {
 				if _, err := os.Lstat(filepath.Join(cfg.EnabledDir, "vam@a@b@tdd")); !os.IsNotExist(err) {
 					t.Error("enabled the unrelated source")
 				}
+			}
+		})
+	}
+}
+
+func TestGeneratedLinkNamesLongerThanTheFilesystemLimit(t *testing.T) {
+	for _, kind := range []string{"long-source", "long-skill"} {
+		t.Run(kind, func(t *testing.T) {
+			repo, skill := "a/b", "tdd"
+			if kind == "long-source" {
+				repo = "a/" + strings.Repeat("b", 253)
+			} else {
+				skill = strings.Repeat("x", 250)
+			}
+			l := newLibrary(t, fakeInstaller{skills: []fakeSkill{{Name: skill, Files: map[string]string{"SKILL.md": "real"}}}})
+			if err := l.Install(t.Context(), repo, nil); err != nil {
+				t.Fatal(err)
+			}
+			name := strings.ReplaceAll(repo, "/", "@")
+			if err := os.MkdirAll(l.config.EnabledDir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := l.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := New(l.config)
+			if err != nil {
+				t.Fatal("a longer, absent legacy name blocked startup", err)
+			}
+			defer reopened.Close()
+			if err := reopened.SetExpired(name, skill, true); err != nil {
+				t.Error("could not expire an unlinked skill", err)
+			}
+			if err := reopened.Remove(name); err != nil {
+				t.Fatal("could not remove an unlinked source", err)
+			}
+			if got := reopened.Catalog(); got.Err != nil || len(got.Sources) != 0 {
+				t.Fatalf("leftover: %+v", got)
 			}
 		})
 	}

@@ -134,7 +134,7 @@ func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
 			// A surviving directory owns its own evidence. Only an absent
 			// former name can be a leftover from an interrupted rename.
 			if legacyName != old {
-				if _, err := os.Lstat(filepath.Join(l.root, legacyName)); err == nil {
+				if _, err := statGeneratedName(filepath.Join(l.root, legacyName)); err == nil {
 					continue
 				} else if !errors.Is(err, os.ErrNotExist) {
 					return err
