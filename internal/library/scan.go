@@ -115,6 +115,15 @@ func (l *Library) readSource(name string) installedSource {
 	source.InstalledAt = info.ModTime()
 	address, addressErr := storage.ReadSourceAddress(path)
 	skills, scanErr := scanSkills(path, storage.CheckSkillDocument)
+	if scanErr != nil {
+		// A partially scanned legacy directory can still have live old
+		// links. Its identity is unsafe for both selection and expiration.
+		resolved, err := l.links.ResolveSourceName(name, skills)
+		if err != nil || resolved != name {
+			source.readErr = errors.Join(scanErr, err, fmt.Errorf("来源 %s 尚未完成名称迁移", name))
+			return source
+		}
+	}
 	source.Repo, source.Skills = address, skills
 	source.readErr = errors.Join(addressErr, scanErr)
 	return source

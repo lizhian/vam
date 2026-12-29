@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/lizhian/vam/internal/domain"
@@ -237,6 +238,23 @@ func (l SkillLinks) preserveCurrentName(source string) error {
 	return nil
 }
 
+// If metadata cannot be written, another live current link can still
+// preserve the identity. Never remove the last proof on that fallback.
+func (l SkillLinks) hasOtherEnabled(source, skill string) bool {
+	entries, err := os.ReadDir(l.dir)
+	if err != nil {
+		return false
+	}
+	prefix := linkName(source, "", "@")
+	for _, entry := range entries {
+		name, ok := strings.CutPrefix(entry.Name(), prefix)
+		if ok && name != skill && domain.ValidSkillName(name) && l.Enabled(source, name) {
+			return true
+		}
+	}
+	return false
+}
+
 // Set reports conflicts even when disabling. Repeating a successful change is safe.
 func (l SkillLinks) Set(source, skill string, on bool) error {
 	if err := l.checkDir(on); err != nil {
@@ -258,7 +276,7 @@ func (l SkillLinks) Set(source, skill string, on bool) error {
 			return nil
 		}
 		if !l.project {
-			if err := l.preserveCurrentName(source); err != nil {
+			if err := l.preserveCurrentName(source); err != nil && !l.hasOtherEnabled(source, skill) {
 				return err
 			}
 		}

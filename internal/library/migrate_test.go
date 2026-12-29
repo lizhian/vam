@@ -328,3 +328,87 @@ func TestPreparedLegacyRenameCanResumeWithoutOverwritingEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestPartialLegacySourceCannotChangeActivationBeforeMigration(t *testing.T) {
+	cfg := legacyConfig(t, "_@_")
+	bad := filepath.Join(cfg.Root, "a_@_b", "bad@name")
+	if err := os.Mkdir(bad, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bad, "SKILL.md"), []byte("broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetExpired("a_@_b", "tdd", true); err == nil {
+		t.Error("marked a still-enabled legacy skill expired")
+	}
+	if err := l.SetEnabled("a_@_b", "tdd", true); err == nil {
+		t.Error("created a conflicting current link")
+	}
+	if _, err := os.Stat(filepath.Join(cfg.EnabledDir, "vam_@_a_@_b_@_tdd")); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(bad); err != nil {
+		t.Fatal(err)
+	}
+	l, err = New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	got := l.Catalog()
+	if got.Err != nil || len(got.Sources) != 1 || got.Sources[0].Repo != "a/b" || !got.Sources[0].Skills[0].Enabled {
+		t.Fatalf("migration: %+v", got)
+	}
+}
+
+func TestAbsoluteSkillEntrySurvivesLegacyDirectoryRename(t *testing.T) {
+	cfg := legacyConfig(t, "___")
+	dir := filepath.Join(cfg.Root, "a___b", "tdd")
+	makeAbsoluteEntry(t, dir)
+	for range 2 {
+		l, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := l.Catalog()
+		if err := l.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if got.Err != nil || len(got.Sources) != 1 || got.Sources[0].Repo != "a/b" || len(got.Sources[0].Skills) != 1 || !got.Sources[0].Skills[0].Enabled {
+			t.Fatalf("lost absolute document: %+v", got)
+		}
+		if b, err := os.ReadFile(filepath.Join(cfg.EnabledDir, "vam@a@b@tdd", "SKILL.md")); err != nil || string(b) != "original" {
+			t.Fatalf("document: %q %v", b, err)
+		}
+	}
+}
+
+func TestLegacyRenameRestoresTreeIfAnIntermediateDocumentLinkWouldBreak(t *testing.T) {
+	cfg := legacyConfig(t, "___")
+	dir := filepath.Join(cfg.Root, "a___b", "tdd")
+	makeAbsoluteEntry(t, dir)
+	entry := filepath.Join(dir, "SKILL.md")
+	if err := os.Rename(entry, filepath.Join(dir, "via")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("via", entry); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := New(cfg); err == nil {
+		l.Close()
+		t.Fatal("accepted a broken post-rename chain")
+	}
+	if got, err := os.ReadFile(filepath.Join(cfg.EnabledDir, "vam___a___b___tdd", "SKILL.md")); err != nil || string(got) != "original" {
+		t.Fatalf("lost old document: %q %v", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(cfg.EnabledDir, "vam@a@b@tdd")); !os.IsNotExist(err) {
+		t.Fatal("did not roll back current link", err)
+	}
+}

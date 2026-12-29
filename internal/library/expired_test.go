@@ -139,3 +139,31 @@ func TestSourceIdentityCannotBeChangedByFilesystemAliases(t *testing.T) {
 		t.Error("lost original", err)
 	}
 }
+
+func TestAddressConflictAllowsRevokingOneOfSeveralCurrentLinks(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	if err := l.Install(t.Context(), "a_/_b", nil); err != nil {
+		t.Fatal(err)
+	}
+	const name = "a_@_b"
+	if err := l.SetEnabled(name, "", true); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(l.config.Root, name, ".source.json")
+	const conflict = `{"address":"a/b"}`
+	if err := os.WriteFile(path, []byte(conflict), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetExpired(name, "tdd", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(l.config.EnabledDir, "vam@a_@_b@tdd")); !os.IsNotExist(err) {
+		t.Error("expired link remains", err)
+	}
+	if err := l.SetEnabled(name, "code-review", false); err == nil {
+		t.Error("lost last current name evidence")
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != conflict {
+		t.Errorf("overwrote conflict: %q %v", b, err)
+	}
+}

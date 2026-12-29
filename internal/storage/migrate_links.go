@@ -134,7 +134,7 @@ type migratedLink struct {
 // The library supplies the verified skill names from that source.
 // Preflight the entire source, create new links, rename, then remove old links.
 func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
-	name, err := l.migratedName(old, skills)
+	name, err := l.ResolveSourceName(old, skills)
 	if err != nil {
 		return err
 	}
@@ -175,11 +175,7 @@ func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
 		link.created = true
 	}
 	if old != name {
-		if err := recordRename(l.root, old, name); err != nil {
-			rollback()
-			return err
-		}
-		if err := os.Rename(filepath.Join(l.root, old), final); err != nil {
+		if err := l.renameSource(old, name, skills); err != nil {
 			rollback()
 			return err
 		}
@@ -203,6 +199,52 @@ func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
 		}
 		if err := link.old.removeIfOwned(); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// An absolute entry inside its own skill would stop working after the
+// rename. Preserve the same target with a relative path before moving it.
+func (l SkillLinks) renameSource(old, name string, skills []domain.Skill) error {
+	from, to := filepath.Join(l.root, old), filepath.Join(l.root, name)
+	for _, skill := range skills {
+		dir := filepath.Join(from, skill.Name)
+		entry := filepath.Join(dir, domain.SkillFile)
+		info, err := os.Lstat(entry)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		target, err := os.Readlink(entry)
+		if err != nil {
+			return err
+		}
+		if !filepath.IsAbs(target) {
+			continue
+		}
+		rel, err := absoluteInternalTarget(dir, filepath.ToSlash(target))
+		if err != nil {
+			return err
+		}
+		link := skillLink{path: entry, target: filepath.Clean(target)}
+		if err := link.replace(filepath.FromSlash(rel)); err != nil {
+			return err
+		}
+	}
+	if err := recordRename(l.root, old, name); err != nil {
+		return err
+	}
+	if err := os.Rename(from, to); err != nil {
+		return err
+	}
+	// Check the final location before retiring any old links. A more
+	// complex chain can still depend on an absolute intermediate target.
+	for _, skill := range skills {
+		if err := CheckSkillDocument(filepath.Join(to, skill.Name)); err != nil {
+			return errors.Join(err, os.Rename(to, from))
 		}
 	}
 	return nil
@@ -265,7 +307,9 @@ func legacySource(name string) (separator, repo string) {
 	return "", ""
 }
 
-func (l SkillLinks) migratedName(old string, skills []domain.Skill) (string, error) {
+// ResolveSourceName decides the on-disk spelling without changing it.
+// Partial scans cannot authorize edits under a name still awaiting migration.
+func (l SkillLinks) ResolveSourceName(old string, skills []domain.Skill) (string, error) {
 	if sep, repo := legacySource(old); sep != "" {
 		// a_@_b can also mean a_/_b today, and a___b can be a local
 		// name. Exact links are stronger evidence than the spelling.
