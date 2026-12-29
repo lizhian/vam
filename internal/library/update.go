@@ -18,13 +18,13 @@ func (l *Library) UpdateAll(ctx context.Context, progress func(domain.UpdateProg
 
 	var sources []installedSource
 	err := l.walkSources("", func(source installedSource) {
-		if source.Repo != "" {
+		if source.Repo != "" || source.readErr != nil {
 			sources = append(sources, source)
 		}
 	})
 	results := make([]domain.UpdateResult, 0, len(sources))
 	if err != nil {
-		results = append(results, domain.UpdateResult{Source: l.config.Root, Err: err})
+		results = append(results, domain.UpdateResult{Err: err})
 	}
 	for i, source := range sources {
 		if ctx.Err() != nil {
@@ -51,6 +51,9 @@ func (l *Library) UpdateSource(ctx context.Context, name string, progress func(d
 }
 
 func (l *Library) update(ctx context.Context, source installedSource, done, total int, progress func(domain.UpdateProgress)) domain.UpdateResult {
+	if source.readErr != nil {
+		return domain.UpdateResult{Source: source.Label(), Err: source.readErr}
+	}
 	report := func(stage domain.Progress) {
 		if progress != nil {
 			progress(domain.UpdateProgress{Source: source.Repo, Done: done, Total: total, Stage: stage})

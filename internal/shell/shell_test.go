@@ -1612,3 +1612,48 @@ func TestWindowFixtureIgnoresDefaultStores(t *testing.T) {
 		t.Fatalf("test window claimed the default instruction target: %v", err)
 	}
 }
+
+func TestPartialScanKeepsHealthySkillsAndUpdateResult(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "skills")
+	writeProjectSeed(t, root, "a@b/healthy/SKILL.md", "# healthy")
+	writeProjectSeed(t, root, "c@d/healthy/SKILL.md", "# healthy")
+	broken := filepath.Join(root, "a@b", "bad")
+	if err := os.MkdirAll(broken, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("SKILL.md", filepath.Join(broken, "SKILL.md")); err != nil {
+		t.Fatal(err)
+	}
+	lib, err := library.New(library.Config{Root: root, EnabledDir: filepath.Join(dir, "global"), Tmp: filepath.Join(dir, "tmp"), DBPath: filepath.Join(dir, "db"), Installer: stubInstaller{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	_, driver := newWindowWith(t, lib)
+	clickLabel(t, driver, "更新")
+	settle(t, driver, func() bool {
+		for _, hit := range driver.Snapshot().Hits {
+			if hit.Label == "启用技能 c/d/tdd" {
+				return true
+			}
+		}
+		return false
+	})
+	var text strings.Builder
+	for _, label := range driver.Snapshot().Labels {
+		text.WriteString(label.Value)
+	}
+	if !strings.Contains(text.String(), "1 个来源已更新，1 个失败") || !strings.Contains(text.String(), "a/b") {
+		t.Errorf("missing operation result: %s", text.String())
+	}
+	const toggle = "启用技能 a/b/healthy"
+	clickLabel(t, driver, toggle)
+	if !hitByLabel(t, driver, toggle).Checked {
+		t.Fatal("healthy skill not enabled")
+	}
+	clickLabel(t, driver, toggle)
+	if hitByLabel(t, driver, toggle).Checked {
+		t.Fatal("healthy skill not disabled")
+	}
+}

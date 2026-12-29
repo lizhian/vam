@@ -155,7 +155,7 @@ func TestUnreadableSourceCannotBeReplacedOrHideOtherSources(t *testing.T) {
 	}
 	l.rebuild()
 	catalog := l.Catalog()
-	if catalog.Err == nil || len(catalog.Sources) == 0 || catalog.Sources[len(catalog.Sources)-1].Name != "c@d" {
+	if catalog.Err == nil || len(catalog.Sources) != 2 || catalog.Sources[1].Name != "c@d" || len(catalog.Sources[0].Skills) != 1 || catalog.Sources[0].Skills[0].Name != "code-review" {
 		t.Errorf("partial listing must report the error and keep readable sources: %+v", catalog)
 	}
 	if err := l.UpdateSource(t.Context(), "a@b", nil).Err; err == nil {
@@ -165,7 +165,7 @@ func TestUnreadableSourceCannotBeReplacedOrHideOtherSources(t *testing.T) {
 		t.Fatalf("unrelated source blocked: %v", err)
 	}
 	results := l.UpdateAll(t.Context(), nil)
-	if len(results) != 2 || results[0].Err == nil || results[1].Source != "c/d" || results[1].Err != nil {
+	if len(results) != 2 || results[0].Source != "a/b" || results[0].Err == nil || results[1].Source != "c/d" || results[1].Err != nil {
 		t.Fatalf("batch must report the scan failure and update the readable source: %+v", results)
 	}
 	if err := l.Remove("a@b"); err == nil {

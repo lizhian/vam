@@ -14,14 +14,25 @@ import (
 // source in a batch may be replaced while an earlier one is downloading.
 type installedSource struct {
 	domain.Source
-	dir os.FileInfo
+	dir     os.FileInfo
+	readErr error
 }
 
 func (l *Library) scan() domain.Catalog {
 	var catalog domain.Catalog
-	catalog.Err = l.walkSources("", func(s installedSource) {
-		catalog.Sources = append(catalog.Sources, s.Source)
+	var failures []error
+	err := l.walkSources("", func(s installedSource) {
+		if s.readErr != nil {
+			failures = append(failures, s.readErr)
+		}
+		if len(s.Skills) != 0 {
+			catalog.Sources = append(catalog.Sources, s.Source)
+		}
 	})
+	if err != nil {
+		failures = append(failures, err)
+	}
+	catalog.Err = errors.Join(failures...)
 	return catalog
 }
 
@@ -33,13 +44,16 @@ func (l *Library) installed(name string) (installedSource, error) {
 		return source, domain.ErrNoSkills
 	}
 	err := l.walkSources(name, func(s installedSource) { source = s })
-	if err == nil && source.Name == "" {
-		err = domain.ErrNoSkills
+	if err != nil {
+		return source, err
 	}
-	return source, err
+	if source.Name == "" {
+		return source, domain.ErrNoSkills
+	}
+	return source, source.readErr
 }
 
-// walkSources visits complete sources, optionally limiting work to one
+// walkSources visits sources with their own read errors, limiting work to one
 // directory. ReadDir sorts both levels. An error is not evidence of removal.
 func (l *Library) walkSources(only string, visit func(installedSource)) error {
 	entries, err := os.ReadDir(l.config.Root)
@@ -56,24 +70,22 @@ func (l *Library) walkSources(only string, visit func(installedSource)) error {
 		if !entry.IsDir() || strings.HasPrefix(name, ".") || (only != "" && name != only) {
 			continue
 		}
-		skills, err := scanSkills(filepath.Join(l.config.Root, name))
-		if err != nil {
-			failures = append(failures, err)
-			continue
-		}
-		if len(skills) == 0 {
-			continue
-		}
+		source := installedSource{Source: domain.Source{Name: name, Repo: l.sourceAddress(name)}}
 		info, err := entry.Info()
-		if err != nil {
-			failures = append(failures, err)
+		if err != nil || !info.IsDir() {
+			if err == nil {
+				err = fmt.Errorf("来源目录已更换：%s", name)
+			}
+			source.readErr = err
+			visit(source)
 			continue
 		}
-		source := domain.Source{
-			Name: name, Repo: l.sourceAddress(name),
-			InstalledAt: info.ModTime(), Skills: skills,
+		source.dir = info
+		source.InstalledAt = info.ModTime()
+		source.Skills, source.readErr = scanSkills(filepath.Join(l.config.Root, name))
+		if len(source.Skills) > 0 || source.readErr != nil {
+			visit(source)
 		}
-		visit(installedSource{Source: source, dir: info})
 	}
 	return errors.Join(failures...)
 }
@@ -84,6 +96,7 @@ func scanSkills(dir string) ([]domain.Skill, error) {
 		return nil, err
 	}
 	skills := make([]domain.Skill, 0, len(entries))
+	var failures []error
 	for _, entry := range entries {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
@@ -93,15 +106,16 @@ func scanSkills(dir string) ([]domain.Skill, error) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			failures = append(failures, err)
+			continue
 		}
 		skills = append(skills, domain.Skill{Name: entry.Name()})
 	}
-	return skills, nil
+	return skills, errors.Join(failures...)
 }
 
 // Preflight complete sources before changing names. Unreadable directories
-// are also excluded from indexing and reported by the catalog.
+// prevent indexing but their readable skills remain available.
 func (l *Library) migrateNames() error {
 	entries, err := os.ReadDir(l.config.Root)
 	if err != nil {

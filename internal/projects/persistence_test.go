@@ -115,3 +115,67 @@ func TestFailedProjectSelectionCannotLeakIntoLaterSync(t *testing.T) {
 		})
 	}
 }
+
+func TestPartialCatalogRevokesKnownExpirationButPreservesUnknownChoice(t *testing.T) {
+	root := t.TempDir()
+	cfg := projects.Config{Root: filepath.Join(root, "projects"), Skills: filepath.Join(root, "skills")}
+	conf := library.Config{Root: cfg.Skills, Tmp: filepath.Join(root, "tmp"), DBPath: filepath.Join(root, "db"), Installer: skillinstall.Npx{}}
+	project := filepath.Join(root, "repo")
+	put(t, filepath.Join(project, "marker"), "mine")
+	for _, name := range []string{"unknown", "expire", "stay"} {
+		put(t, filepath.Join(cfg.Skills, "source", name, "SKILL.md"), "body")
+	}
+	l, err := library.New(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := projects.Open(cfg, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"unknown", "expire", "stay"} {
+		if err := m.SetSkill(project, "source", name, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	broken := filepath.Join(cfg.Skills, "source", "unknown", "SKILL.md")
+	if err := os.Remove(broken); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("SKILL.md", broken); err != nil {
+		t.Fatal(err)
+	}
+	l, err = library.New(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	m, err = projects.Open(cfg, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetExpired("source", "expire", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Sync()[project]; err == nil {
+		t.Error("unresolved selection should be reported")
+	}
+	if got := m.Summary(project).Skills; got != 2 {
+		t.Errorf("selected=%d, want exactly unknown and stay", got)
+	}
+	for _, name := range []string{"unknown", "expire", "stay"} {
+		_, err := os.Lstat(filepath.Join(project, ".agents", "skills", "vam@source@"+name))
+		if (name == "expire" && !os.IsNotExist(err)) || (name != "expire" && err != nil) {
+			t.Errorf("unexpected link state for %s: %v", name, err)
+		}
+	}
+	if err := m.SetSkill(project, "source", "stay", false); err != nil {
+		t.Errorf("cannot turn off a known item: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(project, ".agents", "skills", "vam@source@stay")); !os.IsNotExist(err) {
+		t.Errorf("known skill remained on: %v", err)
+	}
+}

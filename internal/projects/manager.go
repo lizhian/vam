@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/lizhian/vam/internal/domain"
@@ -132,6 +133,28 @@ func (m *Manager) View(path string) (View, error) {
 	return v, nil
 }
 
+// A missing entry is evidence of removal only in a complete catalog. Sample
+// data in a fallback catalog cannot authorize filesystem changes at all.
+type skillIndex struct {
+	byRef map[SkillRef]domain.Skill
+	err   error
+}
+
+func (m *Manager) skillIndex() skillIndex {
+	catalog := m.catalog()
+	index := skillIndex{err: catalog.Err}
+	if errors.Is(catalog.Err, domain.ErrLibraryUnavailable) {
+		return index
+	}
+	index.byRef = make(map[SkillRef]domain.Skill)
+	for _, source := range catalog.Sources {
+		for _, skill := range source.Skills {
+			index.byRef[SkillRef{source.Name, skill.Name}] = skill
+		}
+	}
+	return index
+}
+
 func (m *Manager) SetSkill(path, source, name string, on bool) error {
 	path = filepath.Clean(path)
 	if err := existing(path); err != nil {
@@ -141,30 +164,21 @@ func (m *Manager) SetSkill(path, source, name string, on bool) error {
 	if !validRef(ref) {
 		return errors.New("无效技能")
 	}
-	catalog := m.catalog()
-	if catalog.Err != nil {
-		return catalog.Err
-	}
-	found := false
-	for _, s := range catalog.Sources {
-		for _, skill := range s.Skills {
-			if s.Name == source && skill.Name == name {
-				found = true
-				if skill.Expired {
-					return domain.ErrExpired
-				}
-				if skill.Enabled {
-					return errors.New("全局继承项不能在项目中修改")
-				}
-			}
-		}
-	}
-	if !found {
+	index := m.skillIndex()
+	skill, found := index.byRef[ref]
+	switch {
+	case !found && index.err != nil:
+		return index.err
+	case !found:
 		return domain.ErrNoSkills
+	case skill.Expired:
+		return domain.ErrExpired
+	case skill.Enabled:
+		return errors.New("全局继承项不能在项目中修改")
 	}
 	s := m.editSelection(path)
 	if on {
-		if err := m.library.CanEnable(ref.Source, ref.Name); err != nil {
+		if err := m.library.CanEnable(source, name); err != nil {
 			return err
 		}
 		// Persist ownership before creating a link, so cleanup can retry.
@@ -174,56 +188,49 @@ func (m *Manager) SetSkill(path, source, name string, on bool) error {
 	if err := m.saveSelection(path, s); err != nil {
 		return err
 	}
-	return m.syncProject(path, catalog)
+	return m.syncSkills(path, index)
 }
 
-// Sync reconciles configured projects independently; unavailable roots are never created.
+// Sync uses a single snapshot for the batch. Skill and instruction failures
+// are independent, and unavailable project roots are never created.
 func (m *Manager) Sync() map[string]error {
 	results := map[string]error{}
 	if len(m.data.Projects) == 0 {
 		return results
 	}
-	catalog := m.catalog()
-	for path := range m.data.Projects {
-		results[path] = m.syncProject(path, catalog)
+	index := m.skillIndex()
+	for path, s := range m.data.Projects {
+		var skillErr, instructionErr error
+		if index.byRef != nil {
+			skillErr = m.syncSkills(path, index)
+		}
+		if index.err != nil && len(s.Skills)+len(s.Managed) > 0 {
+			skillErr = errors.Join(index.err, skillErr)
+		}
+		if s.Instructions {
+			instructionErr = existing(path)
+			if instructionErr == nil {
+				instructionErr = m.syncInstructions(path)
+			}
+		}
+		results[path] = errors.Join(skillErr, instructionErr)
 	}
 	return results
 }
 
-func (m *Manager) syncProject(path string, catalog domain.Catalog) error {
-	s := m.data.Projects[path]
-	var skillErr, instructionErr error
-	if catalog.Err == nil {
-		skillErr = m.syncSkills(path, catalog.Sources)
-	} else if len(s.Skills)+len(s.Managed) > 0 {
-		skillErr = catalog.Err
-	}
-	if s.Instructions {
-		if err := existing(path); err != nil {
-			return errors.Join(skillErr, err)
-		}
-		instructionErr = m.syncInstructions(path)
-	}
-	return errors.Join(skillErr, instructionErr)
-}
-
-func (m *Manager) syncSkills(path string, sources []domain.Source) error {
+func (m *Manager) syncSkills(path string, index skillIndex) error {
 	s := m.editSelection(path)
-	statuses := map[SkillRef]domain.Skill{}
-	for _, source := range sources {
-		for _, skill := range source.Skills {
-			statuses[SkillRef{source.Name, skill.Name}] = skill
-		}
-	}
-	// Revoke expired/removed intent even when a project is offline. Keep its
-	// managed references so cleanup can retry when the directory returns.
-	var active []SkillRef
+	// Revoke known expired or removed choices even offline. Retain ownership
+	// until cleanup succeeds. An unreadable skill keeps its prior choice.
+	selected := make(map[SkillRef]bool, len(s.Skills))
+	active := s.Skills[:0]
 	for _, ref := range s.Skills {
-		skill, found := statuses[ref]
-		if found && !skill.Expired {
+		skill, found := index.byRef[ref]
+		if skill.Expired || (!found && index.err == nil) {
+			s.Managed = choose(s.Managed, ref, true)
+		} else if !selected[ref] {
+			selected[ref] = true
 			active = append(active, ref)
-		} else {
-			s.Managed = append(s.Managed, ref)
 		}
 	}
 	s.Skills = active
@@ -233,25 +240,28 @@ func (m *Manager) syncSkills(path string, sources []domain.Source) error {
 	if err := existing(path); err != nil {
 		return err
 	}
-	var kept, managed []SkillRef
-	var failures []error
 	links := storage.ProjectLinks(m.config.Skills, path)
+	var failures []error
 	if err := links.RewriteRoot(m.config.LegacySkills); err != nil {
 		failures = append(failures, err)
 	}
-	selected := map[SkillRef]bool{}
-	all := map[SkillRef]bool{}
-	for _, ref := range s.Skills {
-		selected[ref] = true
-		all[ref] = true
-	}
-	for _, ref := range s.Managed {
-		all[ref] = true
-	}
-	for ref := range all {
-		skill, found := statuses[ref]
-		on := selected[ref] && found && !skill.Expired && !skill.Enabled
-		err := error(nil)
+	// Stable traversal prevents an unchanged map from reordering projects.json.
+	var managed []SkillRef
+	seen := make(map[SkillRef]bool, len(s.Managed))
+	for _, ref := range slices.Concat(s.Skills, s.Managed) {
+		if seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		skill, found := index.byRef[ref]
+		if selected[ref] && !found {
+			if slices.Contains(s.Managed, ref) {
+				managed = append(managed, ref)
+			}
+			continue
+		}
+		on := selected[ref] && !skill.Enabled
+		var err error
 		if on {
 			err = m.library.CanEnable(ref.Source, ref.Name)
 		}
@@ -260,20 +270,11 @@ func (m *Manager) syncSkills(path string, sources []domain.Source) error {
 		}
 		if err != nil {
 			failures = append(failures, err)
-			managed = append(managed, ref)
-			if selected[ref] && found && !skill.Expired {
-				kept = append(kept, ref)
-			}
-			continue
 		}
-		if on {
+		if on || err != nil {
 			managed = append(managed, ref)
-		}
-		if selected[ref] && found && !skill.Expired {
-			kept = append(kept, ref)
 		}
 	}
-	s.Skills = kept
 	s.Managed = managed
 	if err := m.saveSelection(path, s); err != nil {
 		failures = append(failures, err)

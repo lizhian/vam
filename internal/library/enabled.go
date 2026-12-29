@@ -30,9 +30,9 @@ func (l *Library) SetEnabled(source, skill string, enabled bool) error {
 	if skill != "" && !domain.ValidSkillName(skill) {
 		return domain.ErrNoSkills
 	}
-	item, err := l.installed(source)
-	if err != nil {
-		return err
+	item, scanErr := l.installed(source)
+	if scanErr != nil && len(item.Skills) == 0 {
+		return scanErr
 	}
 	var selected []string
 	for _, candidate := range item.Skills {
@@ -51,9 +51,15 @@ func (l *Library) SetEnabled(source, skill string, enabled bool) error {
 		selected = append(selected, candidate.Name)
 	}
 	if len(selected) == 0 && skill != "" {
+		if scanErr != nil {
+			return scanErr
+		}
 		return domain.ErrNoSkills
 	}
 	var failures []error
+	if skill == "" && scanErr != nil {
+		failures = append(failures, scanErr)
+	}
 	for _, name := range selected {
 		if err := l.links.Set(source, name, enabled); err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", name, err))

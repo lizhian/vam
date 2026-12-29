@@ -242,7 +242,8 @@ func (p *Page) libraryChanged() {
 func (p *Page) reloadSources() {
 	catalog := p.store.Catalog()
 	p.sources = catalog.Sources
-	if catalog.Err != nil && !errors.Is(catalog.Err, domain.ErrLibraryUnavailable) {
+	// An operation result already describes its own success or failure.
+	if p.notice.text == "" && catalog.Err != nil && !errors.Is(catalog.Err, domain.ErrLibraryUnavailable) {
 		p.notice = notice{text: "读取技能库失败：" + catalog.Err.Error(), failed: true}
 	}
 	enabled, total := 0, 0
@@ -1041,6 +1042,9 @@ func updateResultLabel(results []domain.UpdateResult, cancelled bool) (string, b
 	case cancelled || errors.Is(first.Err, context.Canceled):
 		return fmt.Sprintf("已取消，%d 个来源已更新", len(results)-failed), false
 	default:
+		if first.Source == "" {
+			return fmt.Sprintf("%d 个来源已更新，读取技能库失败：%s", len(results)-failed, failureMessage(first.Err)), true
+		}
 		message := fmt.Sprintf("%s — %s", first.Source, failureMessage(first.Err))
 		return fmt.Sprintf("%d 个来源已更新，%d 个失败：%s", len(results)-failed, failed, message), true
 	}

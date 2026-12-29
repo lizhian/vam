@@ -25,15 +25,15 @@ type UpdateProgress struct {
 	Stage Progress
 }
 
-// UpdateResult is what updating one source did. A source that could not be
-// updated keeps what it had.
+// UpdateResult reports one source, or a library-wide scan error when Source
+// is empty. Errors after publication identify any pending cleanup.
 type UpdateResult struct {
 	Source string
 	Err    error
 }
 
-// Catalog is a detached snapshot in display order. An incomplete or
-// in-memory catalog can be displayed, but cannot authorize project changes.
+// Catalog is a detached snapshot in display order. A scan error means that
+// missing entries are unknown. ErrLibraryUnavailable marks display-only data.
 type Catalog struct {
 	Sources []Source
 	Err     error
