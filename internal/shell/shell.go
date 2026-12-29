@@ -41,7 +41,7 @@ type Shell struct {
 	projectPage   *projectpage.Page
 	startupErr    error
 
-	idleCfg     settings.Settings
+	idleDelay   time.Duration
 	afterFunc   func(time.Duration, func()) func()
 	closeWindow func()
 	idleStop    func()
@@ -99,7 +99,7 @@ func New(store domain.Store, config projects.Config, settingsStore *settings.Sto
 	if loadErr != nil {
 		log.Printf("加载软件设置失败，使用默认配置: %v", loadErr)
 	}
-	s.idleCfg = loadedSettings
+	s.onSettingsChange(loadedSettings)
 	s.settingsPage = settingspage.New(
 		&s.tree,
 		s.tree.Sub(root, s.tree.Name("settings")),
@@ -164,7 +164,7 @@ func (s *Shell) Config() app.Config {
 		input := s.page().TextInput(ctx)
 		// Leave native editor ownership, IME handoff and paste handling with
 		// Viva. Only a changed presentation for this field is text activity.
-		if input == nil || !s.idleCfg.AutoCloseEnabled {
+		if input == nil || s.idleDelay == 0 {
 			owner, last = gfx.ID{}, app.TextState{}
 			return input
 		}
@@ -382,12 +382,15 @@ func (s *Shell) closeFrom(start int, allow func()) {
 }
 
 func (s *Shell) onSettingsChange(cfg settings.Settings) {
-	s.idleCfg = cfg.Normalize()
+	s.idleDelay = 0
+	if cfg.AutoCloseEnabled {
+		s.idleDelay = cfg.IdleDuration()
+	}
 	s.resetIdleTimer()
 }
 
 func (s *Shell) noteActivity() {
-	if s.idleCfg.AutoCloseEnabled {
+	if s.idleDelay != 0 {
 		s.resetIdleTimer()
 	}
 }
@@ -404,17 +407,17 @@ func (s *Shell) stopIdleTimer() {
 
 func (s *Shell) resetIdleTimer() {
 	s.stopIdleTimer()
-	if s.startupErr != nil || s.afterFunc == nil || !s.idleCfg.AutoCloseEnabled || s.closing {
+	if s.startupErr != nil || s.afterFunc == nil || s.idleDelay == 0 || s.closing {
 		return
 	}
 	gen := s.idleGen
-	s.idleStop = s.afterFunc(s.idleCfg.IdleDuration(), func() {
+	s.idleStop = s.afterFunc(s.idleDelay, func() {
 		s.onIdleTimeout(gen)
 	})
 }
 
 func (s *Shell) onIdleTimeout(gen uint64) {
-	if gen != s.idleGen || !s.idleCfg.AutoCloseEnabled || s.closing {
+	if gen != s.idleGen || s.idleDelay == 0 || s.closing {
 		return
 	}
 	s.idleStop = nil

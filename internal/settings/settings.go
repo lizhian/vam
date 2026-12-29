@@ -37,9 +37,8 @@ func Default() Settings {
 func (s Settings) Normalize() Settings {
 	if s.IdleCloseMinutes <= 0 {
 		s.IdleCloseMinutes = DefaultIdleCloseMinutes
-	} else if s.IdleCloseMinutes > MaxIdleCloseMinutes {
-		s.IdleCloseMinutes = MaxIdleCloseMinutes
 	}
+	s.IdleCloseMinutes = ClampMinutes(s.IdleCloseMinutes)
 	return s
 }
 
@@ -50,13 +49,7 @@ func (s Settings) IdleDuration() time.Duration {
 
 // ClampMinutes constrains an explicit user-supplied minute value to [MinIdleCloseMinutes, MaxIdleCloseMinutes].
 func ClampMinutes(minutes int) int {
-	if minutes < MinIdleCloseMinutes {
-		return MinIdleCloseMinutes
-	}
-	if minutes > MaxIdleCloseMinutes {
-		return MaxIdleCloseMinutes
-	}
-	return minutes
+	return min(MaxIdleCloseMinutes, max(MinIdleCloseMinutes, minutes))
 }
 
 // Store reads and atomically writes settings to a JSON file.
@@ -82,9 +75,12 @@ func (s *Store) Load() (Settings, error) {
 	if err != nil {
 		return Default(), fmt.Errorf("读取软件设置失败: %w", err)
 	}
-	var cfg Settings
+	var cfg *Settings
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return Default(), fmt.Errorf("解析软件设置失败: %w", err)
+	}
+	if cfg == nil {
+		return Default(), errors.New("软件设置必须为 JSON 对象")
 	}
 	return cfg.Normalize(), nil
 }

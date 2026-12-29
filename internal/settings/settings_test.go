@@ -108,3 +108,20 @@ func TestClampMinutes(t *testing.T) {
 		}
 	}
 }
+
+func TestStoreRejectsNullAndDistinguishesMissingMinutesFromExplicitEdits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	store := NewStore(path)
+	if err := os.WriteFile(path, []byte("null"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.Load(); err == nil || got != Default() {
+		t.Error("null is not a settings object", got, err)
+	}
+	for _, n := range []int{-1, 0} {
+		got := Settings{IdleCloseMinutes: n}.Normalize()
+		if got.IdleCloseMinutes != DefaultIdleCloseMinutes || ClampMinutes(n) != MinIdleCloseMinutes {
+			t.Fatal("missing or nonpositive stored values must default, explicit edits clamp", n, got)
+		}
+	}
+}

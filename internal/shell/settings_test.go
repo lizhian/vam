@@ -555,3 +555,34 @@ func TestIdleTrackingKeepsNativeEditingAndObservesTextChanges(t *testing.T) {
 		t.Error("wrong committed text", input.Editor.String())
 	}
 }
+
+func TestSettingsSaveErrorPreservesTheActiveSessionAndCanRecover(t *testing.T) {
+	window, path := isolatedWindow(t, domain.NewMemory(), t.TempDir())
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var sched fakeScheduler
+	window.SetIdleLifecycle(sched.after, func() {})
+	session, err := headless.Open(window.Config(), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	driver := session.Driver()
+	clickLabel(t, driver, "软件设置")
+	clickLabel(t, driver, "空闲自动关闭软件")
+	if active := sched.active(); active == nil || active.delay != time.Duration(settings.DefaultIdleCloseMinutes)*time.Minute {
+		t.Fatalf("failed persistence changed session behavior: %+v", active)
+	}
+	if !window.settingsPage.Settings().AutoCloseEnabled {
+		t.Fatal("lost session update")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	clearAndType(t, driver, "空闲关闭软件间隔", "23")
+	cfg, err := settings.NewStore(path).Load()
+	if err != nil || !cfg.AutoCloseEnabled || cfg.IdleCloseMinutes != 23 {
+		t.Fatal("failed to persist after recovery", cfg, err)
+	}
+}
