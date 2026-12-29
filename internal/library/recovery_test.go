@@ -239,6 +239,7 @@ func TestRecoveryPreservesUnverifiedBackups(t *testing.T) {
 		{"wrong source", "a@b", "some/other"},
 		{"empty destination", "a@b", "a/b"},
 		{"document is a directory", "a@b", "a/b"},
+		{"different spelling", "a@b", "a/b"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -247,6 +248,18 @@ func TestRecoveryPreservesUnverifiedBackups(t *testing.T) {
 			backup := filepath.Join(work, tc.source, "skill")
 			for _, path := range []string{backup, filepath.Join(cfg.Root, tc.source)} {
 				if err := os.MkdirAll(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.name == "different spelling" {
+				alias := filepath.Join(cfg.Root, "A@B")
+				if err := os.Rename(filepath.Join(cfg.Root, tc.source), alias); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(filepath.Join(alias, "new"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(alias, "new", "SKILL.md"), []byte("unrelated"), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}

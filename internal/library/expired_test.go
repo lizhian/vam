@@ -114,3 +114,28 @@ func TestVersionOneDatabaseUpgradesWithoutLosingExpirationOnRebuild(t *testing.T
 		t.Fatal("index rebuild lost expiration")
 	}
 }
+
+func TestSourceIdentityCannotBeChangedByFilesystemAliases(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	if err := l.Install(t.Context(), "a/b", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetExpired("a@b", "tdd", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetEnabled("A@B", "tdd", true); err == nil {
+		t.Error("enabled an expired skill via a case variant")
+	}
+	if err := l.SetExpired("A@B", "code-review", true); err == nil {
+		t.Error("wrote metadata under an alias")
+	}
+	if err := l.UpdateSource(t.Context(), "A@B", nil).Err; err == nil {
+		t.Error("updated a different directory name")
+	}
+	if err := l.Remove("A@B"); err == nil {
+		t.Error("removed real source through an alias")
+	}
+	if _, err := os.Stat(filepath.Join(l.config.Root, "a@b", "tdd", "SKILL.md")); err != nil {
+		t.Error("lost original", err)
+	}
+}

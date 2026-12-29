@@ -53,11 +53,23 @@ func (l *Library) installed(name string) (installedSource, error) {
 	if !domain.ValidSourceName(name) || strings.HasPrefix(name, ".") {
 		return installedSource{}, domain.ErrNoSkills
 	}
-	source := l.readSource(name)
-	if len(source.Skills) == 0 && (source.readErr == nil || errors.Is(source.readErr, os.ErrNotExist)) {
-		return installedSource{}, domain.ErrNoSkills
+	// Lookup by path alone may accept a case or Unicode alias. Expiration,
+	// recovery and link ownership all use the exact on-disk directory name.
+	entries, err := os.ReadDir(l.config.Root)
+	if err != nil {
+		return installedSource{}, err
 	}
-	return source, source.readErr
+	for _, entry := range entries {
+		if entry.Name() != name || !entry.IsDir() {
+			continue
+		}
+		source := l.readSource(name)
+		if len(source.Skills) == 0 && source.readErr == nil {
+			break
+		}
+		return source, source.readErr
+	}
+	return installedSource{}, domain.ErrNoSkills
 }
 
 // Both targeted mutations and full scans inspect the directory itself before
