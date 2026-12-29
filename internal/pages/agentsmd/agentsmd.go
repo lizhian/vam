@@ -207,13 +207,18 @@ func (p *Page) save(generate bool) bool {
 		err = p.store.Save()
 		p.saveFailed = err != nil
 	}
+	p.finishSave(!p.saveFailed, err)
+	return err == nil || errors.Is(err, instructions.ErrConflict)
+}
+
+func (p *Page) finishSave(saved bool, err error) {
 	p.rebuild()
-	if p.opts.OnChange != nil && !p.saveFailed {
+	if saved && p.opts.OnChange != nil {
 		p.opts.OnChange()
 	}
 	p.result(err)
-	return err == nil || errors.Is(err, instructions.ErrConflict)
 }
+
 func (p *Page) flush() bool {
 	if p.store == nil {
 		return p.loadErr == ""
@@ -543,12 +548,12 @@ func (p *Page) resolve(keep bool) {
 	if !p.flush() {
 		return
 	}
-	err := p.store.Resolve(p.observed, keep)
-	p.result(err)
-	p.rebuild()
-	if err == nil {
+	saved, err := p.store.Resolve(p.observed, keep)
+	p.finishSave(saved, err)
+	if saved {
 		p.modal.Open = false
-	} else if errors.Is(err, instructions.ErrConflict) {
+	}
+	if errors.Is(err, instructions.ErrConflict) {
 		p.resolveDialog()
 	}
 }

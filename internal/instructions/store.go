@@ -250,32 +250,37 @@ func (s *Store) generateSaved() error {
 	return s.Save()
 }
 
-func (s *Store) Resolve(observed Observation, keep bool) error {
+// Resolve reports a saved decision separately from a failed output. Once a
+// decision is durable, retry generation without importing the same body twice.
+func (s *Store) Resolve(observed Observation, keep bool) (saved bool, err error) {
 	if !s.Data.Initialized {
-		return errNotClaimed
+		return false, errNotClaimed
 	}
 	now, err := s.Observe()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if now.Digest != observed.Digest {
-		return s.conflict()
+		return false, s.conflict()
+	}
+	if !s.Data.Paused && now.Digest == s.Data.Baseline {
+		return s.SaveAndGenerate()
 	}
 	before := s.Data
 	if keep && !now.Missing {
 		if !utf8.Valid(now.Body) {
-			return errors.New("外部 AGENTS.md 必须为 UTF-8，未导入")
+			return false, errors.New("外部 AGENTS.md 必须为 UTF-8，未导入")
 		}
 		s.Data.Add("外部修改的指令", string(now.Body))
 	}
 	s.Data.Baseline = now.Digest
 	s.Data.Pending = ""
 	s.Data.Paused = false
-	if err = s.Save(); err != nil {
+	saved, err = s.SaveAndGenerate()
+	if !saved {
 		s.Data = before
-		return err
 	}
-	return s.generateSaved()
+	return saved, err
 }
 
 func (s *Store) LoadView() View {

@@ -62,14 +62,14 @@ func TestRetryAfterFailedResolutionImportsOnlyOnce(t *testing.T) {
 	}
 	root := s.Config.Root
 	s.Config.Root = filepath.Join(s.Config.path(), "invalid")
-	if err := s.Resolve(observed, true); err == nil {
+	if _, err := s.Resolve(observed, true); err == nil {
 		t.Fatal("expected failure")
 	}
 	if !s.Data.Paused || len(s.Data.Snippets) != 0 || output(t, s) != "external" {
 		t.Error("failed resolution changed the snapshot or target")
 	}
 	s.Config.Root = root
-	if err := s.Resolve(observed, true); err != nil {
+	if _, err := s.Resolve(observed, true); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.Data.Snippets) != 1 || s.Data.Snippets[0].Enabled || s.Data.Snippets[0].Body != "external" {
@@ -144,7 +144,7 @@ func TestResolutionCannotClaimAnUninitializedFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Resolve(observed, false); err == nil {
+	if _, err := s.Resolve(observed, false); err == nil {
 		t.Error("unexpected successful resolution")
 	}
 	if _, err := os.Stat(s.Config.Target); !os.IsNotExist(err) {

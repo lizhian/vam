@@ -263,5 +263,6 @@ func (m *Manager) Resolve(path string, observed instructions.Observation, keep b
 	if err := m.compose(path, out, shared); err != nil {
 		return err
 	}
-	return out.Resolve(observed, keep)
+	_, err = out.Resolve(observed, keep)
+	return err
 }

@@ -98,11 +98,11 @@ func TestExternalChangeRequiresExplicitVersionedResolution(t *testing.T) {
 			}
 			o, _ := s.Observe()
 			os.WriteFile(s.Config.Target, []byte("new external"), 0600)
-			if err := s.Resolve(o, keep); !errors.Is(err, ErrConflict) {
+			if _, err := s.Resolve(o, keep); !errors.Is(err, ErrConflict) {
 				t.Fatal("accepted stale resolution")
 			}
 			o, _ = s.Observe()
-			if err := s.Resolve(o, keep); err != nil {
+			if _, err := s.Resolve(o, keep); err != nil {
 				t.Fatal(err)
 			}
 			if output(t, s) != "local\n" {
@@ -129,7 +129,7 @@ func TestDeletedTargetAndPendingRecovery(t *testing.T) {
 		t.Fatal("deletion not detected")
 	}
 	o, _ := s.Observe()
-	if err := s.Resolve(o, true); err != nil {
+	if _, err := s.Resolve(o, true); err != nil {
 		t.Fatal(err)
 	}
 	if output(t, s) != "A\n" {

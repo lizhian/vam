@@ -477,3 +477,54 @@ func TestDetailScrollDirection(t *testing.T) {
 		}
 	}
 }
+
+func TestResolutionCommitsOnlyOnceWhenOutputIsReadOnly(t *testing.T) {
+	p, _ := testPage(t)
+	target := p.store.Config.Target
+	if err := os.WriteFile(target, []byte("external"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !p.save(true) || !p.store.Data.Paused {
+		t.Fatal("missing external conflict")
+	}
+	p.resolveDialog()
+	dir := filepath.Dir(target)
+	if err := os.Chmod(dir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+	if f, err := os.CreateTemp(dir, "probe"); err == nil {
+		f.Close()
+		t.Skip("test account can write to read-only directories")
+	}
+	before := len(p.store.Data.Snippets)
+	changes := 0
+	p.opts.OnChange = func() { changes++ }
+	p.resolve(true)
+	if len(p.store.Data.Snippets) != before+1 || p.store.Data.Paused || p.errorText == "" {
+		t.Fatalf("missing saved import or generation error: %s", p.errorText)
+	}
+	if p.modal.Open || changes != 1 {
+		t.Errorf("saved resolution still offered for import, open=%v, notifications=%d", p.modal.Open, changes)
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != "external" {
+		t.Fatal("overwrote external file", err)
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate another delivery of the original action after the import was saved.
+	reopened, err := instructions.Open(p.store.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reopened.Resolve(p.observed, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(reopened.Data.Snippets) != before+1 {
+		t.Error("retry imported the same observed body twice")
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != reopened.Data.Merge() {
+		t.Fatalf("output never caught up: %s, %v", b, err)
+	}
+}
