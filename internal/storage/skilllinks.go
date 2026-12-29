@@ -91,10 +91,16 @@ func (l SkillLinks) Enabled(source, skill string) bool {
 	if !ownsLink(link, filepath.Join(l.root, source, skill)) {
 		return false
 	}
-	if _, err := SkillDirectory(l.root, source, skill); err != nil {
+	dir, err := SkillDirectory(l.root, source, skill)
+	if err != nil {
 		return false
 	}
-	return CheckSkillDocument(link) == nil
+	target, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	reached, err := os.Stat(link)
+	return err == nil && os.SameFile(target, reached) && CheckSkillDocument(dir) == nil
 }
 
 // Link prefixes and former separators can make a generated name longer

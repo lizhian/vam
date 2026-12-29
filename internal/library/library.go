@@ -142,10 +142,6 @@ func (l *Library) clearTmp() {
 
 // SkillFolder locates the installed directory, independent of enabled links.
 func (l *Library) SkillFolder(source, skill string) (string, error) {
-	ref := domain.SkillRef{Source: source, Name: skill}
-	if !ref.Valid() {
-		return "", domain.ErrNoDocument
-	}
 	dir, err := storage.SkillDirectory(l.config.Root, source, skill)
 	if err != nil {
 		return "", err

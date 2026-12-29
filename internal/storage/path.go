@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/lizhian/vam/internal/domain"
 )
@@ -21,6 +22,10 @@ func RelativeTo(root, path string) string {
 // SkillDirectory rejects replaced source and skill directories. The library
 // root itself may be reached through a platform or user-configured alias.
 func SkillDirectory(root, source, skill string) (string, error) {
+	ref := domain.SkillRef{Source: source, Name: skill}
+	if !ref.Valid() {
+		return "", domain.ErrNoDocument
+	}
 	dir := root
 	for _, name := range []string{source, skill} {
 		dir = filepath.Join(dir, name)
@@ -35,44 +40,122 @@ func SkillDirectory(root, source, skill string) (string, error) {
 	return dir, nil
 }
 
-// ResolveSkillFile accepts files and links within a skill. Never use a
-// neighboring skill or an update backup as evidence of a valid publication.
-func ResolveSkillFile(dir, file string) (string, os.FileInfo, error) {
+// skillFile returns a path relative to dir. A missing entry is normal during
+// discovery. A broken link must instead mark the scan as incomplete.
+func skillFile(dir, file string) (string, error) {
 	rel := filepath.FromSlash(file)
 	if !filepath.IsLocal(rel) {
-		return "", nil, domain.ErrNoDocument
+		return "", domain.ErrNoDocument
 	}
-	path := filepath.Join(dir, rel)
-	info, err := os.Lstat(path)
+	if filepath.Base(rel) == rel {
+		info, err := os.Lstat(filepath.Join(dir, rel))
+		if err != nil {
+			return "", err
+		}
+		if info.Mode().IsRegular() {
+			return rel, nil
+		}
+	}
+	path, info, err := resolveInSkill(dir, rel)
+	if err != nil {
+		return "", fmt.Errorf("%w：%s (%v)", domain.ErrNoDocument, filepath.Join(dir, rel), err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("技能文档不是普通文件：%s", filepath.Join(dir, path))
+	}
+	// A usable entry must also work through its original path, including
+	// trailing separators and the platform's limit on symbolic links.
+	reached, err := os.Stat(filepath.Join(dir, rel))
+	if err != nil || !os.SameFile(reached, info) {
+		return "", domain.ErrNoDocument
+	}
+	return path, nil
+}
+
+// A final EvalSymlinks check misses links that leave the skill and return
+// through a backup that will be deleted. Walk each component in an os.Root.
+// Unlike Root.Stat, this also accepts legacy absolute links within the skill.
+func resolveInSkill(dir, rel string) (string, os.FileInfo, error) {
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return "", nil, err
 	}
-	// A regular file directly under dir needs no further traversal.
-	if info.Mode()&os.ModeSymlink != 0 || filepath.Base(rel) != rel {
-		root, err := filepath.EvalSymlinks(dir)
-		if err != nil {
-			return "", nil, err
-		}
-		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return "", nil, fmt.Errorf("%w：%s (%v)", domain.ErrNoDocument, path, err)
-		}
-		if RelativeTo(root, resolved) == "" {
+	defer root.Close()
+	base := "."
+	remaining := filepath.ToSlash(rel)
+	for links := 0; remaining != ""; {
+		part, rest, _ := strings.Cut(remaining, "/")
+		remaining = rest
+		next := filepath.Join(base, part)
+		if !filepath.IsLocal(next) {
 			return "", nil, domain.ErrNoDocument
 		}
-		path = resolved
-		info, err = os.Stat(path)
+		info, err := root.Lstat(next)
 		if err != nil {
 			return "", nil, err
 		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			if remaining == "" {
+				return next, info, nil
+			}
+			if !info.IsDir() {
+				return "", nil, domain.ErrNoDocument
+			}
+			base = next
+			continue
+		}
+		links++
+		// Bound cycles as in filepath.EvalSymlinks.
+		if links > 255 {
+			return "", nil, domain.ErrNoDocument
+		}
+		target, err := root.Readlink(next)
+		if err != nil {
+			return "", nil, err
+		}
+		remaining = filepath.ToSlash(target)
+		if filepath.IsAbs(target) {
+			base = "."
+			remaining, err = absoluteSkillTarget(dir, remaining)
+			if err != nil {
+				return "", nil, err
+			}
+		}
+		if rest != "" {
+			remaining += "/" + rest
+		}
 	}
-	if !info.Mode().IsRegular() {
-		return "", nil, fmt.Errorf("技能文档不是普通文件：%s", path)
+	return "", nil, domain.ErrNoDocument
+}
+
+// Recognize the configured root and its physical spelling. Keep ".."
+// intact until all preceding links have been resolved.
+func absoluteSkillTarget(dir, target string) (string, error) {
+	if rel, ok := strings.CutPrefix(target, filepath.ToSlash(dir)+"/"); ok {
+		return rel, nil
 	}
-	return path, info, nil
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	rel, ok := strings.CutPrefix(target, filepath.ToSlash(real)+"/")
+	if !ok {
+		return "", domain.ErrNoDocument
+	}
+	return rel, nil
 }
 
 func CheckSkillDocument(dir string) error {
-	_, _, err := ResolveSkillFile(dir, domain.SkillFile)
+	_, err := skillFile(dir, domain.SkillFile)
 	return err
+}
+
+// OpenSkillFile uses the same validation as discovery and pins the read to
+// the skill directory even if a nested path is replaced before opening.
+func OpenSkillFile(dir, file string) (*os.File, error) {
+	name, err := skillFile(dir, file)
+	if err != nil {
+		return nil, err
+	}
+	return os.OpenInRoot(dir, name)
 }

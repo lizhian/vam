@@ -285,6 +285,8 @@ func TestRecoveryPreservesUnverifiedBackups(t *testing.T) {
 		{"document is a directory", "a@b", "a/b"},
 		{"different spelling", "a@b", "a/b"},
 		{"document depends on backup", "a@b", "a/b"},
+		{"document passes through backup", "a@b", "a/b"},
+		{"document directory passes through backup", "a@b", "a/b"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -322,12 +324,31 @@ func TestRecoveryPreservesUnverifiedBackups(t *testing.T) {
 			if err := os.WriteFile(marker, []byte("only copy"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if tc.name == "document depends on backup" {
+			switch tc.name {
+			case "document depends on backup", "document passes through backup", "document directory passes through backup":
 				dir := filepath.Join(cfg.Root, tc.source, "skill")
 				if err := os.MkdirAll(dir, 0700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Symlink(marker, filepath.Join(dir, "SKILL.md")); err != nil {
+				notes := filepath.Join(dir, "notes.md")
+				if err := os.WriteFile(notes, []byte("new"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				via := marker
+				switch tc.name {
+				case "document passes through backup":
+					via = filepath.Join(backup, "via")
+					if err := os.Symlink(notes, via); err != nil {
+						t.Fatal(err)
+					}
+				case "document directory passes through backup":
+					via = filepath.Join(backup, "via")
+					if err := os.Symlink(dir, via); err != nil {
+						t.Fatal(err)
+					}
+					via = filepath.Join(via, "notes.md")
+				}
+				if err := os.Symlink(via, filepath.Join(dir, domain.SkillFile)); err != nil {
 					t.Fatal(err)
 				}
 			}
