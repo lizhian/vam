@@ -146,6 +146,13 @@ func TestLegacyURLNamesStayInstalled(t *testing.T) {
 			}
 			config := lib.config
 			lib.Close()
+			work, err := os.MkdirTemp(config.Root, swapPrefix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(work, swapAddress), []byte(address), 0600); err != nil {
+				t.Fatal(err)
+			}
 			reopened, err := New(config)
 			if err != nil {
 				t.Fatal(err)

@@ -84,24 +84,36 @@ func (l *Library) recoverSwap(work, only string) (string, error) {
 			return "", fmt.Errorf("无法识别更新备份，保留原内容：%s", work)
 		}
 	}
-	if len(entries) > 0 && !domain.ValidInstallSource(address) {
+	if len(entries) == 0 {
+		if err := l.config.checkAbandoned(work); err != nil {
+			return "", err
+		}
+		return "", os.Remove(work)
+	}
+	if !domain.ValidInstallSource(address) {
 		return "", fmt.Errorf("无法确认更新来源，保留备份：%s", work)
 	}
-	if source != "" {
+	hasBackup := source != ""
+	if hasBackup {
 		if !domain.MatchesSourceName(source, address) {
 			return "", fmt.Errorf("更新备份与来源不匹配：%s", work)
 		}
-		if only != "" && source != only {
-			return source, nil
+	} else {
+		source, err = l.sourceForMarker(address)
+		if err != nil {
+			return "", err
 		}
-		if staged == "" {
-			return source, l.finishUpdate(work, source, address, true)
-		}
+	}
+	if only != "" && source != only {
+		return source, nil
+	}
+	if hasBackup && staged == "" {
+		return source, l.finishUpdate(work, source, address, true)
 	}
 	if err := l.config.checkAbandoned(work); err != nil {
 		return source, err
 	}
-	if source != "" {
+	if hasBackup {
 		final := filepath.Join(l.config.Root, source)
 		if err := available(final); err != nil {
 			return source, fmt.Errorf("无法恢复 %s: %w", work, err)
@@ -110,34 +122,57 @@ func (l *Library) recoverSwap(work, only string) (string, error) {
 			return source, err
 		}
 	}
-	// Absolute internal metadata links become valid again only after rollback.
-	if err := l.preserveSwapAddress(source, address); err != nil {
+	// Absolute metadata links can be checked only after rollback. Keep the
+	// marker and stage if the live directory is empty or no longer matches.
+	if _, err := l.verifyPublication(work, source, address); err != nil {
 		return source, err
 	}
 	return source, discardSwap(work, staged)
 }
 
 // A stop before the first rename or after rollback leaves just the
-// address and possibly .next. Never write via a directory alias inferred
-// from this record. Verify the exact live source before preserving it.
-func (l *Library) preserveSwapAddress(source, address string) error {
-	if !domain.ValidRepo(address) {
-		return nil
+// address and possibly .next. Older URL installs may use a full hash.
+func (l *Library) sourceForMarker(address string) (string, error) {
+	name := domain.SafeName(address)
+	if domain.ValidRepo(address) {
+		return name, nil
 	}
-	if source == "" {
-		source = domain.SafeName(address)
-		current, err := l.installed(source)
-		if errors.Is(err, domain.ErrNoSkills) {
-			return nil
+	entries, err := os.ReadDir(l.config.Root)
+	if err != nil {
+		return "", err
+	}
+	var found string
+	for _, entry := range entries {
+		if !domain.MatchesSourceName(entry.Name(), address) {
+			continue
 		}
-		if err != nil {
-			return err
+		if found != "" {
+			return "", fmt.Errorf("更新地址对应多个来源：%s 和 %s", found, entry.Name())
 		}
-		if current.Repo != address {
-			return fmt.Errorf("无法确认更新来源：%s", source)
+		found = entry.Name()
+	}
+	if found != "" {
+		return found, nil
+	}
+	return name, nil
+}
+
+func (l *Library) verifyPublication(work, source, address string) (domain.Source, error) {
+	current, err := l.installed(source)
+	if err != nil {
+		return domain.Source{}, fmt.Errorf("无法确认更新结果，保留备份 %s：%w", work, err)
+	}
+	if current.Repo != address {
+		return domain.Source{}, fmt.Errorf("无法确认更新结果，保留备份：%s", work)
+	}
+	// A URL must already carry its own verified address. A repository
+	// can need the swap marker to disambiguate an older spelling.
+	if domain.ValidRepo(address) {
+		if err := storage.RecordSourceAddress(filepath.Join(l.config.Root, source), address); err != nil {
+			return domain.Source{}, err
 		}
 	}
-	return storage.RecordSourceAddress(filepath.Join(l.config.Root, source), address)
+	return current.Source, nil
 }
 
 // The old tree has moved. Absolute document links may now resolve into
@@ -160,14 +195,11 @@ var errPendingCleanup = errors.New("技能已更新，清理尚未完成")
 // The previous tree is the recovery record for links dropped by this
 // update. Do not discard it until pruning has succeeded.
 func (l *Library) finishUpdate(work, source, address string, recovering bool) error {
-	current, err := l.installed(source)
-	if err != nil {
-		return fmt.Errorf("无法确认更新结果，保留备份 %s：%w", work, err)
-	}
-	if current.Repo != address {
-		return fmt.Errorf("无法确认更新结果，保留备份：%s", work)
-	}
 	previous, err := scanSkills(filepath.Join(work, source), checkPreviousEntry)
+	if err != nil {
+		return err
+	}
+	current, err := l.verifyPublication(work, source, address)
 	if err != nil {
 		return err
 	}
@@ -178,12 +210,8 @@ func (l *Library) finishUpdate(work, source, address string, recovering bool) er
 			return fmt.Errorf("%w: %w", errPendingCleanup, err)
 		}
 	}
-	// Retain a known identity before removing its last current link.
-	if err := l.preserveSwapAddress(source, address); err != nil {
-		return err
-	}
 	if l.config.EnabledDir != "" {
-		if err := l.pruneEnabled(current.Source, previous); err != nil {
+		if err := l.pruneEnabled(current, previous); err != nil {
 			return fmt.Errorf("%w，清理已移除技能的软链失败: %w", errPendingCleanup, err)
 		}
 	}

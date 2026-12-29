@@ -955,3 +955,102 @@ func TestLiveSourceMutationCannotDiscardConfiguredData(t *testing.T) {
 		})
 	}
 }
+
+func TestMarkerOnlyRecoveryChecksTheLiveSource(t *testing.T) {
+	for _, kind := range []string{"url-missing", "url-conflict", "rollback-conflict", "empty-repository"} {
+		t.Run(kind, func(t *testing.T) {
+			address := "https://archify.si/"
+			if kind == "empty-repository" {
+				address = "a_/_b"
+			}
+			l := newLibrary(t, twoSkills())
+			if err := l.Install(t.Context(), address, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := l.Close(); err != nil {
+				t.Fatal(err)
+			}
+			name := domain.SafeName(address)
+			final := filepath.Join(l.config.Root, name)
+			marker := filepath.Join(final, ".source.json")
+			work, err := os.MkdirTemp(l.config.Root, swapPrefix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(work, swapAddress), []byte(address), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(filepath.Join(work, nextVersion), 0700); err != nil {
+				t.Fatal(err)
+			}
+			switch kind {
+			case "url-missing":
+				if err := os.Remove(marker); err != nil {
+					t.Fatal(err)
+				}
+			case "empty-repository":
+				if err := os.Remove(marker); err != nil {
+					t.Fatal(err)
+				}
+				for _, skill := range twoSkills().skills {
+					if err := os.Remove(filepath.Join(final, skill.Name, domain.SkillFile)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			default:
+				if err := os.WriteFile(marker, []byte(`{"address":"https://different.example"}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if kind == "rollback-conflict" {
+					if err := os.Rename(final, filepath.Join(work, name)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			for range 2 {
+				if reopened, err := New(l.config); err == nil {
+					reopened.Close()
+					t.Error("unverified publication accepted")
+				}
+				if _, err := os.Stat(final); err != nil {
+					t.Error("lost final source", err)
+				}
+				if b, err := os.ReadFile(filepath.Join(work, swapAddress)); err != nil || string(b) != address {
+					t.Fatalf("lost identity evidence: %q %v", b, err)
+				}
+				if _, err := os.Stat(filepath.Join(work, nextVersion)); err != nil {
+					t.Fatal("lost stage", err)
+				}
+			}
+		})
+	}
+}
+
+func TestAddressOnlyFailureStaysWithItsSource(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	for _, repo := range []string{"a_/_b", "healthy/repo"} {
+		if err := l.Install(t.Context(), repo, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	work, err := os.MkdirTemp(l.config.Root, swapPrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, swapAddress), []byte("a_/_b"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(l.config.Root, "a_@_b", ".source.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.UpdateSource(t.Context(), "healthy@repo", nil).Err; err != nil {
+		t.Error("blocked healthy update", err)
+	}
+	got := batchResults(t, l.UpdateAll(t.Context(), nil))
+	if len(got) != 2 || got[0].Err == nil || got[1].Source != "healthy/repo" || got[1].Err != nil {
+		t.Fatalf("wrong failure scope: %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(work, swapAddress)); err != nil {
+		t.Fatal("lost marker", err)
+	}
+}
