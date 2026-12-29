@@ -15,8 +15,8 @@ import (
 )
 
 type Config struct {
-	Root, Codex, Pi, Skills, LegacySkills string
-	Instructions                          instructions.Config
+	Home, Root, Codex, Pi, Skills, LegacySkills string
+	Instructions                                instructions.Config
 }
 
 type Project struct {

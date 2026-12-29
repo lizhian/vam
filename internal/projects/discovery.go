@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"errors"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 
@@ -34,7 +33,7 @@ func (found projectSet) merge(tool string, h history) {
 	for path, at := range h {
 		p := found[path]
 		if p == nil {
-			if info, err := os.Stat(path); err != nil || !info.IsDir() {
+			if existing(path) != nil {
 				continue
 			}
 			p = &Project{Path: path}
@@ -73,7 +72,7 @@ func (found projectSet) group(rules []TempConversationDir) []Project {
 	type tempRoot struct{ path, canon string }
 	var roots []tempRoot
 	for _, rule := range rules {
-		if info, err := os.Stat(rule.Path); err != nil || !info.IsDir() {
+		if !rule.Available() {
 			continue
 		}
 		canon := canonicalPath(rule.Path)

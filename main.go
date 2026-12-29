@@ -70,6 +70,7 @@ func openWindow(home string) *shell.Shell {
 		Installer:  skillinstall.Npx{},
 	})
 	config := projects.Config{
+		Home:         home,
 		Root:         paths.Projects,
 		Skills:       paths.Skills,
 		LegacySkills: paths.LegacySkills,

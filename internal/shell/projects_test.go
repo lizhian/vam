@@ -70,10 +70,9 @@ func hasTextLabel(session *headless.Session, text string) bool {
 
 func TestProjectsShowsGlobalDisabledAndHidesExpired(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("HOME", filepath.Join(root, "home"))
 	project := filepath.Join(root, "repo")
 	os.Mkdir(project, 0o700)
-	cfg := projects.Config{Root: filepath.Join(root, "data"), Pi: filepath.Join(root, "pi")}
+	cfg := projects.Config{Home: filepath.Join(root, "home"), Root: filepath.Join(root, "data"), Pi: filepath.Join(root, "pi")}
 	seedPiSession(t, cfg.Pi, "one", project)
 
 	store := domain.NewMemory()
@@ -126,7 +125,6 @@ func TestProjectsShowsGlobalDisabledAndHidesExpired(t *testing.T) {
 
 func TestProjectsNavigationAndExplicitTakeover(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("HOME", filepath.Join(root, "home"))
 	project := filepath.Join(root, "repo")
 	os.Mkdir(project, 0o700)
 	shared := instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "global", "AGENTS.md")}
@@ -134,7 +132,7 @@ func TestProjectsNavigationAndExplicitTakeover(t *testing.T) {
 	lib.Initialize()
 	id := lib.Data.Add("Local", "Project instruction")
 	lib.Save()
-	cfg := projects.Config{Root: filepath.Join(root, "data"), Pi: filepath.Join(root, "pi"), Instructions: shared}
+	cfg := projects.Config{Home: filepath.Join(root, "home"), Root: filepath.Join(root, "data"), Pi: filepath.Join(root, "pi"), Instructions: shared}
 	seedPiSession(t, cfg.Pi, "one", project)
 
 	window := New(domain.NewMemory(), cfg, nil)
@@ -178,7 +176,6 @@ func TestProjectsNavigationAndExplicitTakeover(t *testing.T) {
 func TestProjectsLeftListFilterSearchAndSort(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
-	t.Setenv("HOME", home)
 
 	alpha := filepath.Join(home, "Documents", "alpha")
 	beta := filepath.Join(home, "Documents", "beta")
@@ -196,7 +193,7 @@ func TestProjectsLeftListFilterSearchAndSort(t *testing.T) {
 	snipID := lib.Data.Add("Rule", "Rule body")
 	lib.Save()
 
-	cfg := projects.Config{Root: filepath.Join(root, "data"), Pi: filepath.Join(root, "pi"), Instructions: shared}
+	cfg := projects.Config{Home: home, Root: filepath.Join(root, "data"), Pi: filepath.Join(root, "pi"), Instructions: shared}
 	t1 := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
 	t2 := t1.Add(5 * time.Minute)
 	t3 := t1.Add(10 * time.Minute)
@@ -283,7 +280,6 @@ func TestProjectsLeftListFilterSearchAndSort(t *testing.T) {
 
 func TestProjectsSkillsGroupingFilterAndPreview(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("HOME", filepath.Join(root, "home"))
 	project := filepath.Join(root, "repo")
 	os.Mkdir(project, 0o700)
 
@@ -305,7 +301,7 @@ func TestProjectsSkillsGroupingFilterAndPreview(t *testing.T) {
 	defer store.Close()
 
 	shared := instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "global", "AGENTS.md")}
-	cfg := projects.Config{Root: filepath.Join(root, "data"), Skills: skillsDir, Pi: filepath.Join(root, "pi"), Instructions: shared}
+	cfg := projects.Config{Home: filepath.Join(root, "home"), Root: filepath.Join(root, "data"), Skills: skillsDir, Pi: filepath.Join(root, "pi"), Instructions: shared}
 	seedPiSession(t, cfg.Pi, "one", project)
 
 	window := New(store, cfg, nil)
@@ -421,7 +417,6 @@ func TestProjectsSkillsGroupingFilterAndPreview(t *testing.T) {
 
 func TestProjectsInstructionsStatusRetainedAndLayout(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("HOME", filepath.Join(root, "home"))
 	project := filepath.Join(root, "repo")
 	writeProjectSeed(t, project, "AGENTS.md", "# Existing Rule\n")
 
@@ -431,7 +426,7 @@ func TestProjectsInstructionsStatusRetainedAndLayout(t *testing.T) {
 	snipID := lib.Data.Add("Shared", "# Shared Body")
 	lib.Save()
 
-	cfg := projects.Config{Root: filepath.Join(root, "data"), Pi: filepath.Join(root, "pi"), Instructions: shared}
+	cfg := projects.Config{Home: filepath.Join(root, "home"), Root: filepath.Join(root, "data"), Pi: filepath.Join(root, "pi"), Instructions: shared}
 	seedPiSession(t, cfg.Pi, "one", project)
 
 	m, err := projects.Open(cfg, nil)
@@ -573,7 +568,6 @@ func seedShellWorktree(t *testing.T, mainRepo, wtDir, wtName, headContent string
 func TestProjectsWorktreeTreeGroupingAndLayout(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
-	t.Setenv("HOME", home)
 
 	alpha := filepath.Join(home, "Documents", "alpha")
 	zeta := filepath.Join(home, "Documents", "zeta") // NOT seeded directly; must be synthesized.
@@ -600,7 +594,7 @@ func TestProjectsWorktreeTreeGroupingAndLayout(t *testing.T) {
 	defer store.Close()
 
 	shared := instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "global", "AGENTS.md")}
-	cfg := projects.Config{Root: filepath.Join(root, "data"), Skills: skillsDir, Pi: filepath.Join(root, "pi"), Instructions: shared}
+	cfg := projects.Config{Home: home, Root: filepath.Join(root, "data"), Skills: skillsDir, Pi: filepath.Join(root, "pi"), Instructions: shared}
 	t1 := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
 	t2 := t1.Add(5 * time.Minute)
 	t3 := t1.Add(10 * time.Minute)
@@ -760,7 +754,6 @@ func TestProjectsWorktreeTreeGroupingAndLayout(t *testing.T) {
 func TestProjectsSettingsAndTempConversationDirGrouping(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
-	t.Setenv("HOME", home)
 
 	codexRoot := filepath.Join(home, "Documents", "Codex")
 	chatA := filepath.Join(codexRoot, "chat-a")
@@ -788,7 +781,7 @@ func TestProjectsSettingsAndTempConversationDirGrouping(t *testing.T) {
 	defer store.Close()
 
 	shared := instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "global", "AGENTS.md")}
-	cfg := projects.Config{Root: filepath.Join(root, "data"), Skills: skillsDir, Pi: filepath.Join(root, "pi"), Instructions: shared}
+	cfg := projects.Config{Home: home, Root: filepath.Join(root, "data"), Skills: skillsDir, Pi: filepath.Join(root, "pi"), Instructions: shared}
 	t1 := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
 	t2 := t1.Add(5 * time.Minute)
 	t3 := t1.Add(10 * time.Minute)
@@ -1170,14 +1163,26 @@ func TestProjectToggleDoesNotRewriteUnrelatedProjects(t *testing.T) {
 }
 
 func BenchmarkProjectsPaint(b *testing.B) {
-	for _, state := range []string{"ready", "expanded", "instructions", "conflict", "discovery-error", "search", "confirm"} {
+	for _, state := range []string{"ready", "expanded", "instructions", "conflict", "discovery-error", "search", "confirm", "settings", "directory-edit"} {
 		b.Run(state, func(b *testing.B) {
 			root := b.TempDir()
 			path := filepath.Join(root, "project")
-			cfg := projects.Config{Root: filepath.Join(root, "config"), Pi: filepath.Join(root, "pi")}
+			cfg := projects.Config{Home: root, Root: filepath.Join(root, "config"), Pi: filepath.Join(root, "pi")}
 			seedPiSession(b, cfg.Pi, "work", path)
 			writeProjectSeed(b, path, "AGENTS.md", "original")
 			switch state {
+			case "settings", "directory-edit":
+				m, err := projects.Open(cfg, nil)
+				if err != nil {
+					b.Fatal(err)
+				}
+				for _, rule := range []projects.TempConversationDir{
+					{Name: "Available", Path: path}, {Name: "Missing", Path: filepath.Join(root, "missing")},
+				} {
+					if err := m.SaveTempConversationDir("", rule); err != nil {
+						b.Fatal(err)
+					}
+				}
 			case "instructions":
 				cfg.Instructions.Root = filepath.Join(root, "library")
 				lib, err := instructions.Open(cfg.Instructions)
@@ -1228,6 +1233,18 @@ func BenchmarkProjectsPaint(b *testing.B) {
 				b.Fatal("not measuring a conflict")
 			}
 			switch state {
+			case "settings", "directory-edit":
+				if err := session.ClickLabel("项目设置"); err != nil {
+					b.Fatal(err)
+				}
+				if !hasTextLabel(session, "目录不存在") {
+					b.Fatal("missing settings row")
+				}
+				if state == "directory-edit" {
+					if err := session.ClickLabel("编辑临时对话目录 Available"); err != nil {
+						b.Fatal(err)
+					}
+				}
 			case "search":
 				for _, input := range []struct{ label, text string }{{"搜索项目", "PROJECT"}, {"搜索项目内容", "TDD"}} {
 					if err := session.ClickLabel(input.label); err != nil {

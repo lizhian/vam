@@ -4,7 +4,6 @@ package projects
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"unicode/utf8"
 
@@ -55,9 +54,6 @@ type Page struct {
 	home        string
 	ids         pageIDs
 
-	tempEditScope   gfx.Scope
-	tempDeleteScope gfx.Scope
-
 	loadErr, errorText, discoveryErr string
 	viewErr, syncErr                 string
 	view                             model.View
@@ -100,13 +96,11 @@ type Page struct {
 	settingsName    ui.Field
 	settingsPath    ui.Field
 	settingsErr     string
-	tempDirs        []model.TempConversationDir
-	tempDirExists   map[string]bool
+	tempDirs        []tempDirRow
 	folder          pages.FolderOpener
 }
 
-func New(tree *gfx.Tree, scope gfx.Scope, m *model.Manager, loadErr error, invalidator *app.Invalidator) *Page {
-	home, _ := os.UserHomeDir()
+func New(tree *gfx.Tree, scope gfx.Scope, home string, m *model.Manager, loadErr error, invalidator *app.Invalidator) *Page {
 	option := func(key, group, text string) filterOption {
 		return filterOption{id: tree.ID(scope, key), text: text, label: group + " " + text}
 	}
@@ -140,8 +134,6 @@ func New(tree *gfx.Tree, scope gfx.Scope, m *model.Manager, loadErr error, inval
 			settingsName: tree.ID(scope, "settings-name"),
 			settingsPath: tree.ID(scope, "settings-path"),
 		},
-		tempEditScope:   tree.Sub(scope, tree.Name("temp-dir-edit")),
-		tempDeleteScope: tree.Sub(scope, tree.Name("temp-dir-delete")),
 	}
 	p.modal = p.NewModal(tree, scope, "project-confirm")
 	p.BindFields(&p.projectSearch.Field, &p.itemSearch.Field, &p.settingsName, &p.settingsPath)

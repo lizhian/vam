@@ -85,7 +85,7 @@ func New(store domain.Store, config projects.Config, settingsStore *settings.Sto
 		s.invalidator.Invalidate()
 	}
 	manager, projectErr := projects.Open(config, store)
-	s.projectPage = projectpage.New(&s.tree, s.tree.Sub(root, s.tree.Name("projects")), manager, projectErr, &s.invalidator)
+	s.projectPage = projectpage.New(&s.tree, s.tree.Sub(root, s.tree.Name("projects")), config.Home, manager, projectErr, &s.invalidator)
 	options := agentsmd.Options{Storage: config.Instructions, OnChange: changed, Invalidator: &s.invalidator}
 	options.Storage.RequireSnapshot = func() bool {
 		return projectErr != nil || manager.UsesSharedSnippets()

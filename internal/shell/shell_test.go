@@ -28,6 +28,7 @@ import (
 func isolatedWindow(t testing.TB, store domain.Store, root string) (*Shell, string) {
 	t.Helper()
 	config := projects.Config{
+		Home:   root,
 		Root:   filepath.Join(root, "projects"),
 		Skills: filepath.Join(root, "skills"),
 		Instructions: instructions.Config{

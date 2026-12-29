@@ -640,7 +640,6 @@ func ConfigWithRepo(root string, shared instructions.Config) projects.Config {
 func TestTempConversationDirsCRUDValidationAndCompatibility(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
-	t.Setenv("HOME", home)
 	codexDir := filepath.Join(home, "Documents", "Codex")
 	realAlt := filepath.Join(root, "real-alt")
 	linkAlt := filepath.Join(root, "link-alt")
@@ -654,7 +653,7 @@ func TestTempConversationDirsCRUDValidationAndCompatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := projects.Config{Root: filepath.Join(root, "data"), Skills: filepath.Join(root, "skills")}
+	cfg := projects.Config{Home: home, Root: filepath.Join(root, "data"), Skills: filepath.Join(root, "skills")}
 	// Existing v1 projects.json without tempConversationDirs loads cleanly.
 	put(t, filepath.Join(cfg.Root, "projects.json"), `{"version":1,"projects":{}}`)
 
@@ -678,6 +677,14 @@ func TestTempConversationDirsCRUDValidationAndCompatibility(t *testing.T) {
 		}
 	}
 
+	// The startup home must remain authoritative even if the environment changes.
+	t.Setenv("HOME", filepath.Join(root, "another-home"))
+	if got := m.InitialTempDir("~/Documents/Codex"); got != codexDir {
+		t.Fatalf("picker = %q", got)
+	}
+	if got := m.InitialTempDir(missingDir); got != home {
+		t.Fatalf("picker fallback = %q", got)
+	}
 	// Add with ~/ expansion & trailing slash, plus nonexistent directory (allowed).
 	if err := m.SaveTempConversationDir("", projects.TempConversationDir{Name: " codex临时对话 ", Path: "~/Documents/Codex/"}); err != nil {
 		t.Fatalf("SaveTempConversationDir ~/ failed: %v", err)

@@ -2,8 +2,6 @@ package projects
 
 import (
 	"errors"
-	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,18 +14,26 @@ type TempConversationDir struct {
 	Path string `json:"path"`
 }
 
-// ExpandTempDirPath trims raw, expands a leading "~" or "~/", and requires a
-// clean absolute directory path.
-func ExpandTempDirPath(raw string) (string, error) {
+// Available is a live check. Offline directories remain valid saved rules.
+func (d TempConversationDir) Available() bool { return existing(d.Path) == nil }
+
+// InitialTempDir chooses a usable directory for the system picker. Saving
+// the same input uses the same startup home, even if HOME has since changed.
+func (m *Manager) InitialTempDir(raw string) string {
+	path, err := m.expandTempDirPath(raw)
+	if err == nil && existing(path) == nil {
+		return path
+	}
+	return m.config.Home
+}
+
+func (m *Manager) expandTempDirPath(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", errors.New("目录路径不能为空")
 	}
 	if raw == "~" || strings.HasPrefix(raw, "~/") || strings.HasPrefix(raw, "~"+string(filepath.Separator)) {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("无法解析主目录: %w", err)
-		}
+		home := m.config.Home
 		if home == "" {
 			return "", errors.New("无法解析主目录")
 		}
@@ -76,7 +82,7 @@ func (m *Manager) SaveTempConversationDir(originalPath string, dir TempConversat
 	if name == "" {
 		return errors.New("组名不能为空")
 	}
-	cleanPath, err := ExpandTempDirPath(dir.Path)
+	cleanPath, err := m.expandTempDirPath(dir.Path)
 	if err != nil {
 		return err
 	}

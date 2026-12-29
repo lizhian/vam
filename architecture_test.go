@@ -56,6 +56,10 @@ var read = disk.Readlink`, "SkillLinks"},
 		{"internal/storage/process_windows.go", `package storage;import "syscall";var launch=syscall.CreateProcess`, "syscall.ENAMETOOLONG"},
 		{"internal/storage/errno.go", `package storage;import sys "syscall";const limit=sys.ENAMETOOLONG`, ""},
 		{"internal/projects/shadow.go", `package projects;import "os"; func f(os interface{ Remove() }){os.Remove()}`, ""},
+		{"internal/projects/home.go", `package projects;import "os";var home=os.UserHomeDir`, "startup"},
+		{"internal/pages/projects/check.go", `package projects;import "os";var stat=os.Stat`, "cannot import os"},
+		{"internal/storage/env.go", `package storage;import "os";var env=os.Getenv`, "environment"},
+		{"internal/skillinstall/env.go", `package skillinstall;import "os";var env=os.Environ`, ""},
 		{"internal/projects/read.go", `package projects;import "os";var read=os.Open`, ""},
 		{"internal/projects/save_test.go", `package projects;import "os";var write=os.WriteFile`, ""},
 	}
@@ -185,6 +189,14 @@ func selectorIssue(pkg, prefix, target, name string) string {
 		if pkg != "internal/sqlitefile" {
 			return "use sqlitefile for database paths and access modes"
 		}
+	case "os.UserHomeDir":
+		if pkg != "." {
+			return "pass the home directory chosen at startup"
+		}
+	case "os.Getenv", "os.LookupEnv", "os.Environ", "os.ExpandEnv":
+		if pkg != "." && pkg != "internal/skillinstall" {
+			return "resolve the environment at startup or in the installer"
+		}
 	case "os.StartProcess":
 		if pkg != "internal/skillinstall" {
 			return "start child processes only in skillinstall"
@@ -230,7 +242,13 @@ func allowedImport(pkg, target string) bool {
 		return pkg == "internal/skillinstall"
 	case "syscall":
 		return pkg == "internal/storage"
-	case "os", "io/fs", "io/ioutil", "net/http":
+	case "os", "io/fs", "io/ioutil":
+		switch pkg {
+		case ".", "internal/storage", "internal/library", "internal/settings", "internal/instructions", "internal/projects", "internal/skillinstall":
+			return true
+		}
+		return false
+	case "net/http":
 		return pkg != "internal/domain"
 	}
 	// Bind new platform-specific I/O explicitly before adopting it.
