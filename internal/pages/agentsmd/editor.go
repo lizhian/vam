@@ -5,6 +5,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/lizhian/vam/internal/previewimage"
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
@@ -33,6 +34,8 @@ type editorView struct {
 	bodyWidth             float32
 	source, preview       gfx.Rect
 	cachedSource          string
+	parsed                bool
+	requests              previewimage.Batch
 	ready                 bool
 	width, height         float32
 	previewScroll         float32
@@ -148,22 +151,37 @@ func (v *editorView) paint(c *gfx.Canvas, theme gfx.Theme) {
 		v.paintPreview(c, theme, d.body.String())
 	}
 }
+
+// Source-only editing needs no Markdown parse unless an image might be
+// present. Resizing and new bitmaps require layout but never another parse.
+func (v *editorView) updateDocument(source string, preview bool) {
+	if v.cachedSource != source {
+		v.images.clear()
+		v.requests = previewimage.Batch{}
+		v.selection = ui.TextRange{}
+		v.cachedSource = source
+		v.parsed, v.ready = false, false
+		if !preview && !strings.Contains(source, "![") {
+			return
+		}
+	} else if !preview {
+		return
+	}
+	if !v.parsed {
+		v.doc.Parse(source)
+		v.parsed = true
+		v.requests = imageReferences(&v.doc)
+	}
+}
+
 func (v *editorView) paintPreview(c *gfx.Canvas, theme gfx.Theme, source string) {
 	b := v.preview
 	width := max(1, b.Width-14)
-	if !v.ready || v.cachedSource != source || v.width != width || v.images.changed {
-		if v.cachedSource != source {
-			if v.images.source != source {
-				v.images.clear()
-			}
-			v.selection = ui.TextRange{}
-		}
-		v.doc.Parse(source)
+	v.updateDocument(source, true)
+	if !v.ready || v.width != width {
 		v.height = v.rendered.Layout(c, components.MarkdownStyle{Size: 13, LineHeight: 19, CodeInset: 28, Image: v.images.lookup}, &v.doc, width)
-		v.cachedSource = source
 		v.width = width
 		v.ready = true
-		v.images.changed = false
 	}
 	v.previewScroll = min(max(0, v.previewScroll), max(0, v.height-b.Height))
 	area := components.BeginScrollArea(c, theme, b, gfx.Size{Width: b.Width, Height: v.height + 12}).Offset(0, v.previewScroll).VerticalScrollbar(v.ids["preview-thumb"], "滚动预览", "")

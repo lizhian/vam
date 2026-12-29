@@ -32,6 +32,7 @@ func (v *editorView) declare(f ui.C, theme gfx.Theme) {
 		return
 	}
 	d := v.p.buffer(v.selected)
+	v.updateDocument(d.body.String(), false)
 	v.titleField.Bind(d.title)
 	if v.updatedAt != n.Updated || v.updatedLabel == "" {
 		v.updatedAt = n.Updated
@@ -54,7 +55,7 @@ func (v *editorView) declare(f ui.C, theme gfx.Theme) {
 			}
 			v.p.drawTagsPopover(f, tagButton, min(max(v.bodyWidth/2, 340), max(1, f.Bounds().Width-24)))
 
-			if imagePattern.MatchString(d.body.String()) {
+			if !v.requests.Empty() {
 				if iconAction(f, theme, v.ids["load-images"], "加载图片", noteIcons["Image"]) {
 					v.loadImages()
 				}

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/lizhian/vam/internal/instructions"
@@ -69,8 +68,6 @@ type Page struct {
 	dragState          ui.DragState
 	acceptDrop         func(gfx.ID, gfx.ID) bool
 	dropOn             func(gfx.ID, gfx.ID)
-	imageMu            sync.Mutex
-	imageResults       []imageResult
 }
 
 func New(tree *gfx.Tree, scope gfx.Scope, opts Options) *Page {

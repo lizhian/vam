@@ -76,6 +76,8 @@ var read = disk.Readlink`, "SkillLinks"},
 		{"internal/pages/skills/modal_base.go", `package skills;import "github.com/vivaui/viva/base";var create=base.Modal`, "Base.NewModal"},
 		{"internal/projects/reader.go", `package projects;import "io/fs";func read(root fs.ReadLinkFS){root.ReadLink("x")}`, "SkillLinks"},
 		{"internal/settings/overwrite.go", `package settings;import "os";func save(f *os.File){f.Write(nil)}`, "storage"},
+		{"internal/pages/agentsmd/http.go", `package agentsmd;import "net/http";var load=http.Get`, "cannot import net/http"},
+		{"internal/previewimage/render.go", `package previewimage;import "github.com/vivaui/viva/gfx"`, "cannot import"},
 		{"internal/projects/read.go", `package projects;import "os";var read=os.Open`, ""},
 		{"internal/projects/save_test.go", `package projects;import "os";var write=os.WriteFile`, ""},
 	}
@@ -112,7 +114,8 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 		"internal/version":        nil,
 		"internal/kit":            {"internal/icons", "internal/version"},
 		"internal/pages":          {"internal/kit", "internal/domain"},
-		"internal/pages/agentsmd": {"internal/pages", "internal/kit", "internal/instructions"},
+		"internal/pages/agentsmd": {"internal/pages", "internal/kit", "internal/instructions", "internal/previewimage"},
+		"internal/previewimage":   nil,
 		"internal/pages/projects": {"internal/pages", "internal/kit", "internal/icons", "internal/instructions", "internal/projects"},
 		"internal/pages/settings": {"internal/pages", "internal/kit", "internal/settings"},
 		"internal/pages/skills":   {"internal/pages", "internal/kit", "internal/icons", "internal/domain"},
@@ -320,7 +323,7 @@ func allowedImport(pkg, target string) bool {
 		}
 		return false
 	case "net/http":
-		return pkg != "internal/domain"
+		return pkg == "internal/previewimage"
 	}
 	// Bind new platform-specific I/O explicitly before adopting it.
 	if strings.HasPrefix(target, "golang.org/x/sys/") {
