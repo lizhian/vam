@@ -33,7 +33,7 @@ func TestLegacyFoldersFlattenWithoutChangingOutput(t *testing.T) {
 	if string(before) != string(data) {
 		t.Fatal("Open must not write before successful initialization")
 	}
-	entries := migrated.Data.Entries()
+	entries := migrated.Data.Ordered()
 	if len(entries) != 3 || entries[0].ID != "nested" || entries[1].ID != "child" || entries[2].ID != "root" {
 		t.Fatalf("lost legacy traversal order: %+v", entries)
 	}

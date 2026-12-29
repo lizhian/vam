@@ -30,7 +30,7 @@ type draft struct {
 	due                 time.Time
 }
 type row struct {
-	instructions.Entry
+	instructions.Snippet
 	id, before, grip, toggle      gfx.ID
 	label, beforeLabel, dragLabel string
 }
@@ -146,10 +146,19 @@ func (p *Page) rebuild() {
 		return
 	}
 	p.rows = p.rows[:0]
-	for _, e := range p.store.Data.Entries() {
+	for _, e := range p.store.Data.Ordered() {
 		scope := p.tree.Sub(p.scope, p.tree.Name(e.ID))
 		label := "启用片段 " + e.Name
-		p.rows = append(p.rows, row{Entry: e, id: p.tree.ID(scope, "row"), before: p.tree.ID(scope, "before"), grip: p.tree.ID(scope, "grip"), toggle: p.tree.ID(scope, "toggle"), dragLabel: "拖动排序 " + e.Name, label: label, beforeLabel: "移到 " + e.Name + " 之前"})
+		p.rows = append(p.rows, row{
+			Snippet:     *e,
+			id:          p.tree.ID(scope, "row"),
+			before:      p.tree.ID(scope, "before"),
+			grip:        p.tree.ID(scope, "grip"),
+			toggle:      p.tree.ID(scope, "toggle"),
+			dragLabel:   "拖动排序 " + e.Name,
+			label:       label,
+			beforeLabel: "移到 " + e.Name + " 之前",
+		})
 	}
 	p.visible = p.visibleRows()
 	p.upToDate = p.store.UpToDate()
@@ -404,8 +413,9 @@ func (p *Page) icon(f ui.C, theme gfx.Theme, id, label string, icon gfx.Icon) bo
 }
 func (p *Page) visibleRows() map[string]bool {
 	visible := make(map[string]bool, len(p.rows))
-	for _, r := range p.rows {
-		visible[r.ID] = instructions.Matches(p.store.Data.Snippet(r.ID), p.query)
+	for i := range p.rows {
+		r := &p.rows[i]
+		visible[r.ID] = instructions.Matches(&r.Snippet, p.query)
 	}
 	return visible
 }

@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/lizhian/vam/internal/instructions"
 )
+
+const sharedPrefix = "shared:"
 
 var ErrTakeover = errors.New("需要确认接管项目 AGENTS.md")
 
@@ -24,19 +27,26 @@ func (m *Manager) shared() (*instructions.Store, error) {
 	return instructions.Open(m.config.Instructions)
 }
 
+func selectedIDs(ids []string) map[string]bool {
+	set := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		set[id] = true
+	}
+	return set
+}
+
 func (m *Manager) instructionView(path string, v *View) error {
 	shared, err := m.shared()
 	if err != nil {
 		return err
 	}
 	s := m.data.Projects[path]
-	var ids []string
+	var ids map[string]bool
 	if s != nil {
-		ids = s.Snippets
+		ids = selectedIDs(s.Snippets)
 	}
-	for _, entry := range shared.Data.Entries() {
-		n := shared.Data.Snippet(entry.ID)
-		selected := slices.Contains(ids, n.ID)
+	for _, n := range shared.Data.Ordered() {
+		selected := ids[n.ID]
 		v.Snippets = append(v.Snippets, Snippet{ID: n.ID, Name: n.Name, Body: n.Body, Global: n.Enabled, Selected: selected, Enabled: n.Enabled || selected})
 	}
 	out, err := m.output(path)
@@ -46,7 +56,7 @@ func (m *Manager) instructionView(path string, v *View) error {
 	v.Initialized = out.Data.Initialized
 	v.Paused = out.Data.Paused
 	for _, n := range out.Data.Snippets {
-		if len(n.ID) < 7 || n.ID[:7] != "shared:" {
+		if !strings.HasPrefix(n.ID, sharedPrefix) {
 			v.Retained = append(v.Retained, n)
 		}
 	}
@@ -168,14 +178,14 @@ func (m *Manager) syncInstructions(path string) error {
 		return err
 	}
 	// Retained project-only instructions stay first; shared bodies are refreshed by stable identity.
-	out.Data.Snippets = slices.DeleteFunc(out.Data.Snippets, func(n instructions.Snippet) bool { return len(n.ID) >= 7 && n.ID[:7] == "shared:" })
+	out.Data.Snippets = slices.DeleteFunc(out.Data.Snippets, func(n instructions.Snippet) bool { return strings.HasPrefix(n.ID, sharedPrefix) })
 	for i := range out.Data.Snippets {
 		out.Data.Snippets[i].Order = i
 	}
 	var kept []string
-	for _, entry := range shared.Data.Entries() {
-		n := shared.Data.Snippet(entry.ID)
-		if !slices.Contains(s.Snippets, n.ID) {
+	selected := selectedIDs(s.Snippets)
+	for _, n := range shared.Data.Ordered() {
+		if !selected[n.ID] {
 			continue
 		}
 		kept = append(kept, n.ID)
@@ -183,7 +193,7 @@ func (m *Manager) syncInstructions(path string) error {
 			continue
 		}
 		copy := *n
-		copy.ID = "shared:" + n.ID
+		copy.ID = sharedPrefix + n.ID
 		copy.Enabled = true
 		copy.Order = len(out.Data.Snippets)
 		out.Data.Snippets = append(out.Data.Snippets, copy)

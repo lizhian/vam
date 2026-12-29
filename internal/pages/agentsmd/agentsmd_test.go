@@ -281,7 +281,7 @@ func TestDragReordersSnippets(t *testing.T) {
 	if err := d.Release(to.X+to.Width/2, to.Y+to.Height/2, gfx.PointerButtonPrimary); err != nil {
 		t.Fatal(err)
 	}
-	if p.store.Data.Entries()[0].ID != id {
+	if p.store.Data.Ordered()[0].ID != id {
 		t.Fatal("drag did not reorder")
 	}
 	b, _ := os.ReadFile(p.store.Config.Target)
@@ -292,7 +292,7 @@ func TestDragReordersSnippets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if restored.Data.Entries()[0].ID != id {
+	if restored.Data.Ordered()[0].ID != id {
 		t.Fatal("drag order was not persisted")
 	}
 	// Dropping the first item into the list's empty space moves it to the end.
@@ -307,7 +307,7 @@ func TestDragReordersSnippets(t *testing.T) {
 	if err := d.Release(x, y, gfx.PointerButtonPrimary); err != nil {
 		t.Fatal(err)
 	}
-	if p.store.Data.Entries()[1].ID != id {
+	if p.store.Data.Ordered()[1].ID != id {
 		t.Fatal("drag to end failed")
 	}
 	b, _ = os.ReadFile(p.store.Config.Target)
