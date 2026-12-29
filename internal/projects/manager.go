@@ -2,7 +2,6 @@
 package projects
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -17,6 +16,7 @@ type Config struct {
 	Root, Codex, Pi, Skills, LegacySkills string
 	Instructions                          instructions.Config
 }
+
 type Project struct {
 	Path          string
 	Tools         []string
@@ -27,12 +27,15 @@ type Project struct {
 	TempDirRel    string
 	LastActive    time.Time
 }
+
 type SkillRef struct{ Source, Name string }
+
 type Skill struct {
 	SkillRef
 	SourceLabel               string
 	Enabled, Global, Selected bool
 }
+
 type ProjectSummary struct {
 	Skills       int
 	Snippets     int
@@ -49,28 +52,10 @@ type View struct {
 	Initialized, Paused bool
 	Retained            []instructions.Snippet
 }
+
 type Snippet struct {
 	ID, Name, Body            string
 	Enabled, Global, Selected bool
-}
-type selection struct {
-	Takeover     *instructions.Observation `json:"takeover,omitempty"`
-	Snippets     []string                  `json:"snippets,omitempty"`
-	Instructions bool                      `json:"instructions,omitempty"`
-	Skills       []SkillRef                `json:"skills,omitempty"`
-	Managed      []SkillRef                `json:"managed,omitempty"`
-}
-type snapshot struct {
-	Version              int                   `json:"version"`
-	Projects             map[string]*selection `json:"projects"`
-	TempConversationDirs []TempConversationDir `json:"tempConversationDirs,omitempty"`
-}
-
-func (m *Manager) Document(ref SkillRef) (domain.Document, error) {
-	if m.library == nil {
-		return domain.Document{}, domain.ErrUnsupported
-	}
-	return m.library.Document(ref.Source, ref.Name, "SKILL.md")
 }
 
 type Manager struct {
@@ -79,56 +64,11 @@ type Manager struct {
 	data    snapshot
 }
 
-func Open(config Config, library domain.SkillReader) (*Manager, error) {
-	m := &Manager{config: config, library: library, data: snapshot{Version: 1, Projects: map[string]*selection{}}}
-	b, err := os.ReadFile(filepath.Join(config.Root, "projects.json"))
-	if err == nil {
-		var data snapshot
-		if err = json.Unmarshal(b, &data); err != nil {
-			return nil, err
-		}
-		m.data = data
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+func (m *Manager) Document(ref SkillRef) (domain.Document, error) {
+	if m.library == nil {
+		return domain.Document{}, domain.ErrUnsupported
 	}
-	if m.data.Version != 1 || m.data.Projects == nil {
-		return nil, errors.New("不支持或损坏的项目配置")
-	}
-	for path, s := range m.data.Projects {
-		if !filepath.IsAbs(path) || filepath.Clean(path) != path || s == nil {
-			return nil, errors.New("无效项目记录")
-		}
-		for _, ref := range append(append([]SkillRef{}, s.Skills...), s.Managed...) {
-			if !validRef(ref) {
-				return nil, errors.New("无效技能记录")
-			}
-		}
-	}
-	if err := validateTempConversationDirs(m.data.TempConversationDirs); err != nil {
-		return nil, err
-	}
-	return m, nil
-}
-
-func validRef(ref SkillRef) bool {
-	return domain.ValidSourceName(ref.Source) && domain.ValidSkillName(ref.Name)
-}
-func readJSON(path string, v any) error {
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(b, v)
-}
-func (m *Manager) save() error {
-	data, err := json.MarshalIndent(m.data, "", "  ")
-	if err != nil {
-		return err
-	}
-	return storage.WriteFileAtomic(filepath.Join(m.config.Root, "projects.json"), data)
+	return m.library.Document(ref.Source, ref.Name, "SKILL.md")
 }
 
 func existing(path string) error {
@@ -191,6 +131,7 @@ func (m *Manager) View(path string) (View, error) {
 	}
 	return v, nil
 }
+
 func (m *Manager) SetSkill(path, source, name string, on bool) error {
 	path = filepath.Clean(path)
 	if err := existing(path); err != nil {
@@ -221,32 +162,19 @@ func (m *Manager) SetSkill(path, source, name string, on bool) error {
 	if !found {
 		return domain.ErrNoSkills
 	}
-	s := m.data.Projects[path]
-	if s == nil {
-		s = &selection{}
-		m.data.Projects[path] = s
-	}
-	var next []SkillRef
-	for _, r := range s.Skills {
-		if r != ref {
-			next = append(next, r)
-		}
-	}
+	s := m.editSelection(path)
 	if on {
 		if err := m.library.CanEnable(ref.Source, ref.Name); err != nil {
 			return err
 		}
-		next = append(next, ref)
+		// Persist ownership before creating a link, so cleanup can retry.
+		s.Managed = choose(s.Managed, ref, true)
 	}
-	s.Skills = next
-	// Persist ownership/cleanup intent before creating the link (crash recovery).
-	if on {
-		s.Managed = append(s.Managed, ref)
-	}
-	if err := m.save(); err != nil {
+	s.Skills = choose(s.Skills, ref, on)
+	if err := m.saveSelection(path, s); err != nil {
 		return err
 	}
-	return m.syncProject(path, s, catalog)
+	return m.syncProject(path, catalog)
 }
 
 // Sync reconciles configured projects independently; unavailable roots are never created.
@@ -256,16 +184,17 @@ func (m *Manager) Sync() map[string]error {
 		return results
 	}
 	catalog := m.catalog()
-	for path, s := range m.data.Projects {
-		results[path] = m.syncProject(path, s, catalog)
+	for path := range m.data.Projects {
+		results[path] = m.syncProject(path, catalog)
 	}
 	return results
 }
 
-func (m *Manager) syncProject(path string, s *selection, catalog domain.Catalog) error {
+func (m *Manager) syncProject(path string, catalog domain.Catalog) error {
+	s := m.data.Projects[path]
 	var skillErr, instructionErr error
 	if catalog.Err == nil {
-		skillErr = m.syncSkills(path, s, catalog.Sources)
+		skillErr = m.syncSkills(path, catalog.Sources)
 	} else if len(s.Skills)+len(s.Managed) > 0 {
 		skillErr = catalog.Err
 	}
@@ -273,12 +202,13 @@ func (m *Manager) syncProject(path string, s *selection, catalog domain.Catalog)
 		if err := existing(path); err != nil {
 			return errors.Join(skillErr, err)
 		}
-		instructionErr = m.syncInstructions(path, s)
+		instructionErr = m.syncInstructions(path)
 	}
 	return errors.Join(skillErr, instructionErr)
 }
 
-func (m *Manager) syncSkills(path string, s *selection, sources []domain.Source) error {
+func (m *Manager) syncSkills(path string, sources []domain.Source) error {
+	s := m.editSelection(path)
 	statuses := map[SkillRef]domain.Skill{}
 	for _, source := range sources {
 		for _, skill := range source.Skills {
@@ -297,7 +227,7 @@ func (m *Manager) syncSkills(path string, s *selection, sources []domain.Source)
 		}
 	}
 	s.Skills = active
-	if err := m.save(); err != nil {
+	if err := m.saveSelection(path, s); err != nil {
 		return err
 	}
 	if err := existing(path); err != nil {
@@ -345,7 +275,7 @@ func (m *Manager) syncSkills(path string, s *selection, sources []domain.Source)
 	}
 	s.Skills = kept
 	s.Managed = managed
-	if err := m.save(); err != nil {
+	if err := m.saveSelection(path, s); err != nil {
 		failures = append(failures, err)
 	}
 	return errors.Join(failures...)

@@ -106,18 +106,15 @@ func (m *Manager) SaveTempConversationDir(originalPath string, dir TempConversat
 		}
 	}
 
-	prev := slices.Clone(m.data.TempConversationDirs)
+	data := m.data
+	data.TempConversationDirs = slices.Clone(data.TempConversationDirs)
 	next := TempConversationDir{Name: name, Path: cleanPath}
 	if editIdx >= 0 {
-		m.data.TempConversationDirs[editIdx] = next
+		data.TempConversationDirs[editIdx] = next
 	} else {
-		m.data.TempConversationDirs = append(m.data.TempConversationDirs, next)
+		data.TempConversationDirs = append(data.TempConversationDirs, next)
 	}
-	if err := m.save(); err != nil {
-		m.data.TempConversationDirs = prev
-		return err
-	}
-	return nil
+	return m.commit(data)
 }
 
 // DeleteTempConversationDir removes the matching rule without altering any
@@ -140,11 +137,7 @@ func (m *Manager) DeleteTempConversationDir(path string) error {
 	if !removed {
 		return nil
 	}
-	prev := m.data.TempConversationDirs
-	m.data.TempConversationDirs = next
-	if err := m.save(); err != nil {
-		m.data.TempConversationDirs = prev
-		return err
-	}
-	return nil
+	data := m.data
+	data.TempConversationDirs = next
+	return m.commit(data)
 }

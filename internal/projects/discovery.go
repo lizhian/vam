@@ -18,6 +18,17 @@ import (
 	"github.com/lizhian/vam/internal/storage"
 )
 
+func readJSON(path string, v any) error {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, v)
+}
+
 func recordTime(dst map[string]time.Time, path string, ts time.Time) {
 	if !ts.IsZero() && ts.After(dst[path]) {
 		dst[path] = ts

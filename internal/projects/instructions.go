@@ -16,12 +16,14 @@ func (m *Manager) output(path string) (*instructions.Store, error) {
 	key := fmt.Sprintf("%x", sha256.Sum256([]byte(path)))
 	return instructions.Open(instructions.Config{Root: filepath.Join(m.config.Root, "outputs", key), Target: filepath.Join(path, "AGENTS.md")})
 }
+
 func (m *Manager) shared() (*instructions.Store, error) {
 	if m.config.Instructions.Root == "" {
 		return &instructions.Store{Data: instructions.Snapshot{Version: 2}}, nil
 	}
 	return instructions.Open(m.config.Instructions)
 }
+
 func (m *Manager) instructionView(path string, v *View) error {
 	shared, err := m.shared()
 	if err != nil {
@@ -50,6 +52,7 @@ func (m *Manager) instructionView(path string, v *View) error {
 	}
 	return nil
 }
+
 func (m *Manager) Observe(path string) (instructions.Observation, error) {
 	if err := existing(path); err != nil {
 		return instructions.Observation{}, err
@@ -78,6 +81,7 @@ func (m *Manager) TakeoverSnippet(path string, observed instructions.Observation
 	}
 	return m.takeover(path, observed, id)
 }
+
 func (m *Manager) takeover(path string, observed instructions.Observation, id string) error {
 	if err := existing(path); err != nil {
 		return err
@@ -93,21 +97,19 @@ func (m *Manager) takeover(path string, observed instructions.Observation, id st
 	if now.Digest != observed.Digest {
 		return instructions.ErrConflict
 	}
-	s := m.data.Projects[path]
-	if s == nil {
-		s = &selection{}
-		m.data.Projects[path] = s
-	}
+	s := m.editSelection(path)
 	s.Instructions = true
-	if id != "" && !slices.Contains(s.Snippets, id) {
-		s.Snippets = append(s.Snippets, id)
+	if id != "" {
+		s.Snippets = choose(s.Snippets, id, true)
 	}
+	observed.Body = slices.Clone(observed.Body)
 	s.Takeover = &observed
-	if err = m.save(); err != nil {
+	if err = m.saveSelection(path, s); err != nil {
 		return err
 	}
-	return m.syncInstructions(path, s)
+	return m.syncInstructions(path)
 }
+
 func (m *Manager) SetSnippet(path, id string, on bool) error {
 	if err := existing(path); err != nil {
 		return err
@@ -130,21 +132,17 @@ func (m *Manager) SetSnippet(path, id string, on bool) error {
 	if !out.Data.Initialized {
 		return ErrTakeover
 	}
-	s := m.data.Projects[path]
-	if s == nil {
-		s = &selection{Instructions: true}
-		m.data.Projects[path] = s
-	}
-	s.Snippets = slices.DeleteFunc(s.Snippets, func(v string) bool { return v == id })
-	if on {
-		s.Snippets = append(s.Snippets, id)
-	}
-	if err = m.save(); err != nil {
+	s := m.editSelection(path)
+	s.Instructions = true
+	s.Snippets = choose(s.Snippets, id, on)
+	if err = m.saveSelection(path, s); err != nil {
 		return err
 	}
-	return m.syncInstructions(path, s)
+	return m.syncInstructions(path)
 }
-func (m *Manager) syncInstructions(path string, s *selection) error {
+
+func (m *Manager) syncInstructions(path string) error {
+	s := m.editSelection(path)
 	out, err := m.output(path)
 	if err != nil {
 		return err
@@ -191,11 +189,12 @@ func (m *Manager) syncInstructions(path string, s *selection) error {
 		out.Data.Snippets = append(out.Data.Snippets, copy)
 	}
 	s.Snippets = kept
-	if err = m.save(); err != nil {
+	if err = m.saveSelection(path, s); err != nil {
 		return err
 	}
 	return out.Generate()
 }
+
 func (m *Manager) Resolve(path string, observed instructions.Observation, keep bool) error {
 	if err := existing(path); err != nil {
 		return err
@@ -207,8 +206,8 @@ func (m *Manager) Resolve(path string, observed instructions.Observation, keep b
 	if err = out.Resolve(observed, keep); err != nil {
 		return err
 	}
-	if s := m.data.Projects[path]; s != nil {
-		return m.syncInstructions(path, s)
+	if m.data.Projects[path] != nil {
+		return m.syncInstructions(path)
 	}
 	return nil
 }
