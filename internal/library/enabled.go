@@ -3,6 +3,9 @@ package library
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/lizhian/vam/internal/domain"
 )
@@ -67,15 +70,33 @@ func (l *Library) SetEnabled(source, skill string, enabled bool) error {
 }
 
 // pruneEnabled removes only owned links for skills a successful update removed.
-func (l *Library) pruneEnabled(current domain.Source, previous []domain.Skill) error {
+// The old tree has moved. Its absolute SKILL.md links now point at the new
+// version, so use the presence of the old entry without following it.
+func (l *Library) pruneEnabled(current domain.Source, previous string) error {
+	entries, err := os.ReadDir(previous)
+	if err != nil {
+		return err
+	}
 	kept := make(map[string]bool, len(current.Skills))
 	for _, skill := range current.Skills {
 		kept[skill.Name] = true
 	}
 	var failures []error
-	for _, skill := range previous {
-		if !kept[skill.Name] {
-			if err := l.links.RemoveIfOwned(current.Name, skill.Name); err != nil {
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || strings.HasPrefix(name, ".") || kept[name] {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(previous, name, domain.SkillFile))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		if info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			if err := l.links.RemoveIfOwned(current.Name, name); err != nil {
 				failures = append(failures, err)
 			}
 		}

@@ -187,11 +187,55 @@ func TestBatchUpdateKeepsIdentityFromBeforeTheFirstDownload(t *testing.T) {
 	}
 }
 
+// An existing skill may use an absolute link to a file in its own directory.
+// Moving the old source into a backup changes what that link resolves to.
+func makeAbsoluteEntry(t *testing.T, dir string) {
+	t.Helper()
+	entry := filepath.Join(dir, domain.SkillFile)
+	target := filepath.Join(dir, "notes.md")
+	if err := os.Rename(entry, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, entry); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUpdateReplacesAbsoluteEntryWithoutReadingMovedDocuments(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	if err := l.Install(t.Context(), "a/b", nil); err != nil {
+		t.Fatal(err)
+	}
+	makeAbsoluteEntry(t, filepath.Join(l.config.Root, "a@b", "tdd"))
+	if err := l.SetEnabled("a@b", "tdd", true); err != nil {
+		t.Fatal(err)
+	}
+	if doc, err := l.Document("a@b", "tdd", domain.SkillFile); err != nil || doc.Body == "" {
+		t.Fatalf("valid entry: %+v, %v", doc, err)
+	}
+	if err := l.UpdateSource(t.Context(), "a@b", nil).Err; err != nil {
+		t.Error(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(l.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	catalog := reopened.Catalog()
+	if catalog.Err != nil || len(catalog.Sources) != 1 || len(catalog.Sources[0].Skills) != 2 || !catalog.Sources[0].Skills[1].Enabled {
+		t.Fatalf("lost published state: %+v", catalog)
+	}
+}
+
 func TestRestartFinishesPruningAfterPublication(t *testing.T) {
 	l := newLibrary(t, twoSkills())
 	if err := l.Install(t.Context(), "a/b", nil); err != nil {
 		t.Fatal(err)
 	}
+	makeAbsoluteEntry(t, filepath.Join(l.config.Root, "a@b", "code-review"))
 	if err := l.SetEnabled("a@b", "", true); err != nil {
 		t.Fatal(err)
 	}

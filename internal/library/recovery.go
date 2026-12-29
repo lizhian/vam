@@ -117,11 +117,7 @@ func (l *Library) finishUpdate(work, source, address string) error {
 		return fmt.Errorf("无法确认更新结果，保留备份：%s", work)
 	}
 	if l.config.EnabledDir != "" {
-		previous, err := scanSkills(filepath.Join(work, source))
-		if err != nil {
-			return err
-		}
-		if err := l.pruneEnabled(current.Source, previous); err != nil {
+		if err := l.pruneEnabled(current.Source, filepath.Join(work, source)); err != nil {
 			return fmt.Errorf("技能已更新，清理已移除技能的软链失败: %w", err)
 		}
 	}
