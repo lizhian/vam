@@ -42,9 +42,12 @@ func (l SkillLinks) RewriteRoot(oldRoot string) error {
 			continue
 		}
 		linkPath := filepath.Join(l.dir, entry.Name())
-		resolved, err := linkTarget(linkPath)
+		resolved, traversable, err := linkTarget(linkPath)
 		if err != nil {
 			failures = append(failures, err)
+			continue
+		}
+		if !traversable {
 			continue
 		}
 		rel := RelativeTo(oldRoot, resolved)
@@ -171,6 +174,15 @@ func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
 		}
 	}
 	for _, link := range links {
+		// With the final directory now in place, repair a pre-existing
+		// unusable current link before retiring the legacy one.
+		state, err := link.new.inspect()
+		if err != nil {
+			return err
+		}
+		if err := link.new.ensureUsable(state); err != nil {
+			return fmt.Errorf("迁移后的软链不可用，保留旧链接：%w", err)
+		}
 		if err := link.old.removeIfOwned(); err != nil {
 			return err
 		}
@@ -207,7 +219,9 @@ func (l SkillLinks) planLinkMigration(old, name string, skills []domain.Skill) (
 				}
 				return nil, err
 			}
-			if !state.owned() {
+			// Missing legacy targets are normal after an interrupted rename,
+			// but a broken traversal was never an effective enabled link.
+			if state != linkOwned && state != linkDangling {
 				continue
 			}
 			next := l.link(name, skill.Name, "@")

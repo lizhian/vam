@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/lizhian/vam/internal/domain"
@@ -69,16 +70,58 @@ func (l SkillLinks) link(source, skill, sep string) skillLink {
 	return skillLink{path: filepath.Join(l.dir, linkName(source, skill, sep)), target: filepath.Join(l.root, source, skill)}
 }
 
-// Ownership must survive removal of the target. Never EvalSymlinks here.
-func linkTarget(link string) (string, error) {
-	target, err := os.Readlink(link)
+// Ownership must survive a missing skill, but lexical cleaning must
+// never turn a redirected parent into an owned path. Check each ".."
+// against the OS before losing that information. Ordinary direct targets
+// require no additional lookups.
+func linkTarget(link string) (target string, traversable bool, err error) {
+	raw, err := os.Readlink(link)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(filepath.Dir(link), target)
+	if !filepath.IsAbs(raw) {
+		raw = filepath.Dir(link) + string(filepath.Separator) + raw
 	}
-	return filepath.Clean(target), nil
+	target = filepath.Clean(raw)
+	if !strings.Contains(raw, "..") {
+		return target, true, nil
+	}
+	path := filepath.ToSlash(raw) + "/"
+	for offset := 0; ; {
+		i := strings.Index(path[offset:], "/../")
+		if i < 0 {
+			return target, true, nil
+		}
+		i += offset
+		offset = i + 3
+		step := filepath.FromSlash(path[:offset])
+		reached, err := os.Stat(step)
+		if errors.Is(err, os.ErrNotExist) {
+			// A missing intermediate component does not make a link
+			// usable evidence for migration. A dangling redirect is foreign.
+			before, statErr := os.Lstat(filepath.FromSlash(path[:i]))
+			if statErr == nil && before.Mode()&os.ModeSymlink != 0 {
+				return "", false, nil
+			}
+			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+				return "", false, statErr
+			}
+			return target, false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		expected, err := os.Stat(filepath.Clean(step))
+		if errors.Is(err, os.ErrNotExist) {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		if !os.SameFile(reached, expected) {
+			return "", false, nil
+		}
+	}
 }
 
 type linkState uint8
@@ -86,11 +129,14 @@ type linkState uint8
 const (
 	linkMissing linkState = iota
 	linkOwned
-	linkBroken
+	linkDangling // canonical target currently absent, e.g. after a directory rename
+	linkBroken   // an intermediate component is missing
 	linkForeign
 )
 
-func (state linkState) owned() bool { return state == linkOwned || state == linkBroken }
+func (state linkState) owned() bool {
+	return state == linkOwned || state == linkDangling || state == linkBroken
+}
 
 // ENOENT can mean a missing link or an offline parent symlink. A write
 // may rely on absence only if the closest existing ancestor is reachable.
@@ -128,16 +174,19 @@ func (link skillLink) inspect() (linkState, error) {
 // A lexically owned link can be broken (missing/..) or reach a different
 // tree. Broken links are still ours to repair or remove. Redirects are not.
 func (link skillLink) destination() (linkState, error) {
-	actual, err := linkTarget(link.path)
+	actual, traversable, err := linkTarget(link.path)
 	if err != nil {
 		return 0, err
 	}
 	if actual != link.target {
 		return linkForeign, nil
 	}
+	if !traversable {
+		return linkBroken, nil
+	}
 	reached, err := os.Stat(link.path)
 	if errors.Is(err, os.ErrNotExist) {
-		return linkBroken, nil
+		return linkDangling, nil
 	}
 	if err != nil {
 		return 0, err
@@ -238,10 +287,21 @@ func (l SkillLinks) Set(source, skill string, on bool) error {
 	if state == linkMissing {
 		return os.Symlink(link.target, link.path)
 	}
+	return link.ensureUsable(state)
+}
+
+// Repair an owned link only after the source is at its final location.
+func (link skillLink) ensureUsable(state linkState) error {
+	if state == linkOwned {
+		return nil
+	}
 	if state == linkBroken {
+		if _, err := os.Stat(link.target); err != nil {
+			return err
+		}
 		return link.replace(link.target)
 	}
-	return nil
+	return fmt.Errorf("软链目标不可用：%s", link.path)
 }
 
 // RemoveIfOwned ignores foreign entries. An unreadable link is different:

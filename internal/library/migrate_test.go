@@ -247,3 +247,44 @@ func TestGeneratedLinkNamesLongerThanTheFilesystemLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyMigrationPreservesActualEnabledState(t *testing.T) {
+	for _, broken := range []string{"old", "new"} {
+		t.Run(broken, func(t *testing.T) {
+			cfg := legacyConfig(t, "___")
+			oldLink := filepath.Join(cfg.EnabledDir, "vam___a___b___tdd")
+			current := filepath.Join(cfg.EnabledDir, "vam@a@b@tdd")
+			name, link := "a@b", current
+			if broken == "old" {
+				name, link = "a___b", oldLink
+				if err := os.Remove(oldLink); err != nil {
+					t.Fatal(err)
+				}
+			}
+			raw := cfg.Root + filepath.FromSlash("/missing/../"+name+"/tdd")
+			if err := os.Symlink(raw, link); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				l, err := New(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := l.Catalog()
+				if err := l.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if got.Err != nil || len(got.Sources) != 1 || len(got.Sources[0].Skills) != 1 || got.Sources[0].Skills[0].Enabled != (broken == "new") {
+					t.Fatalf("changed enablement: %+v", got)
+				}
+			}
+			if broken == "old" {
+				if dest, err := os.Readlink(oldLink); err != nil || dest != raw {
+					t.Fatalf("changed unusable legacy link: %q %v", dest, err)
+				}
+			} else if _, err := os.Lstat(oldLink); !os.IsNotExist(err) {
+				t.Fatalf("left obsolete link: %v", err)
+			}
+		})
+	}
+}

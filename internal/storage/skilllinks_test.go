@@ -31,7 +31,7 @@ func TestOwnedLinkMustActuallyReachTheSkill(t *testing.T) {
 }
 
 func TestRetryRepairsAnOwnedBrokenLinkOnly(t *testing.T) {
-	for _, kind := range []string{"broken", "redirected", "missing document"} {
+	for _, kind := range []string{"broken", "redirected", "missing external destination", "missing document"} {
 		t.Run(kind, func(t *testing.T) {
 			base := t.TempDir()
 			root := filepath.Join(base, "library")
@@ -41,10 +41,14 @@ func TestRetryRepairsAnOwnedBrokenLinkOnly(t *testing.T) {
 			writeFile(t, filepath.Join(target, "SKILL.md"), "review")
 			expected := root + filepath.FromSlash("/missing/../source/review")
 			switch kind {
-			case "redirected":
+			case "redirected", "missing external destination":
 				// Lexically identical, but the OS reaches a different tree.
 				other := filepath.Join(base, "other")
-				writeFile(t, filepath.Join(other, "source", "review", "SKILL.md"), "other")
+				if kind == "redirected" {
+					writeFile(t, filepath.Join(other, "source", "review", "SKILL.md"), "other")
+				} else if err := os.MkdirAll(filepath.Join(other, "source"), 0700); err != nil {
+					t.Fatal(err)
+				}
 				if err := os.Mkdir(filepath.Join(other, "sub"), 0700); err != nil {
 					t.Fatal(err)
 				}
@@ -60,7 +64,7 @@ func TestRetryRepairsAnOwnedBrokenLinkOnly(t *testing.T) {
 			if links.Enabled("source", "review") {
 				t.Fatal("unexpectedly enabled")
 			}
-			if kind == "redirected" {
+			if kind == "redirected" || kind == "missing external destination" {
 				if err := links.RemoveIfOwned("source", "review"); err != nil {
 					t.Error(err)
 				}
