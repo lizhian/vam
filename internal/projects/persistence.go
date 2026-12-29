@@ -17,8 +17,8 @@ type selection struct {
 	Takeover     *instructions.Observation `json:"takeover,omitempty"`
 	Snippets     []string                  `json:"snippets,omitempty"`
 	Instructions bool                      `json:"instructions,omitempty"`
-	Skills       []SkillRef                `json:"skills,omitempty"`
-	Managed      []SkillRef                `json:"managed,omitempty"`
+	Skills       []domain.SkillRef         `json:"skills,omitempty"`
+	Managed      []domain.SkillRef         `json:"managed,omitempty"`
 }
 
 type snapshot struct {
@@ -47,9 +47,9 @@ func Open(config Config, library domain.SkillReader) (*Manager, error) {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path || s == nil {
 			return nil, errors.New("无效项目记录")
 		}
-		for _, refs := range [][]SkillRef{s.Skills, s.Managed} {
+		for _, refs := range [][]domain.SkillRef{s.Skills, s.Managed} {
 			for _, ref := range refs {
-				if !validRef(ref) {
+				if !ref.Valid() {
 					return nil, errors.New("无效技能记录")
 				}
 			}
@@ -59,10 +59,6 @@ func Open(config Config, library domain.SkillReader) (*Manager, error) {
 		return nil, err
 	}
 	return m, nil
-}
-
-func validRef(ref SkillRef) bool {
-	return domain.ValidSourceName(ref.Source) && domain.ValidSkillName(ref.Name)
 }
 
 // editSelection detaches all mutable slices. A failed write must never leave

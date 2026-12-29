@@ -13,6 +13,15 @@ import (
 	"time"
 )
 
+// SkillRef is the stable identity of a skill in a catalog, independent of
+// sort position and display label. Field names are the v1 project wire format.
+type SkillRef struct {
+	Source string `json:"Source"`
+	Name   string `json:"Name"`
+}
+
+func (ref SkillRef) Valid() bool { return ValidSourceName(ref.Source) && ValidSkillName(ref.Name) }
+
 // Skill is one skill a source provides, named as its directory is.
 type Skill struct {
 	Name    string

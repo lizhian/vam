@@ -1685,3 +1685,47 @@ func TestOnlyTheVisiblePageCanSupplyTextInput(t *testing.T) {
 		t.Error("navigation did not restore the right owner")
 	}
 }
+
+func TestSkillsFoldingAndIdentityFollowTheSourceAfterRemoval(t *testing.T) {
+	_, driver := newWindow(t)
+	clickLabel(t, driver, "排查")
+	before := hitByLabel(t, driver, "research").ID
+	clickLabel(t, driver, "删除来源")
+	clickLabel(t, driver, "确认删除")
+	var found bool
+	for _, hit := range driver.Snapshot().Hits {
+		if hit.Label == "diagnosing-bugs" {
+			t.Error("removal expanded the previously folded source")
+		}
+		if hit.Label == "research" {
+			found = true
+			if hit.ID != before {
+				t.Error("unrelated skill lost its stable identity")
+			}
+		}
+	}
+	if !found {
+		t.Error("unrelated source inherited the removed row's fold state")
+	}
+}
+
+func TestSkillsIdentitySurvivesSortAfterEnabling(t *testing.T) {
+	_, driver := newWindow(t)
+	before := hitByLabel(t, driver, "tdd").ID
+	clickLabel(t, driver, "启用技能 开发/tdd")
+	if after := hitByLabel(t, driver, "tdd").ID; after != before {
+		t.Fatalf("identity changed on sort: %v -> %v", before, after)
+	}
+}
+
+func TestSkillsSelectionAndDocumentFollowExternalRemovalOnRefresh(t *testing.T) {
+	store := domain.NewMemory()
+	_, driver := newWindowWith(t, store)
+	if err := store.Remove("开发"); err != nil {
+		t.Fatal(err)
+	}
+	clickLabel(t, driver, "启用技能 调研与写作/research")
+	if drawn(t, driver, "building-with-viva") {
+		t.Fatal("the previous skill's document outlived the selection")
+	}
+}

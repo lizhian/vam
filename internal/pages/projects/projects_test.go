@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lizhian/vam/internal/domain"
 	"github.com/lizhian/vam/internal/instructions"
 	model "github.com/lizhian/vam/internal/projects"
 	"github.com/vivaui/viva/gfx"
@@ -236,12 +237,12 @@ func TestWorktreeTreeGroupingVisibilitySortingAndCount(t *testing.T) {
 
 func TestSourceGroupingSortingAndMatching(t *testing.T) {
 	skills := []model.Skill{
-		{SkillRef: model.SkillRef{Source: "z-local", Name: "off"}, SourceLabel: "z-local"},
-		{SkillRef: model.SkillRef{Source: "z-local", Name: "glob"}, SourceLabel: "z-local", Global: true, Enabled: true},
-		{SkillRef: model.SkillRef{Source: "a@repo", Name: "off"}, SourceLabel: "a/repo"},
-		{SkillRef: model.SkillRef{Source: "a@repo", Name: "glob"}, SourceLabel: "a/repo", Global: true, Enabled: true},
-		{SkillRef: model.SkillRef{Source: "a@repo", Name: "added"}, SourceLabel: "a/repo", Selected: true, Enabled: true},
-		{SkillRef: model.SkillRef{Source: "b@repo", Name: "plain"}, SourceLabel: "b/repo"},
+		{SkillRef: domain.SkillRef{Source: "z-local", Name: "off"}, SourceLabel: "z-local"},
+		{SkillRef: domain.SkillRef{Source: "z-local", Name: "glob"}, SourceLabel: "z-local", Global: true, Enabled: true},
+		{SkillRef: domain.SkillRef{Source: "a@repo", Name: "off"}, SourceLabel: "a/repo"},
+		{SkillRef: domain.SkillRef{Source: "a@repo", Name: "glob"}, SourceLabel: "a/repo", Global: true, Enabled: true},
+		{SkillRef: domain.SkillRef{Source: "a@repo", Name: "added"}, SourceLabel: "a/repo", Selected: true, Enabled: true},
+		{SkillRef: domain.SkillRef{Source: "b@repo", Name: "plain"}, SourceLabel: "b/repo"},
 	}
 
 	groups, enabled := buildSourceGroups(skills, nil, nil, nil)

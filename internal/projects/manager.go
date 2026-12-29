@@ -30,10 +30,8 @@ type Project struct {
 	LastActive    time.Time
 }
 
-type SkillRef struct{ Source, Name string }
-
 type Skill struct {
-	SkillRef
+	domain.SkillRef
 	SourceLabel               string
 	Enabled, Global, Selected bool
 }
@@ -66,7 +64,7 @@ type Manager struct {
 	data    snapshot
 }
 
-func (m *Manager) Document(ref SkillRef) (domain.Document, error) {
+func (m *Manager) Document(ref domain.SkillRef) (domain.Document, error) {
 	if m.library == nil {
 		return domain.Document{}, domain.ErrUnsupported
 	}
@@ -113,7 +111,7 @@ func (m *Manager) View(path string) (View, error) {
 	path = filepath.Clean(path)
 	var v View
 	links := storage.ProjectLinks(m.config.Skills, path)
-	selected := map[SkillRef]bool{}
+	selected := map[domain.SkillRef]bool{}
 	if s := m.data.Projects[path]; s != nil {
 		for _, ref := range s.Skills {
 			selected[ref] = true
@@ -125,7 +123,7 @@ func (m *Manager) View(path string) (View, error) {
 			if s.Expired {
 				continue
 			}
-			ref := SkillRef{source.Name, s.Name}
+			ref := domain.SkillRef{Source: source.Name, Name: s.Name}
 			v.Skills = append(v.Skills, Skill{SkillRef: ref, SourceLabel: label, Global: s.Enabled, Selected: selected[ref], Enabled: s.Enabled || (selected[ref] && links.Enabled(ref.Source, ref.Name))})
 		}
 	}
@@ -138,7 +136,7 @@ func (m *Manager) View(path string) (View, error) {
 // A missing entry is evidence of removal only in a complete catalog. Sample
 // data in a fallback catalog cannot authorize filesystem changes at all.
 type skillIndex struct {
-	byRef map[SkillRef]domain.Skill
+	byRef map[domain.SkillRef]domain.Skill
 	err   error
 }
 
@@ -148,10 +146,10 @@ func (m *Manager) skillIndex() skillIndex {
 	if errors.Is(catalog.Err, domain.ErrLibraryUnavailable) {
 		return index
 	}
-	index.byRef = make(map[SkillRef]domain.Skill)
+	index.byRef = make(map[domain.SkillRef]domain.Skill)
 	for _, source := range catalog.Sources {
 		for _, skill := range source.Skills {
-			index.byRef[SkillRef{source.Name, skill.Name}] = skill
+			index.byRef[domain.SkillRef{Source: source.Name, Name: skill.Name}] = skill
 		}
 	}
 	return index
@@ -162,8 +160,8 @@ func (m *Manager) SetSkill(path, source, name string, on bool) error {
 	if err := existing(path); err != nil {
 		return err
 	}
-	ref := SkillRef{source, name}
-	if !validRef(ref) {
+	ref := domain.SkillRef{Source: source, Name: name}
+	if !ref.Valid() {
 		return errors.New("无效技能")
 	}
 	index := m.skillIndex()
@@ -244,7 +242,7 @@ func (m *Manager) syncSkills(path string, index skillIndex) error {
 	s := m.editSelection(path)
 	// Revoke known expired or removed choices even offline. Retain ownership
 	// until cleanup succeeds. An unreadable skill keeps its prior choice.
-	selected := make(map[SkillRef]bool, len(s.Skills))
+	selected := make(map[domain.SkillRef]bool, len(s.Skills))
 	active := s.Skills[:0]
 	for _, ref := range s.Skills {
 		skill, found := index.byRef[ref]
@@ -268,8 +266,8 @@ func (m *Manager) syncSkills(path string, index skillIndex) error {
 		failures = append(failures, err)
 	}
 	// Stable traversal prevents an unchanged map from reordering projects.json.
-	var managed []SkillRef
-	seen := make(map[SkillRef]bool, len(s.Managed))
+	var managed []domain.SkillRef
+	seen := make(map[domain.SkillRef]bool, len(s.Managed))
 	for _, ref := range slices.Concat(s.Skills, s.Managed) {
 		if seen[ref] {
 			continue

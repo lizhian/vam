@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"path"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,39 +33,6 @@ const (
 	paneMin        = 196
 	noticeDuration = 3 * time.Second
 )
-
-// choice is the skill the content column shows. A name alone is not enough: two
-// sources can each hold a skill of the same name.
-type choice struct {
-	source string
-	skill  string
-}
-
-// exists reports whether the chosen skill is still in the library.
-func (c choice) exists(sources []domain.Source) bool {
-	for _, source := range sources {
-		if source.Name != c.source {
-			continue
-		}
-		for _, skill := range source.Skills {
-			if skill.Name == c.skill {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// firstChoice is the first skill the tree draws, or nothing when the library is
-// empty.
-func firstChoice(sources []domain.Source) choice {
-	for _, source := range sources {
-		if len(source.Skills) > 0 {
-			return choice{source: source.Name, skill: source.Skills[0].Name}
-		}
-	}
-	return choice{}
-}
 
 // pendingUpdate is what an update goroutine published for the window thread to
 // apply.
@@ -99,38 +65,27 @@ type notice struct {
 type Page struct {
 	pages.Base
 
-	tree         *gfx.Tree
-	scope        gfx.Scope
-	store        domain.Store
-	invalidator  *app.Invalidator
-	onChange     func()
-	split        ui.SplitterState
-	pane         pages.Pane
-	ids          ids
-	modal        *kit.Modal
-	removeModal  *kit.Modal
-	removeSource string
-	treeView     kit.Tree
-
-	sources            []domain.Source
-	branches           []kit.Branch
-	lowerLabels        []string
-	lowerSkills        [][]string
-	spec               kit.TreeSpec
-	search             pages.SearchField
-	repo               ui.Field
-	collapsed          map[int]bool
-	foldOverride       bool
-	folder             pages.FolderOpener
-	sourceUpdates      []kit.IconButtonSpec
-	branchSwitchLabels []string
-	leafSwitchLabels   [][]string
-	branchSwitchIDs    []gfx.ID
-	leafSwitchIDs      [][]gfx.ID
-	chosen             choice
-	characterLabel     string
-	expirySlot         ui.Box
-	expiryVisible      bool
+	tree                       *gfx.Tree
+	scope                      gfx.Scope
+	store                      domain.Store
+	invalidator                *app.Invalidator
+	onChange                   func()
+	split                      ui.SplitterState
+	pane                       pages.Pane
+	ids                        ids
+	modal                      *kit.Modal
+	removeModal                *kit.Modal
+	removeSource, removePrompt string
+	sources                    []sourceRow
+	search                     pages.SearchField
+	repo                       ui.Field
+	collapsed                  map[string]bool
+	foldOverride               bool
+	folder                     pages.FolderOpener
+	chosen                     *skillRow
+	characterLabel             string
+	expirySlot                 ui.Box
+	expiryVisible              bool
 
 	// installing is true from the press that starts an install until its result
 	// has been applied; cancel stops the one in flight.
@@ -206,24 +161,7 @@ func New(tree *gfx.Tree, scope gfx.Scope, store domain.Store, invalidator *app.I
 	p.modal = kit.NewModal(tree, scope, "install")
 	p.removeModal = kit.NewModal(tree, scope, "remove")
 	p.pane = pages.Pane{Split: &p.split, Min: paneMin, Draw: p.drawPane}
-	// The callbacks are made once: they read the page, so they follow a reload
-	// without being rebuilt.
-	p.spec = kit.TreeSpec{
-		Visible:      func(branch, leaf int) bool { return p.match(branch, leaf) },
-		Open:         p.branchOpen,
-		OnToggle:     p.toggleBranch,
-		BranchAction: p.drawSourceActions,
-		LeafAction:   p.drawSkillSwitch,
-		Expired:      func(branch, leaf int) bool { return p.sources[branch].Skills[leaf].Expired },
-		Chosen: func(branch, leaf int) bool {
-			skill := p.sources[branch].Skills[leaf]
-			return skill.Name == p.chosen.skill && p.sources[branch].Name == p.chosen.source
-		},
-		OnChoose: func(branch, leaf int) {
-			p.chosen = choice{source: p.sources[branch].Name, skill: p.sources[branch].Skills[leaf].Name}
-			p.load()
-		},
-	}
+	p.collapsed = make(map[string]bool)
 	p.reloadSources()
 	p.load()
 	return p
@@ -231,83 +169,13 @@ func New(tree *gfx.Tree, scope gfx.Scope, store domain.Store, invalidator *app.I
 
 // libraryChanged applies a completed operation on the window thread. Partial
 // failures can also change the actual links or installed sources.
-func (p *Page) libraryChanged() {
+// Link-only edits preserve the reading position unless the selection changed.
+func (p *Page) libraryChanged(contentsChanged bool) {
+	previous := p.chosen
 	p.reloadSources()
 	p.onChange()
-}
-
-func (p *Page) reloadSources() {
-	catalog := p.store.Catalog()
-	p.sources = catalog.Sources
-	// An operation result already describes its own success or failure.
-	if p.notice.text == "" && catalog.Err != nil && !errors.Is(catalog.Err, domain.ErrLibraryUnavailable) {
-		p.notice = notice{text: "读取技能库失败：" + catalog.Err.Error(), failed: true}
-	}
-	enabled, total := 0, 0
-	for _, source := range p.sources {
-		total += len(source.Skills)
-		for _, skill := range source.Skills {
-			if skill.Enabled && !skill.Expired {
-				enabled++
-			}
-		}
-	}
-	p.skillCount = fmt.Sprintf("%d/%d", enabled, total)
-	for i := range p.sources {
-		slices.SortFunc(p.sources[i].Skills, compareSkills)
-	}
-	branches := p.tree.Sub(p.scope, p.tree.Name("branches"))
-	branchHovers := p.tree.Sub(p.scope, p.tree.Name("branch-hovers"))
-	leaves := make([]gfx.Scope, len(p.sources))
-	branchSwitches := p.tree.Sub(p.scope, p.tree.Name("source-switches"))
-	p.branchSwitchIDs = make([]gfx.ID, len(p.sources))
-	p.leafSwitchIDs = make([][]gfx.ID, len(p.sources))
-	p.branchSwitchLabels = make([]string, len(p.sources))
-	p.sourceUpdates = make([]kit.IconButtonSpec, len(p.sources))
-	p.leafSwitchLabels = make([][]string, len(p.sources))
-	p.branches = make([]kit.Branch, len(p.sources))
-	p.lowerLabels = make([]string, len(p.sources))
-	p.lowerSkills = make([][]string, len(p.sources))
-	for i, source := range p.sources {
-		label := source.Label()
-		leaves[i] = p.tree.Sub(p.scope, p.tree.Name(source.Name))
-		leafScope := p.tree.Sub(branchSwitches, p.tree.Name(source.Name))
-		p.branchSwitchIDs[i] = p.tree.ID(branchSwitches, source.Name)
-		p.branchSwitchLabels[i] = "启用来源 " + label
-		if source.Repo != "" {
-			scope := p.tree.Sub(branches, p.tree.Name(source.Name))
-			p.sourceUpdates[i] = kit.IconButtonSpec{
-				ID: p.tree.ID(scope, "update"), Label: "更新来源 " + label, Icon: icons.RefreshCw,
-			}
-		}
-		p.leafSwitchIDs[i] = make([]gfx.ID, len(source.Skills))
-		p.leafSwitchLabels[i] = make([]string, len(source.Skills))
-		p.lowerLabels[i] = strings.ToLower(label)
-		p.lowerSkills[i] = make([]string, len(source.Skills))
-		names := make([]string, len(source.Skills))
-		for j, skill := range source.Skills {
-			names[j] = skill.Name
-			p.lowerSkills[i][j] = strings.ToLower(skill.Name)
-			p.leafSwitchIDs[i][j] = p.tree.ID(leafScope, skill.Name)
-			p.leafSwitchLabels[i][j] = "启用技能 " + label + "/" + skill.Name
-		}
-		p.branches[i] = kit.Branch{Name: label, Leaves: names}
-	}
-	p.treeView = kit.Tree{
-		ScrollID:      p.tree.ID(p.scope, "list-scroll"),
-		BranchID:      branches.At,
-		BranchHoverID: branchHovers.At,
-		LeafID:        func(branch, leaf int) gfx.ID { return leaves[branch].At(leaf) },
-	}
-	p.spec.Branches = p.branches
-	// An empty library and a search that matched nothing are different states,
-	// and saying the wrong one sends the reader looking in the wrong place.
-	p.spec.Empty = "没有匹配的来源或技能"
-	if len(p.sources) == 0 {
-		p.spec.Empty = "还没有安装任何技能来源"
-	}
-	if !p.chosen.exists(p.sources) {
-		p.chosen = firstChoice(p.sources)
+	if contentsChanged || previous == nil || p.chosen == nil || previous.SkillRef != p.chosen.SkillRef {
+		p.load()
 	}
 }
 
@@ -316,8 +184,8 @@ func (p *Page) Name() string { return "Skills" }
 
 // Title is the selected skill, or the page's own name when nothing is selected.
 func (p *Page) Title() string {
-	if p.chosen.skill != "" {
-		return p.chosen.skill
+	if p.chosen != nil {
+		return p.chosen.Name
 	}
 	return p.Name()
 }
@@ -337,7 +205,7 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 		case p.main.ErrorText != "":
 			ui.Text(f, "读取技能文档失败").FontSize(22).Bold()
 			ui.Paragraph(f, p.main.ErrorText, 3).FontSize(13).Color(theme.Danger)
-		case p.chosen.skill == "":
+		case p.chosen == nil:
 			ui.Text(f, p.Title()).FontSize(22).Bold()
 			ui.Paragraph(f, "从左边选一个技能。", 2).FontSize(13).Muted()
 		default:
@@ -388,12 +256,12 @@ func (p *Page) Overlay(canvas *gfx.Canvas, theme gfx.Theme) {
 // next click.
 func (p *Page) load() {
 	p.closePreview()
-	if p.chosen.skill == "" {
+	if p.chosen == nil {
 		p.main.Clear()
 		return
 	}
-	doc, err := p.store.Document(p.chosen.source, p.chosen.skill, domain.SkillFile)
-	p.main.Show(doc.Name, doc.WithHeading(p.chosen.skill), err)
+	doc, err := p.store.Document(p.chosen.Source, p.chosen.Name, domain.SkillFile)
+	p.main.Show(doc.Name, doc.WithHeading(p.chosen.Name), err)
 	p.characterLabel = fmt.Sprintf("总字数 %d", doc.CharacterCount)
 }
 
@@ -403,7 +271,7 @@ func (p *Page) openPreview(file string) {
 		return
 	}
 	p.previewFile = file
-	doc, err := p.store.Document(p.chosen.source, p.chosen.skill, file)
+	doc, err := p.store.Document(p.chosen.Source, p.chosen.Name, file)
 	if doc.Name == "" && err == nil {
 		doc.Name = path.Base(file)
 	}
@@ -436,14 +304,7 @@ const (
 // and the reason it failed, rather than closing and leaving the page silent.
 func (p *Page) Dialog(f ui.C, theme gfx.Theme) {
 	p.removeModal.Draw(f, kit.ModalSpec{Title: "删除技能来源", Width: 480}, func() {
-		label := p.removeSource
-		for _, source := range p.sources {
-			if source.Name == p.removeSource {
-				label = source.Label()
-				break
-			}
-		}
-		ui.Paragraph(f, "删除来源「"+label+"」及其全部技能，同时移除启用链接。此操作无法撤销。", 4).FontSize(13)
+		ui.Paragraph(f, p.removePrompt, 4).FontSize(13)
 	}, func() {
 		if ui.Button(f, "取消").Outline().Clicked() {
 			p.removeModal.Open = false
@@ -454,10 +315,10 @@ func (p *Page) Dialog(f ui.C, theme gfx.Theme) {
 				p.notice = notice{text: "删除失败：" + err.Error(), failed: true}
 			} else {
 				p.notice = notice{text: "来源已删除"}
+				delete(p.collapsed, p.removeSource)
 			}
 			p.removeModal.Open = false
-			p.libraryChanged()
-			p.load()
+			p.libraryChanged(true)
 		}
 	})
 
@@ -496,7 +357,6 @@ func (p *Page) Dialog(f ui.C, theme gfx.Theme) {
 
 // drawPane paints the page's column at the width the splitter gives it.
 func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
-	p.filter()
 	ui.Column(f).Width(width).Background(theme.Card).Children(func() {
 		// The buttons sit in the strip the content toolbar occupies, so the two
 		// columns read as one band. The row is the window's drag region, and the
@@ -509,7 +369,7 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 		ui.Column(f).PadSides(0, searchInset, searchInset, searchInset).Children(func() {
 			ui.TextField(f, &p.search.Field, "搜索 Skills", "搜索来源或技能…", ui.WithID(p.ids.search)).FillWidth()
 		})
-		p.treeView.Draw(f, theme, p.spec)
+		p.drawTree(f, theme)
 		p.drawNotice(f, theme)
 	})
 }
@@ -575,7 +435,7 @@ func (p *Page) buttons(f ui.C, theme gfx.Theme) {
 	fold := kit.IconButtonSpec{ID: p.ids.fold, Label: "全部展开", Icon: icons.ChevronsUpDown, Disabled: len(p.sources) == 0}
 	anyOpen := false
 	for i := range p.sources {
-		if p.branchOpen(i) {
+		if p.branchOpen(p.sources[i].name) {
 			anyOpen = true
 			break
 		}
@@ -585,50 +445,10 @@ func (p *Page) buttons(f ui.C, theme gfx.Theme) {
 	}
 	if kit.IconButton(f, theme, fold) {
 		p.foldOverride = true
-		if p.collapsed == nil {
-			p.collapsed = make(map[int]bool)
-		}
 		for i := range p.sources {
-			p.collapsed[i] = anyOpen
+			p.collapsed[p.sources[i].name] = anyOpen
 		}
 	}
-}
-
-// filter keeps the query in step with the search box. The text is read and
-// compared once per change, so a frame that changes nothing costs nothing.
-func (p *Page) filter() {
-	if p.search.Update() {
-		p.foldOverride = false
-		p.treeView.ResetScroll()
-	}
-}
-
-// match reports whether a leaf survives the search: either its source's display
-// label or its own name matches the query using cached lowercase strings so paint
-// allocates nothing.
-func (p *Page) match(branch, leaf int) bool {
-	if p.search.Query() == "" {
-		return true
-	}
-	return strings.Contains(p.lowerLabels[branch], p.search.Query()) || strings.Contains(p.lowerSkills[branch][leaf], p.search.Query())
-}
-
-// branchOpen reports whether a branch's leaves are drawn: a search opens every
-// branch that still has a match.
-func (p *Page) branchOpen(branch int) bool {
-	return p.search.Query() != "" && !p.foldOverride || !p.collapsed[branch]
-}
-
-func (p *Page) toggleBranch(branch int) {
-	open := p.branchOpen(branch)
-	if p.search.Query() != "" && !p.foldOverride {
-		clear(p.collapsed)
-	}
-	p.foldOverride = true
-	if p.collapsed == nil {
-		p.collapsed = map[int]bool{}
-	}
-	p.collapsed[branch] = open
 }
 
 // openDialog shows the dialog with a clean slate.
@@ -650,7 +470,7 @@ func (p *Page) dismiss() {
 // takes as long as the network does, and the window must keep drawing while it
 // waits. What it produces comes back through Wake.
 func (p *Page) startInstall(repo string) {
-	if p.installing || p.updating {
+	if p.Busy() {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -688,7 +508,7 @@ func (p *Page) cancelInstall() {
 
 // startUpdate fetches the named source, or all sources if name is empty.
 func (p *Page) startUpdate(name string) {
-	if p.updating || p.installing {
+	if p.Busy() {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -748,8 +568,7 @@ func (p *Page) wakeUpdate() {
 	p.updateCancel = nil
 	message, failed := updateResultLabel(result.batch, p.updateCancelled)
 	p.notice = notice{text: message, failed: failed}
-	p.libraryChanged()
-	p.load()
+	p.libraryChanged(true)
 }
 
 // updateProgressLabel is what the status line says while the library updates.
@@ -827,8 +646,7 @@ func (p *Page) wakeInstall() {
 	default:
 		p.modal.Open = false
 		p.repo.SetText("")
-		p.libraryChanged()
-		p.load()
+		p.libraryChanged(true)
 	}
 }
 
@@ -863,69 +681,6 @@ func failureMessage(err error) string {
 	}
 }
 
-// drawSourceActions aggregates every skill, including ones hidden by search.
-func (p *Page) drawSourceActions(f ui.C, theme gfx.Theme, branch int, row gfx.State) {
-	source := p.sources[branch]
-	enabled, available := 0, 0
-	for _, skill := range source.Skills {
-		if skill.Expired {
-			continue
-		}
-		available++
-		if skill.Enabled {
-			enabled++
-		}
-	}
-	state := kit.EnableOff
-	switch {
-	case available > 0 && enabled == available:
-		state = kit.EnableAll
-	case enabled > 0:
-		state = kit.EnablePartial
-	}
-	update := p.sourceUpdates[branch]
-	update.Disabled = p.updating || p.installing
-	disabled := update.Disabled || available == 0
-	ui.Row(f).Shrink(0).Items(ui.Center).Children(func() {
-		toggle := kit.ListSwitch(f, theme, searchInset, kit.EnableSwitchSpec{
-			ID:       p.branchSwitchIDs[branch],
-			Label:    p.branchSwitchLabels[branch],
-			State:    state,
-			Disabled: disabled,
-		})
-		switchState, updateState := toggle.State(), f.Canvas().StateOf(update.ID)
-		if !update.ID.IsZero() && (row.Hovered || row.FocusVisible || switchState.Hovered ||
-			switchState.FocusVisible || updateState.Hovered || updateState.Pressed || updateState.FocusVisible) {
-			// Position over the end of the name, outside the actions' layout.
-			ui.Row(f).Absolute().Left(-kit.IconButtonSide - 2).Self(ui.Center).Radius(6).
-				Background(theme.Card).Children(func() {
-				if kit.IconButton(f, theme, update) {
-					f.After(func() { p.startUpdate(source.Name) })
-				}
-			})
-		}
-		if !disabled && toggle.Clicked() {
-			enable := state != kit.EnableAll
-			f.After(func() { p.setEnabled(source.Name, "", enable) })
-		}
-	})
-}
-
-func (p *Page) drawSkillSwitch(f ui.C, theme gfx.Theme, branch, leaf int) {
-	source := p.sources[branch]
-	skill := source.Skills[leaf]
-	disabled := p.updating || p.installing || skill.Expired
-	toggle := kit.ListSwitch(f, theme, searchInset, kit.EnableSwitchSpec{
-		ID:       p.leafSwitchIDs[branch][leaf],
-		Label:    p.leafSwitchLabels[branch][leaf],
-		State:    kit.EnableStateOf(skill.Enabled),
-		Disabled: disabled,
-	})
-	if !disabled && toggle.Clicked() {
-		p.setEnabled(source.Name, skill.Name, !skill.Enabled)
-	}
-}
-
 func (p *Page) setEnabled(source, skill string, enabled bool) {
 	err := p.store.SetEnabled(source, skill, enabled)
 	switch {
@@ -936,7 +691,7 @@ func (p *Page) setEnabled(source, skill string, enabled bool) {
 	default:
 		p.notice = notice{text: "已关闭"}
 	}
-	p.libraryChanged()
+	p.libraryChanged(false)
 }
 
 // Header stays above the independent document and preview scroll areas.
@@ -947,13 +702,13 @@ func (p *Page) Header(f ui.C, theme gfx.Theme) {
 		name = p.Title()
 	}
 	kit.Toolbar(f, theme, kit.ToolbarSpec{Title: name, EndInset: 4, Gap: 12}, func() {
-		if p.chosen.skill == "" {
+		if p.chosen == nil {
 			return
 		}
 		if kit.IconButton(f, theme, kit.IconButtonSpec{ID: p.ids.skillFolder, Label: "技能文件夹", Icon: icons.FolderOpen, Disabled: p.folder.Busy()}) {
-			chosen := p.chosen
+			chosen := p.chosen.SkillRef
 			p.folder.Open(p.invalidator, func() (string, error) {
-				return p.store.SkillFolder(chosen.source, chosen.skill)
+				return p.store.SkillFolder(chosen.Source, chosen.Name)
 			})
 		}
 		if p.main.ErrorText == "" {
@@ -966,8 +721,14 @@ func (p *Page) Header(f ui.C, theme gfx.Theme) {
 			p.expirySlot = ui.Slot(f).Size(width, height).Shrink(0).MarginSides(0, 0, 0, -4)
 			p.expiryVisible = true
 		})
-		if kit.IconButton(f, theme, kit.IconButtonSpec{ID: p.ids.remove, Label: "删除来源", Icon: icons.Trash, Disabled: p.installing || p.updating}) {
-			p.removeSource = p.chosen.source
+		if kit.IconButton(f, theme, kit.IconButtonSpec{ID: p.ids.remove, Label: "删除来源", Icon: icons.Trash, Disabled: p.Busy()}) {
+			p.removeSource = p.chosen.Source
+			for _, source := range p.sources {
+				if source.name == p.removeSource {
+					p.removePrompt = "删除来源「" + source.label + "」及其全部技能，同时移除启用链接。此操作无法撤销。"
+					break
+				}
+			}
 			p.removeModal.Open = true
 		}
 	})
@@ -975,32 +736,23 @@ func (p *Page) Header(f ui.C, theme gfx.Theme) {
 
 // paintExpiry uses Viva's switch with a local danger accent for this state only.
 func (p *Page) paintExpiry(canvas *gfx.Canvas, theme gfx.Theme) {
-	if !p.expiryVisible {
+	// The dialog may remove the last source after the header reserved its slot.
+	if !p.expiryVisible || p.chosen == nil {
 		return
 	}
-	expired := false
-	for _, source := range p.sources {
-		if source.Name != p.chosen.source {
-			continue
-		}
-		for _, skill := range source.Skills {
-			if skill.Name == p.chosen.skill {
-				expired = skill.Expired
-			}
-		}
-	}
+	expired := p.chosen.expired
 	area := p.expirySlot.Rect()
 	width, height := components.SwitchExtent(theme, true)
 	bounds := gfx.Rect{X: area.X + (area.Width-width)/2, Y: area.Y + (area.Height-height)/2, Width: width, Height: height}
 	theme.Primary, theme.PrimaryForeground = theme.Danger, theme.DangerForeground
 	control := components.BeginSwitch(canvas, theme, p.ids.expired, bounds, expired).Small().Label("过期")
-	if p.updating || p.installing {
+	if p.Busy() {
 		control = control.Disabled()
 	}
-	if !control.Paint().Clicked() || p.updating || p.installing {
+	if !control.Paint().Clicked() || p.Busy() {
 		return
 	}
-	err := p.store.SetExpired(p.chosen.source, p.chosen.skill, !expired)
+	err := p.store.SetExpired(p.chosen.Source, p.chosen.Name, !expired)
 	switch {
 	case err != nil:
 		p.notice = notice{text: "设置过期失败：" + err.Error(), failed: true}
@@ -1009,22 +761,5 @@ func (p *Page) paintExpiry(canvas *gfx.Canvas, theme gfx.Theme) {
 	default:
 		p.notice = notice{text: "已标记过期并停用"}
 	}
-	p.libraryChanged()
-}
-
-// compareSkills keeps actionable skills first and expired skills last.
-func compareSkills(a, b domain.Skill) int {
-	rank := func(s domain.Skill) int {
-		if s.Expired {
-			return 2
-		}
-		if s.Enabled {
-			return 0
-		}
-		return 1
-	}
-	if delta := rank(a) - rank(b); delta != 0 {
-		return delta
-	}
-	return strings.Compare(a.Name, b.Name)
+	p.libraryChanged(false)
 }

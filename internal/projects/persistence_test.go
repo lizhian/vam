@@ -1,10 +1,12 @@
 package projects_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/lizhian/vam/internal/domain"
 	"github.com/lizhian/vam/internal/instructions"
 	"github.com/lizhian/vam/internal/library"
 	"github.com/lizhian/vam/internal/projects"
@@ -353,5 +355,13 @@ func TestEquivalentProjectPathsShareChoicesAndOutputIdentity(t *testing.T) {
 	}
 	if outputs, err := os.ReadDir(filepath.Join(cfg.Root, "outputs")); err != nil || len(outputs) != 1 {
 		t.Fatal("output split across different identities", outputs, err)
+	}
+}
+
+func TestSkillReferenceSnapshotFields(t *testing.T) {
+	ref := domain.SkillRef{Source: "owner@repo", Name: "tdd"}
+	got, err := json.Marshal(ref)
+	if err != nil || string(got) != `{"Source":"owner@repo","Name":"tdd"}` {
+		t.Fatalf("changed v1 reference: %s, %v", got, err)
 	}
 }
