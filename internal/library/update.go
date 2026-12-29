@@ -16,8 +16,15 @@ func (l *Library) UpdateAll(ctx context.Context, progress func(domain.UpdateProg
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	if ctx.Err() != nil {
+		return nil
+	}
+	blocked, err := l.resumeSwaps("")
+	if err != nil {
+		return []domain.UpdateResult{{Err: err}}
+	}
 	var sources []installedSource
-	err := l.walkSources("", func(source installedSource) {
+	err = l.walkSources(blocked, func(source installedSource) {
 		if source.Repo != "" || source.readErr != nil {
 			sources = append(sources, source)
 		}
@@ -40,7 +47,10 @@ func (l *Library) UpdateSource(ctx context.Context, name string, progress func(d
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	source, err := l.installed(name)
+	if err := ctx.Err(); err != nil {
+		return domain.UpdateResult{Source: name, Err: err}
+	}
+	source, err := l.forReplacement(name)
 	if err != nil {
 		return domain.UpdateResult{Source: name, Err: err}
 	}

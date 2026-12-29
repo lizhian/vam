@@ -22,7 +22,7 @@ type installedSource struct {
 func (l *Library) scan() domain.Catalog {
 	var catalog domain.Catalog
 	var failures []error
-	err := l.walkSources("", func(s installedSource) {
+	err := l.walkSources(nil, func(s installedSource) {
 		if s.readErr != nil {
 			failures = append(failures, s.readErr)
 		}
@@ -37,56 +37,80 @@ func (l *Library) scan() domain.Catalog {
 	return catalog
 }
 
-// installed checks the actual directory before a mutation. A stale index or
-// a same-named symlink must never authorize removal or replacement.
+// forReplacement must settle the previous publication before using this
+// directory as the old version of a new update or removing it.
+func (l *Library) forReplacement(name string) (installedSource, error) {
+	if name == "" {
+		return installedSource{}, domain.ErrNoSkills
+	}
+	if _, err := l.resumeSwaps(name); err != nil {
+		return installedSource{}, err
+	}
+	return l.installed(name)
+}
+
 func (l *Library) installed(name string) (installedSource, error) {
-	var source installedSource
-	if !domain.ValidSourceName(name) {
-		return source, domain.ErrNoSkills
+	if !domain.ValidSourceName(name) || strings.HasPrefix(name, ".") {
+		return installedSource{}, domain.ErrNoSkills
 	}
-	err := l.walkSources(name, func(s installedSource) { source = s })
-	if err != nil {
-		return source, err
-	}
-	if source.Name == "" {
-		return source, domain.ErrNoSkills
+	source := l.readSource(name)
+	if len(source.Skills) == 0 && (source.readErr == nil || errors.Is(source.readErr, os.ErrNotExist)) {
+		return installedSource{}, domain.ErrNoSkills
 	}
 	return source, source.readErr
 }
 
-// walkSources visits sources with their own read errors, limiting work to one
-// directory. ReadDir sorts both levels. An error is not evidence of removal.
-func (l *Library) walkSources(only string, visit func(installedSource)) error {
+// Both targeted mutations and full scans inspect the directory itself before
+// reading its address. A directory that disappears mid-scan is a read error.
+func (l *Library) readSource(name string) installedSource {
+	source := installedSource{Source: domain.Source{Name: name}}
+	path := filepath.Join(l.config.Root, name)
+	info, err := os.Lstat(path)
+	if err != nil {
+		source.readErr = err
+		return source
+	}
+	if !info.IsDir() {
+		source.readErr = fmt.Errorf("来源目录已更换：%s", name)
+		return source
+	}
+	source.dir = info
+	source.InstalledAt = info.ModTime()
+	source.Repo = l.sourceAddress(name)
+	source.Skills, source.readErr = scanSkills(path)
+	return source
+}
+
+// Recovery failures belong to the affected source during a batch update.
+// Ordinary readers instead mark a catalog containing unfinished work incomplete.
+func (l *Library) walkSources(blocked map[string]error, visit func(installedSource)) error {
 	entries, err := os.ReadDir(l.config.Root)
 	if err != nil {
 		return err
 	}
 	var failures []error
 	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
 		name := entry.Name()
-		if only == "" && entry.IsDir() && (strings.HasPrefix(name, swapPrefix) || strings.HasPrefix(name, previousPrefix)) {
-			failures = append(failures, fmt.Errorf("来源更新尚未清理：%s", name))
-			continue
-		}
-		if !entry.IsDir() || strings.HasPrefix(name, ".") || (only != "" && name != only) {
-			continue
-		}
-		source := installedSource{Source: domain.Source{Name: name, Repo: l.sourceAddress(name)}}
-		info, err := entry.Info()
-		if err != nil || !info.IsDir() {
-			if err == nil {
-				err = fmt.Errorf("来源目录已更换：%s", name)
+		if strings.HasPrefix(name, ".") {
+			if strings.HasPrefix(name, previousPrefix) || (blocked == nil && strings.HasPrefix(name, swapPrefix)) {
+				failures = append(failures, fmt.Errorf("来源更新尚未清理：%s", name))
 			}
-			source.readErr = err
-			visit(source)
 			continue
 		}
-		source.dir = info
-		source.InstalledAt = info.ModTime()
-		source.Skills, source.readErr = scanSkills(filepath.Join(l.config.Root, name))
+		source := l.readSource(name)
+		if pending := blocked[name]; pending != nil {
+			source.readErr = errors.Join(pending, source.readErr)
+			delete(blocked, name)
+		}
 		if len(source.Skills) > 0 || source.readErr != nil {
 			visit(source)
 		}
+	}
+	for name, err := range blocked {
+		visit(installedSource{Source: domain.Source{Name: name}, readErr: err})
 	}
 	return errors.Join(failures...)
 }

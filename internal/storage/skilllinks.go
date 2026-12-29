@@ -128,14 +128,34 @@ func (l SkillLinks) Set(source, skill string, on bool) error {
 	return os.Remove(link)
 }
 
-// RemoveIfOwned is best-effort cleanup after removing or replacing a source.
-// Foreign entries are unrelated to the removed source and stay untouched.
+// RemoveIfOwned ignores foreign entries. An unreadable link is different:
+// the caller needs that error to keep its cleanup record for another attempt.
 func (l SkillLinks) RemoveIfOwned(source, skill string) error {
-	if l.checkDir(false) != nil {
+	if l.dir == "" {
 		return nil
 	}
+	if err := l.checkDir(false); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
 	link := l.path(source, skill)
-	if !ownsLink(link, filepath.Join(l.root, source, skill)) {
+	info, err := os.Lstat(link)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return nil
+	}
+	actual, err := linkTarget(link)
+	if err != nil {
+		return err
+	}
+	if actual != filepath.Join(l.root, source, skill) {
 		return nil
 	}
 	return os.Remove(link)

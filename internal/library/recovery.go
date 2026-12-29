@@ -50,7 +50,7 @@ func (l *Library) replace(stage string, source installedSource) error {
 		return fmt.Errorf("备份旧版本失败: %w", err)
 	}
 	if err := os.Rename(next, final); err != nil {
-		if restore := l.recoverSwap(work); restore != nil {
+		if _, restore := l.recoverSwap(work, ""); restore != nil {
 			return fmt.Errorf("写入新版本失败: %v，恢复旧版本也失败，备份位于 %s: %w", err, work, restore)
 		}
 		return fmt.Errorf("写入新版本失败: %w", err)
@@ -60,10 +60,10 @@ func (l *Library) replace(stage string, source installedSource) error {
 
 // recoverSwap also handles a crash immediately before or after either rename.
 // Conflicting or unrecognized contents are never overwritten.
-func (l *Library) recoverSwap(work string) error {
+func (l *Library) recoverSwap(work, only string) (string, error) {
 	entries, err := os.ReadDir(work)
 	if err != nil {
-		return err
+		return "", err
 	}
 	var source, address string
 	var pending bool
@@ -73,7 +73,7 @@ func (l *Library) recoverSwap(work string) error {
 		case entry.Type().IsRegular() && name == swapAddress:
 			data, err := os.ReadFile(filepath.Join(work, name))
 			if err != nil {
-				return err
+				return "", err
 			}
 			address = string(data)
 		case entry.IsDir() && name == nextVersion:
@@ -81,29 +81,32 @@ func (l *Library) recoverSwap(work string) error {
 		case entry.IsDir() && source == "" && !strings.HasPrefix(name, ".") && domain.ValidSourceName(name):
 			source = name
 		default:
-			return fmt.Errorf("无法识别更新备份，保留原内容：%s", work)
+			return "", fmt.Errorf("无法识别更新备份，保留原内容：%s", work)
 		}
 	}
 	if len(entries) > 0 && !domain.ValidInstallSource(address) {
-		return fmt.Errorf("无法确认更新来源，保留备份：%s", work)
+		return "", fmt.Errorf("无法确认更新来源，保留备份：%s", work)
 	}
 	if source != "" {
 		if !domain.MatchesSourceName(source, address) {
-			return fmt.Errorf("更新备份与来源不匹配：%s", work)
+			return "", fmt.Errorf("更新备份与来源不匹配：%s", work)
+		}
+		if only != "" && source != only {
+			return source, nil
 		}
 		final := filepath.Join(l.config.Root, source)
 		if pending {
 			if err := available(final); err != nil {
-				return fmt.Errorf("无法恢复 %s: %w", work, err)
+				return source, fmt.Errorf("无法恢复 %s: %w", work, err)
 			}
 			if err := os.Rename(filepath.Join(work, source), final); err != nil {
-				return err
+				return source, err
 			}
 		} else {
-			return l.finishUpdate(work, source, address)
+			return source, l.finishUpdate(work, source, address)
 		}
 	}
-	return os.RemoveAll(work)
+	return source, os.RemoveAll(work)
 }
 
 // The previous tree is the recovery record for links dropped by this
@@ -138,7 +141,7 @@ func (l *Library) recoverUpdates() error {
 		path := filepath.Join(l.config.Root, name)
 		switch {
 		case strings.HasPrefix(name, swapPrefix):
-			if err := l.recoverSwap(path); err != nil {
+			if _, err := l.recoverSwap(path, ""); err != nil {
 				return err
 			}
 		case strings.HasPrefix(name, previousPrefix):
@@ -153,4 +156,35 @@ func (l *Library) recoverUpdates() error {
 		}
 	}
 	return nil
+}
+
+// resumeSwaps runs under the mutation lock before replacing or removing a
+// source. A previous failed cleanup is durable on disk. Retrying it first
+// prevents a returning skill from inheriting a stale enabled link.
+func (l *Library) resumeSwaps(only string) (map[string]error, error) {
+	entries, err := os.ReadDir(l.config.Root)
+	if err != nil {
+		return nil, err
+	}
+	var blocked map[string]error
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), swapPrefix) {
+			continue
+		}
+		if blocked == nil {
+			// Do not take the catalog lock or rebuild in the normal case.
+			blocked = make(map[string]error)
+			l.catalogMu.Lock()
+			defer l.catalogMu.Unlock()
+			defer l.rebuild()
+		}
+		name, err := l.recoverSwap(filepath.Join(l.config.Root, entry.Name()), only)
+		if err != nil {
+			if name == "" || only != "" {
+				return nil, err
+			}
+			blocked[name] = err
+		}
+	}
+	return blocked, nil
 }

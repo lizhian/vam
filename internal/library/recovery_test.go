@@ -296,3 +296,116 @@ func TestRejectDirectoryInPlaceOfSkillBeforePublication(t *testing.T) {
 		t.Fatalf("lost the previous version: %q %v", body, err)
 	}
 }
+
+// A loop works even under privileged test users, unlike chmod(000).
+func interruptLinkCleanup(t *testing.T, l *Library) func() {
+	t.Helper()
+	dir := l.config.EnabledDir
+	if err := os.Rename(dir, dir+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir, dir); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := os.Remove(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(dir+".saved", dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestFailedLinkCleanupPrecedesAnotherMutation(t *testing.T) {
+	for _, op := range []string{"remove", "update", "batch"} {
+		t.Run(op, func(t *testing.T) {
+			l := newLibrary(t, twoSkills())
+			if err := l.Install(t.Context(), "a/b", nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := l.SetEnabled("a@b", "code-review", true); err != nil {
+				t.Fatal(err)
+			}
+			restore := interruptLinkCleanup(t, l)
+			l.config.Installer = fakeInstaller{skills: twoSkills().skills[:1]}
+			if err := l.UpdateSource(t.Context(), "a@b", nil).Err; err == nil {
+				t.Error("hid inaccessible link")
+			}
+			backups, err := filepath.Glob(filepath.Join(l.config.Root, ".vam-swap-*", "a@b", "code-review", "SKILL.md"))
+			if err != nil || len(backups) != 1 {
+				t.Errorf("lost recovery record: %v %v", backups, err)
+			}
+			l.config.Installer = twoSkills()
+			if err := l.Remove("a@b"); err == nil {
+				t.Fatal("deleted current source with outstanding cleanup")
+			}
+			if err := l.UpdateSource(t.Context(), "a@b", nil).Err; err == nil {
+				t.Fatal("replaced current source with outstanding cleanup")
+			}
+			restore()
+			switch op {
+			case "remove":
+				if err := l.Remove("a@b"); err != nil {
+					t.Fatal(err)
+				}
+			case "update":
+				if err := l.UpdateSource(t.Context(), "a@b", nil).Err; err != nil {
+					t.Fatal(err)
+				}
+			case "batch":
+				if got := l.UpdateAll(t.Context(), nil); len(got) != 1 || got[0].Err != nil {
+					t.Fatalf("retry: %+v", got)
+				}
+			}
+			if _, err := os.Lstat(filepath.Join(l.config.EnabledDir, "vam@a@b@code-review")); !os.IsNotExist(err) {
+				t.Error("stale enabled link survived retry", err)
+			}
+			if err := l.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := New(l.config)
+			if err != nil {
+				t.Fatal("startup failed", err)
+			}
+			defer reopened.Close()
+			catalog := reopened.Catalog()
+			if catalog.Err != nil {
+				t.Fatal(catalog.Err)
+			}
+			if op == "remove" {
+				if len(catalog.Sources) != 0 {
+					t.Fatal("removed source came back")
+				}
+			} else if len(catalog.Sources) != 1 || len(catalog.Sources[0].Skills) != 2 || catalog.Sources[0].Skills[0].Enabled {
+				t.Fatalf("returning skill inherited stale state: %+v", catalog)
+			}
+		})
+	}
+}
+
+func TestBatchRetriesPendingSourceWithoutBlockingHealthyUpdates(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	for _, repo := range []string{"a/b", "c/d"} {
+		if err := l.Install(t.Context(), repo, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.SetEnabled("a@b", "code-review", true); err != nil {
+		t.Fatal(err)
+	}
+	restore := interruptLinkCleanup(t, l)
+	defer restore()
+	l.config.Installer = fakeInstaller{skills: twoSkills().skills[:1]}
+	if err := l.UpdateSource(t.Context(), "a@b", nil).Err; err == nil {
+		t.Fatal("expected unfinished cleanup")
+	}
+	l.config.Installer = twoSkills()
+	got := l.UpdateAll(t.Context(), nil)
+	if len(got) != 2 || got[0].Source != "a/b" || got[0].Err == nil || got[1].Source != "c/d" || got[1].Err != nil {
+		t.Errorf("expected one blocked and one successful update: %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(l.config.Root, "a@b", "code-review")); !os.IsNotExist(err) {
+		t.Error("pending source was replaced")
+	}
+}

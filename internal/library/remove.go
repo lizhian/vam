@@ -10,7 +10,7 @@ import (
 func (l *Library) Remove(name string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	selected, err := l.installed(name)
+	selected, err := l.forReplacement(name)
 	if err != nil {
 		return err
 	}
