@@ -31,9 +31,10 @@ func imageReferences(doc *markdown.Document) previewimage.Batch {
 // The window only reads the channel belonging to its current request.
 // Detaching it also discards results queued before a draft switch or edit.
 type imageState struct {
-	cancel  context.CancelFunc
-	results <-chan previewimage.Result
-	bitmaps map[string]gfx.Bitmap
+	cancel    context.CancelFunc
+	results   <-chan previewimage.Result
+	bitmaps   map[string]gfx.Bitmap
+	errorText string
 }
 
 func (v *editorView) clearImages() {
@@ -81,7 +82,7 @@ func (p *Page) Wake() {
 				return
 			}
 			if result.Err != nil {
-				p.result(result.Err)
+				v.images.errorText = result.Err.Error()
 				continue
 			}
 			if v.images.bitmaps == nil {

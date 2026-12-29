@@ -318,6 +318,16 @@ func (v *editorView) pointer(e gfx.PointerEvent) gfx.EventResult {
 	}
 	return gfx.EventResult{}
 }
+
+// Stop a pending batch before the next paint can observe the new source.
+// Moving the caret and editing the title keep the current document intact.
+func (v *editorView) edited() {
+	if v.binding.body.String() != v.cachedSource {
+		v.clearImages()
+	}
+	v.p.invalidate()
+}
+
 func (v *editorView) newTextInput(editor *text.Editor) app.TextInput {
 	bound := v.binding
 	body := editor == bound.body
@@ -331,7 +341,7 @@ func (v *editorView) newTextInput(editor *text.Editor) app.TextInput {
 			if body {
 				v.code.Reveal(editor.ByteOffset(editor.Caret()))
 			}
-			v.p.invalidate()
+			v.edited()
 			return app.TextStateOf(editor), nil
 		},
 	}
@@ -379,7 +389,7 @@ func (v *editorView) key(e gfx.KeyEvent) gfx.EventResult {
 	}
 	if command, ok := components.CodeEditorCommandForKey(e); ok {
 		if command.Apply(d.body) {
-			v.p.invalidate()
+			v.edited()
 			return gfx.EventResult{Handled: true, Repaint: true}
 		}
 	}
@@ -404,7 +414,7 @@ func (v *editorView) format(cmd *formatCommand) {
 	r.Start, r.End = min(r.Start, r.End), max(r.Start, r.End)
 	selected := body.String()[body.ByteOffset(r.Start):body.ByteOffset(r.End)]
 	body.ReplaceRange(r, cmd.prefix+selected+cmd.suffix)
-	v.p.invalidate()
+	v.edited()
 }
 
 func (v *editorView) openTags() {

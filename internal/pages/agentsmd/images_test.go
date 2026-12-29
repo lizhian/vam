@@ -169,3 +169,85 @@ func TestSwitchingDraftReleasesRenderedPixels(t *testing.T) {
 	runtime.KeepAlive(p)
 	runtime.KeepAlive(d)
 }
+
+func TestImageErrorsStaySeparateFromDraftSaveFailures(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+	p, d := imageEditor(t, "![bad]("+server.URL+"/missing)")
+	id := p.store.Data.Add("next", "plain")
+	if !p.flush() {
+		t.Fatal(p.errorText)
+	}
+	const saveError = "写入指令库失败"
+	p.result(errors.New(saveError))
+	if err := d.Pump(); err != nil {
+		t.Fatal(err)
+	}
+	visible := func(text string) bool {
+		for _, label := range d.Snapshot().Labels {
+			if label.Value == text {
+				return true
+			}
+		}
+		return false
+	}
+	click(t, d, "加载图片")
+	until := time.Now().Add(3 * time.Second)
+	for !visible("图片 HTTP 404") && time.Now().Before(until) {
+		if err := d.Pump(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !visible("图片 HTTP 404") || !visible(saveError) || p.errorText != saveError {
+		t.Errorf("image error masked the save state: %q", p.errorText)
+	}
+	p.selectSnippet(id)
+	p.invalidate()
+	if err := d.Pump(); err != nil {
+		t.Fatal(err)
+	}
+	if visible("图片 HTTP 404") || calls.Load() != 1 {
+		t.Errorf("image error followed the next snippet or retried without consent, calls=%d", calls.Load())
+	}
+}
+
+func TestImageRequestStopsAtBodyEditBeforeRepaint(t *testing.T) {
+	for _, kind := range []string{"native", "format", "command"} {
+		t.Run(kind, func(t *testing.T) {
+			p, _ := imageEditor(t, "![image](https://example.invalid/old)")
+			v := p.editor
+			v.mode = modeSource
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			v.images.cancel = cancel
+			v.images.results = make(chan previewimage.Result)
+			title := p.TextInput(app.TextInputContext{ID: v.ids.title})
+			title.OnEvent(app.TextEvent{Kind: app.TextInsert, Text: "new title"})
+			body := p.TextInput(app.TextInputContext{ID: v.ids.body})
+			body.OnEvent(app.TextEvent{Kind: app.TextCommandEvent, Command: app.TextSelectAll})
+			if ctx.Err() != nil {
+				t.Fatal("title or selection cancelled images")
+			}
+			before := v.binding.body.String()
+			switch kind {
+			case "native":
+				body.OnEvent(app.TextEvent{Kind: app.TextInsert, Text: "plain"})
+			case "format":
+				v.format(&formatCommands[0])
+			case "command":
+				v.key(gfx.KeyEvent{Target: v.ids.body, Key: gfx.KeyTab})
+			}
+			if v.binding.body.String() == before {
+				t.Fatal("fixture did not change the body")
+			}
+			if ctx.Err() == nil || v.images.results != nil {
+				t.Fatal("draft editing kept the old download active until repaint")
+			}
+		})
+	}
+}

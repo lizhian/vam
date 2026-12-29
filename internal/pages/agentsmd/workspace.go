@@ -61,6 +61,9 @@ func (v *editorView) declare(f ui.C, theme gfx.Theme) {
 	ui.Slot(f).Height(7)
 	ui.Divider(f).Background(theme.Border)
 	ui.Slot(f).Height(4)
+	if v.images.errorText != "" {
+		ui.Text(f, v.images.errorText).FontSize(11).Color(theme.Danger).FillWidth().Ellipsis()
+	}
 	if len(n.Tags) > 0 {
 		v.declareTags(f, theme, n.Tags)
 		ui.Slot(f).Height(4)
