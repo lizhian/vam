@@ -169,8 +169,8 @@ func discardSwap(work, payload string) error {
 func workDir(name string, prefixes ...string) bool {
 	for _, prefix := range prefixes {
 		if suffix, ok := strings.CutPrefix(name, prefix); ok {
-			_, err := strconv.ParseUint(suffix, 10, 32)
-			return err == nil
+			number, err := strconv.ParseUint(suffix, 10, 32)
+			return err == nil && strconv.FormatUint(number, 10) == suffix
 		}
 	}
 	return false

@@ -644,26 +644,30 @@ func TestSwapCleanupPreservesMarkerUntilTreeIsGone(t *testing.T) {
 }
 
 func TestUnrecognizedSwapNameDoesNotAuthorizeCleanup(t *testing.T) {
-	l := newLibrary(t, twoSkills())
-	if err := l.Close(); err != nil {
-		t.Fatal(err)
-	}
-	work := filepath.Join(l.config.Root, swapPrefix+"user")
-	mine := filepath.Join(work, nextVersion, "notes")
-	if err := os.MkdirAll(filepath.Dir(mine), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(mine, []byte("mine"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(work, swapAddress), []byte("a/b"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if opened, err := New(l.config); err == nil {
-		opened.Close()
-		t.Error("silently accepted an unrecognized swap directory")
-	}
-	if got, err := os.ReadFile(mine); err != nil || string(got) != "mine" {
-		t.Fatalf("lost unrelated contents: %q %v", got, err)
+	for _, suffix := range []string{"user", "0000000000000000001", "01", "4294967296"} {
+		t.Run(suffix, func(t *testing.T) {
+			l := newLibrary(t, twoSkills())
+			if err := l.Close(); err != nil {
+				t.Fatal(err)
+			}
+			work := filepath.Join(l.config.Root, swapPrefix+suffix)
+			mine := filepath.Join(work, nextVersion, "notes")
+			if err := os.MkdirAll(filepath.Dir(mine), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(mine, []byte("mine"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(work, swapAddress), []byte("a/b"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if opened, err := New(l.config); err == nil {
+				opened.Close()
+				t.Error("silently accepted an unrecognized swap directory")
+			}
+			if got, err := os.ReadFile(mine); err != nil || string(got) != "mine" {
+				t.Fatalf("lost unrelated contents: %q %v", got, err)
+			}
+		})
 	}
 }

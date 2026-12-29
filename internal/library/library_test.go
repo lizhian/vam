@@ -623,7 +623,12 @@ func TestStartupCleanupPreservesUnknownAndRedirectedContent(t *testing.T) {
 					keep = append(keep, filepath.Join(tmp, name))
 				}
 			}
-			keep = append(keep, filepath.Join(tmp, "foreign"), filepath.Join(tmp, "fetch-my-documents"), filepath.Join(skills, ".staging-mine"), filepath.Join(skills, ".update-notes"))
+			for _, name := range []string{"foreign", "fetch-my-documents", "fetch-01", "install-000000000000001", "update-4294967296"} {
+				keep = append(keep, filepath.Join(tmp, name))
+			}
+			for _, name := range []string{".staging-mine", ".update-notes", ".update-0001", ".staging-000000000000000001"} {
+				keep = append(keep, filepath.Join(skills, name))
+			}
 			for _, path := range append(keep, remove...) {
 				if err := os.Mkdir(path, 0700); err != nil {
 					t.Fatal(err)
