@@ -96,6 +96,16 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(tomllib.loads(expected)["app"]["version"], "2.3.4")
                 self.assertEqual(version.read_text(), "2.3.4\n")
 
+    def test_unrelated_toml_values_before_app_are_preserved(self):
+        for other in ('"""example"""', r'"x\"y"', 'nan', '"1.4.0" # another table'):
+            with self.subTest(other=other):
+                prefix = f"[mac.info]\nversion = {other}\n"
+                text = prefix + '[app]\nversion = "1.4.0"\n'
+                self.assertEqual(
+                    release.manifest_with_version(text, "2.3.4"),
+                    prefix + '[app]\nversion = "2.3.4"\n',
+                )
+
     def test_bad_manifest_does_not_change_either_file(self):
         version = self.root / "internal/version/version.txt"
         version.parent.mkdir(parents=True)

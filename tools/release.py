@@ -26,21 +26,25 @@ def version_of(tag):
 def manifest_with_version(text, version):
     import tomllib
 
-    expected = tomllib.loads(text)
-    app = expected.get("app")
+    app = tomllib.loads(text).get("app")
     if not isinstance(app, dict) or not isinstance(app.get("version"), str):
         raise ValueError("viva.toml requires a string app.version")
     if app["version"] == version:
         return text
 
-    # Preserve the original formatting. Text that looks like a version can
-    # appear in any table or even in a multiline string. Only accept the
-    # edit whose parsed result changes exactly the requested field.
-    app["version"] = version
-    for match in re.finditer(r"""(?m)^[ \t]*version[ \t]*=[ \t]*(["'])([^"'\r\n]*)\1""", text):
+    # Limit the edit to the literal current value. The same assignment can
+    # occur in another table or a multiline string. Reparse to prove the
+    # changed span really is app.version. All bytes outside it are untouched.
+    old = re.escape(app["version"])
+    pattern = rf"""(?m)^[ \t]*version[ \t]*=[ \t]*(["'])({old})\1[ \t]*(?:#[^\r\n]*)?\r?$"""
+    for match in re.finditer(pattern, text):
         start, end = match.span(2)
         candidate = text[:start] + version + text[end:]
-        if tomllib.loads(candidate) == expected:
+        try:
+            updated = tomllib.loads(candidate)
+        except tomllib.TOMLDecodeError:
+            continue
+        if updated["app"]["version"] == version:
             return candidate
     raise ValueError("cannot locate the quoted app.version in viva.toml")
 
