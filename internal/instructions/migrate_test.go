@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/lizhian/vam/internal/storage"
 )
 
 func TestLegacyFoldersFlattenWithoutChangingOutput(t *testing.T) {
@@ -17,10 +19,10 @@ func TestLegacyFoldersFlattenWithoutChangingOutput(t *testing.T) {
 	expected := "C\n\nR\n"
 	legacy["baseline"], _ = json.Marshal(digest([]byte(expected)))
 	data, _ := json.Marshal(legacy)
-	if err := atomicWrite(s.path(), data); err != nil {
+	if err := storage.WriteFileAtomic(s.path(), data); err != nil {
 		t.Fatal(err)
 	}
-	if err := atomicWrite(s.Config.Target, []byte(expected)); err != nil {
+	if err := storage.WriteFileAtomic(s.Config.Target, []byte(expected)); err != nil {
 		t.Fatal(err)
 	}
 	migrated, err := Open(s.Config)
@@ -61,8 +63,12 @@ func TestLegacyFoldersFlattenWithoutChangingOutput(t *testing.T) {
 func TestMalformedLegacyHierarchyDoesNotOverwriteFiles(t *testing.T) {
 	s := fixture(t)
 	data := []byte(`{"version":1,"folders":[{"id":"a","parent":"b"},{"id":"b","parent":"a"}],"snippets":[]}`)
-	atomicWrite(s.path(), data)
-	atomicWrite(s.Config.Target, []byte("untouched"))
+	if err := storage.WriteFileAtomic(s.path(), data); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.WriteFileAtomic(s.Config.Target, []byte("untouched")); err != nil {
+		t.Fatal(err)
+	}
 	broken, err := Open(s.Config)
 	if err == nil {
 		t.Fatal("accepted legacy cycle")

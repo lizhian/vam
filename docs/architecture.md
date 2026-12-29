@@ -14,9 +14,10 @@ pages/agentsmd  → pages, kit, instructions
 pages/projects  → pages, kit, icons, projects, instructions, domain
 pages/settings  → pages, kit, settings
 pages → kit → icons, version
-projects → instructions, domain
+projects → instructions, domain, storage
 library → domain
 skillinstall → domain
+instructions, settings → storage
 ```
 
 | 修改对象 | 权威位置及接口 | 派生数据与约束 |

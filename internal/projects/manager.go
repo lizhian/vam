@@ -133,34 +133,14 @@ func readJSON(path string, v any) error {
 	}
 	return json.Unmarshal(b, v)
 }
-func atomicJSON(path string, v any) error {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".projects-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err = f.Write(b); err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(f.Name(), path)
-}
 func (m *Manager) save() error {
-	return atomicJSON(filepath.Join(m.config.Root, "projects.json"), m.data)
+	data, err := json.MarshalIndent(m.data, "", "  ")
+	if err != nil {
+		return err
+	}
+	return storage.WriteFileAtomic(filepath.Join(m.config.Root, "projects.json"), data)
 }
+
 func existing(path string) error {
 	if !filepath.IsAbs(path) {
 		return errors.New("项目必须为绝对路径")

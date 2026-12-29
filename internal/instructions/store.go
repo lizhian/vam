@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"unicode/utf8"
+
+	"github.com/lizhian/vam/internal/storage"
 )
 
 var ErrConflict = errors.New("AGENTS.md 已被外部修改，生成已暂停")
@@ -71,7 +73,7 @@ func (s *Store) Save() error {
 	if err != nil {
 		return err
 	}
-	return atomicWrite(s.path(), b)
+	return storage.WriteFileAtomic(s.path(), b)
 }
 func digest(b []byte) string { v := sha256.Sum256(b); return hex.EncodeToString(v[:]) }
 func (s *Store) Observe() (Observation, error) {
@@ -158,7 +160,7 @@ func (s *Store) Generate() error {
 	if check.Digest != current.Digest {
 		return s.conflict()
 	}
-	if err = atomicWrite(s.Config.Target, body); err != nil {
+	if err = storage.WriteFileAtomic(s.Config.Target, body); err != nil {
 		return err
 	}
 	s.Data.Baseline = next
@@ -207,30 +209,7 @@ func (s *Store) SaveView(v View) error {
 	if err != nil {
 		return err
 	}
-	return atomicWrite(filepath.Join(s.Config.Root, "view.json"), b)
-}
-func atomicWrite(path string, b []byte) (err error) {
-	dir := filepath.Dir(path)
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".agentsmd-*")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if _, err = f.Write(b); err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(name, path)
+	return storage.WriteFileAtomic(filepath.Join(s.Config.Root, "view.json"), b)
 }
 
 // UpToDate reports whether the durable generation baseline matches this library.

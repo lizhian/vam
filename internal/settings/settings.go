@@ -6,8 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
+
+	"github.com/lizhian/vam/internal/storage"
 )
 
 const (
@@ -98,29 +99,5 @@ func (s *Store) Save(cfg Settings) error {
 		return err
 	}
 	data = append(data, '\n')
-	return atomicWrite(s.path, data)
-}
-
-func atomicWrite(path string, data []byte) (err error) {
-	dir := filepath.Dir(path)
-	if err = os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".settings-*")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if _, err = f.Write(data); err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(name, path)
+	return storage.WriteFileAtomic(s.path, data)
 }
