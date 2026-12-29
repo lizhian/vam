@@ -175,3 +175,41 @@ func TestUnreadableSourceCannotBeReplacedOrHideOtherSources(t *testing.T) {
 		t.Fatal("damaged source lost", err)
 	}
 }
+
+func TestStartupDoesNotReplaceMissingPopulatedRootWithEmptyIndex(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	if err := l.Install(t.Context(), "a/b", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetExpired("a@b", "tdd", true); err != nil {
+		t.Fatal(err)
+	}
+	cfg := l.config
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	offline := cfg.Root + "-offline"
+	if err := os.Rename(cfg.Root, offline); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if reopened, err := New(cfg); err == nil {
+			reopened.Close()
+			t.Fatal("accepted an empty replacement for a missing populated root")
+		}
+		if _, err := os.Lstat(cfg.Root); !os.IsNotExist(err) {
+			t.Fatalf("created missing root: %v", err)
+		}
+	}
+	if err := os.Rename(offline, cfg.Root); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if got := reopened.Catalog(); got.Err != nil || len(got.Sources) != 1 || !got.Sources[0].Skills[1].Expired {
+		t.Fatalf("restored catalog: %+v", got)
+	}
+}

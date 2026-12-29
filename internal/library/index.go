@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"os"
 	"time"
 
 	"github.com/lizhian/vam/internal/domain"
@@ -29,6 +30,41 @@ CREATE TABLE skills (
 	skill TEXT NOT NULL,
 	PRIMARY KEY(source, skill)
 );`,
+}
+
+// prepareRoot distinguishes a first run from a missing library before
+// creating directories. The old index can warn about a missing root, never
+// supply installed skills. An existing empty root remains authoritative.
+func (c Config) prepareRoot() error {
+	info, err := os.Stat(c.Root)
+	if err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("技能库路径不是目录：%s", c.Root)
+		}
+		return nil
+	}
+	if !os.IsNotExist(err) {
+		return err
+	}
+	info, err = os.Stat(c.DBPath)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+		db, err := sql.Open("sqlite", c.DBPath)
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		var populated bool
+		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM skill_sources)").Scan(&populated); err != nil {
+			return fmt.Errorf("无法确认丢失的技能目录 %s 是否为空: %w", c.Root, err)
+		}
+		if populated {
+			return fmt.Errorf("原技能目录 %s 不存在，已保留索引和项目选择，请恢复目录后重启", c.Root)
+		}
+	}
+	return os.MkdirAll(c.Root, 0o700)
 }
 
 // openIndex opens the SQLite file and brings it up to the current schema.

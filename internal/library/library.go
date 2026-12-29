@@ -63,10 +63,11 @@ func New(config Config) (*Library, error) {
 			return nil, err
 		}
 	}
-	for _, dir := range []string{config.Root, config.Tmp} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, fmt.Errorf("library: %w", err)
-		}
+	if err := config.prepareRoot(); err != nil {
+		return nil, fmt.Errorf("library: %w", err)
+	}
+	if err := os.MkdirAll(config.Tmp, 0o700); err != nil {
+		return nil, fmt.Errorf("library: %w", err)
 	}
 	library := &Library{config: config, links: storage.GlobalLinks(config.Root, config.EnabledDir)}
 	library.clearTmp()
