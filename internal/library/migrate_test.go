@@ -351,10 +351,19 @@ func TestPartialLegacySourceCannotChangeActivationBeforeMigration(t *testing.T) 
 	if _, err := os.Stat(filepath.Join(cfg.EnabledDir, "vam_@_a_@_b_@_tdd")); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.Close(); err != nil {
+	if err := os.RemoveAll(bad); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(bad); err != nil {
+	if err := l.SetExpired("a_@_b", "tdd", true); err == nil {
+		t.Fatal("runtime repair authorized an unmigrated name")
+	}
+	installer := &recordingInstaller{fakeInstaller: twoSkills()}
+	l.config.Installer = installer
+	l.UpdateAll(t.Context(), nil)
+	if len(installer.addresses) != 0 {
+		t.Fatal("updated before migrating the legacy address", installer.addresses)
+	}
+	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
 	l, err = New(cfg)
@@ -410,5 +419,68 @@ func TestLegacyRenameRestoresTreeIfAnIntermediateDocumentLinkWouldBreak(t *testi
 	}
 	if _, err := os.Lstat(filepath.Join(cfg.EnabledDir, "vam@a@b@tdd")); !os.IsNotExist(err) {
 		t.Fatal("did not roll back current link", err)
+	}
+}
+
+func TestConflictingLegacyLinkBlocksExpirationAfterStartup(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	const name = "a_@_b"
+	if err := l.Install(t.Context(), "a_/_b", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetEnabled(name, "", true); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(l.config.Root, name)
+	legacy := filepath.Join(l.config.EnabledDir, "vam_@_a_@_b_@_tdd")
+	if err := os.Symlink(filepath.Join(dir, "tdd"), legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".source.json"), []byte(`{"address":"a/b"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetExpired(name, "tdd", true); err == nil {
+		t.Error("expired a skill while its legacy link remained active")
+	}
+	for _, link := range []string{legacy, filepath.Join(l.config.EnabledDir, "vam@a_@_b@tdd")} {
+		if _, err := os.Stat(link); err != nil {
+			t.Error("changed conflicting link", err)
+		}
+	}
+}
+
+func TestMisplacedMigrationRecordPreventsUpdates(t *testing.T) {
+	for _, name := range []string{"a@b", "a___b"} {
+		t.Run(name, func(t *testing.T) {
+			installer := &recordingInstaller{fakeInstaller: twoSkills()}
+			l := newLibrary(t, installer)
+			cfg := l.config
+			if err := l.Close(); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(cfg.Root, name)
+			if err := os.MkdirAll(filepath.Join(dir, "tdd"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "tdd", "SKILL.md"), []byte("mine"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(dir, ".source.json")
+			const data = `{"previousName":"other__@__repo"}`
+			if err := os.WriteFile(file, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if reopened, err := New(cfg); err == nil {
+				l = reopened
+				defer l.Close()
+				l.UpdateAll(t.Context(), nil)
+			}
+			if len(installer.addresses) != 0 {
+				t.Error("downloaded despite mismatched marker", installer.addresses)
+			}
+			if got, err := os.ReadFile(file); err != nil || string(got) != data {
+				t.Errorf("changed inconsistent evidence: %q %v", got, err)
+			}
+		})
 	}
 }

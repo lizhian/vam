@@ -66,14 +66,11 @@ func writeAddressFile(dir string, record addressRecord) error {
 }
 
 // ReadSourceAddress resolves the identity used by both catalog paths
-// and publication. Only unambiguous repository names stand on their own.
-// An absent marker in older installations is distinct from a conflict.
+// and publication. A file, when present, must agree with its position
+// even after the directory was moved to an unambiguous repository name.
 func ReadSourceAddress(dir string) (string, error) {
 	name := filepath.Base(dir)
 	repo := domain.RepoOf(name)
-	if repo != "" && !strings.Contains(name, legacySeparator) {
-		return repo, nil
-	}
 	address, err := readAddressFile(dir)
 	if os.IsNotExist(err) {
 		return repo, nil

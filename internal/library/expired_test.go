@@ -154,6 +154,13 @@ func TestAddressConflictAllowsRevokingOneOfSeveralCurrentLinks(t *testing.T) {
 	if err := os.WriteFile(path, []byte(conflict), 0600); err != nil {
 		t.Fatal(err)
 	}
+	broken := filepath.Join(l.config.Root, name, "broken", "SKILL.md")
+	if err := os.MkdirAll(broken, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.Catalog(); got.Err == nil || len(got.Sources) != 1 || len(got.Sources[0].Skills) != 2 {
+		t.Fatalf("partial list lost working entries: %+v", got)
+	}
 	if err := l.SetExpired(name, "tdd", true); err != nil {
 		t.Fatal(err)
 	}

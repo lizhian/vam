@@ -134,7 +134,7 @@ type migratedLink struct {
 // The library supplies the verified skill names from that source.
 // Preflight the entire source, create new links, rename, then remove old links.
 func (l SkillLinks) MigrateSource(old string, skills []domain.Skill) error {
-	name, err := l.ResolveSourceName(old, skills)
+	name, err := l.migratedName(old, skills)
 	if err != nil {
 		return err
 	}
@@ -307,9 +307,25 @@ func legacySource(name string) (separator, repo string) {
 	return "", ""
 }
 
-// ResolveSourceName decides the on-disk spelling without changing it.
-// Partial scans cannot authorize edits under a name still awaiting migration.
-func (l SkillLinks) ResolveSourceName(old string, skills []domain.Skill) (string, error) {
+// CheckCurrentSource applies on every live scan, even after a previously
+// unreadable entry is repaired. An old link is evidence that this spelling
+// cannot yet be used as a current address or expiration key.
+func (l SkillLinks) CheckCurrentSource(name string, skills []domain.Skill) error {
+	sep, _ := legacySource(name)
+	if sep == "" {
+		return nil
+	}
+	legacy, err := l.hasLink(name, sep, skills)
+	if err != nil {
+		return err
+	}
+	if legacy {
+		return fmt.Errorf("来源 %s 仍有旧格式链接，请完成名称迁移", name)
+	}
+	return nil
+}
+
+func (l SkillLinks) migratedName(old string, skills []domain.Skill) (string, error) {
 	if sep, repo := legacySource(old); sep != "" {
 		// a_@_b can also mean a_/_b today, and a___b can be a local
 		// name. Exact links are stronger evidence than the spelling.
@@ -317,17 +333,16 @@ func (l SkillLinks) ResolveSourceName(old string, skills []domain.Skill) (string
 		if err != nil {
 			return "", err
 		}
-		if domain.RepoOf(old) != "" {
-			_, err := readAddressFile(filepath.Join(l.root, old))
-			if err == nil {
-				current = true
-			} else if errors.Is(err, errRenamePrepared) {
-				if current {
-					return "", fmt.Errorf("已准备改名的来源 %s 出现当前格式链接", old)
-				}
-			} else if !os.IsNotExist(err) {
-				return "", err
+		_, err = readAddressFile(filepath.Join(l.root, old))
+		switch {
+		case err == nil:
+			current = true
+		case errors.Is(err, errRenamePrepared):
+			if current {
+				return "", fmt.Errorf("已准备改名的来源 %s 出现当前格式链接", old)
 			}
+		case !os.IsNotExist(err):
+			return "", err
 		}
 		if current {
 			legacy, err := l.hasLink(old, sep, skills)

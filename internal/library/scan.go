@@ -68,6 +68,9 @@ func (l *Library) checkReplacement(source installedSource) error {
 	if address != source.Repo {
 		return fmt.Errorf("操作期间来源地址已更换，保留原内容：%s", final)
 	}
+	if err := l.links.CheckCurrentSource(source.Name, source.Skills); err != nil {
+		return err
+	}
 	if !l.links.CanReplaceSource(current) || !storage.DirectoryUnused(current, l.config.Tmp, l.config.DBPath) {
 		return fmt.Errorf("来源包含配置依赖的路径，保留原内容：%s", final)
 	}
@@ -119,14 +122,9 @@ func (l *Library) readSource(name string) installedSource {
 	source.InstalledAt = info.ModTime()
 	address, addressErr := storage.ReadSourceAddress(path)
 	skills, scanErr := scanSkills(path, storage.CheckSkillDocument)
-	if scanErr != nil {
-		// A partially scanned legacy directory can still have live old
-		// links. Its identity is unsafe for both selection and expiration.
-		resolved, err := l.links.ResolveSourceName(name, skills)
-		if err != nil || resolved != name {
-			source.readErr = errors.Join(scanErr, err, fmt.Errorf("来源 %s 尚未完成名称迁移", name))
-			return source
-		}
+	if err := l.links.CheckCurrentSource(name, skills); err != nil {
+		source.readErr = errors.Join(addressErr, scanErr, err)
+		return source
 	}
 	source.Repo, source.Skills = address, skills
 	source.readErr = errors.Join(addressErr, scanErr)
