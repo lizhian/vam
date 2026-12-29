@@ -458,3 +458,42 @@ func TestDataRootMigrationPreservesSourceAddressEntry(t *testing.T) {
 		t.Fatalf("lost address %q: %v", address, err)
 	}
 }
+
+func TestMigrationMustNotEnableAnOldTraversalViaTheFutureRoot(t *testing.T) {
+	for _, kind := range []string{"absolute", "relative", "portable"} {
+		t.Run(kind, func(t *testing.T) {
+			home := t.TempDir()
+			paths := storage.Paths(home)
+			writeFile(t, filepath.Join(paths.LegacySkills, "a@b", "tdd", "SKILL.md"), "original")
+			if err := os.Mkdir(filepath.Join(paths.Legacy, "inside"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(paths.Data, "inside")
+			switch kind {
+			case "relative":
+				target = filepath.Join("..", storage.DirName, "inside")
+			case "portable":
+				target = "inside"
+			}
+			makeSymlink(t, target, filepath.Join(paths.Legacy, "other"))
+			raw := paths.Legacy + filepath.FromSlash("/other/../skills/a@b/tdd")
+			link := filepath.Join(paths.Enabled, "vam@a@b@tdd")
+			makeSymlink(t, raw, link)
+			before := storage.GlobalLinks(paths.LegacySkills, paths.Enabled).Enabled("a@b", "tdd")
+			if before != (kind == "portable") {
+				t.Fatal("invalid fixture")
+			}
+			for range 2 {
+				if err := storage.Migrate(home, projects.PathsForMigration); err != nil {
+					t.Fatal(err)
+				}
+				if after := storage.GlobalLinks(paths.Skills, paths.Enabled).Enabled("a@b", "tdd"); after != before {
+					t.Errorf("enabled changed: %v -> %v", before, after)
+				}
+				if got, err := os.Readlink(link); !before && (err != nil || got != raw) {
+					t.Fatalf("rewrote inactive link: %q %v", got, err)
+				}
+			}
+		})
+	}
+}

@@ -59,15 +59,7 @@ func (l SkillLinks) RewriteRoot(oldRoot string) error {
 		if !matchesLink(entry.Name(), rel) {
 			continue
 		}
-		// The old root has already moved. Check traversal inside the
-		// relocated tree, and never inspect unrelated applications' targets.
-		dirs := parentSteps(raw)
-		for i, dir := range dirs {
-			if sub := RelativeTo(from, dir); sub != "" {
-				dirs[i] = filepath.Join(to, sub)
-			}
-		}
-		state, err := checkParents(dirs)
+		state, err := checkMovedParents(raw, from, to)
 		if err != nil {
 			failures = append(failures, err)
 			continue
@@ -81,6 +73,39 @@ func (l SkillLinks) RewriteRoot(oldRoot string) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// A path through a future absolute location or through ../.vam can become
+// reachable for the first time after the move. Only a traversal confined
+// to the relocated tree can establish that these steps moved with it.
+func checkMovedParents(raw, from, to string) (linkState, error) {
+	dirs := parentSteps(raw)
+	var root *os.Root
+	for i, dir := range dirs {
+		sub := RelativeTo(from, dir)
+		if sub == "" {
+			continue
+		}
+		if root == nil {
+			var err error
+			root, err = os.OpenRoot(to)
+			if os.IsNotExist(err) {
+				return linkBroken, nil
+			}
+			if err != nil {
+				return 0, err
+			}
+			defer root.Close()
+		}
+		if _, err := root.Stat(sub); err != nil {
+			if errors.Is(err, os.ErrPermission) {
+				return 0, err
+			}
+			return linkBroken, nil
+		}
+		dirs[i] = filepath.Join(to, sub)
+	}
+	return checkParents(dirs)
 }
 
 // Reconstruct the expected name from the target. Splitting a link name on
