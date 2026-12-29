@@ -118,9 +118,8 @@ type Page struct {
 	lowerLabels        []string
 	lowerSkills        [][]string
 	spec               kit.TreeSpec
-	search             ui.Field
+	search             pages.SearchField
 	repo               ui.Field
-	query              string
 	collapsed          map[int]bool
 	foldOverride       bool
 	folder             pages.FolderOpener
@@ -327,7 +326,7 @@ func (p *Page) Title() string {
 func (p *Page) Pane() *pages.Pane { return &p.pane }
 
 // Fields are the page's text fields: the search box, and the dialog's source.
-func (p *Page) Fields() []*ui.Field { return []*ui.Field{&p.search, &p.repo} }
+func (p *Page) Fields() []*ui.Field { return []*ui.Field{&p.search.Field, &p.repo} }
 
 // Busy reports whether a background install or update is currently running.
 func (p *Page) Busy() bool { return p.installing || p.updating }
@@ -762,7 +761,7 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 			p.buttons(f, theme)
 		})
 		ui.Column(f).PadSides(0, searchInset, searchInset, searchInset).Children(func() {
-			ui.TextField(f, &p.search, "搜索 Skills", "搜索来源或技能…", ui.WithID(p.ids.search)).FillWidth()
+			ui.TextField(f, &p.search.Field, "搜索 Skills", "搜索来源或技能…", ui.WithID(p.ids.search)).FillWidth()
 		})
 		p.treeView.Draw(f, theme, p.spec)
 		p.drawNotice(f, theme)
@@ -852,33 +851,31 @@ func (p *Page) buttons(f ui.C, theme gfx.Theme) {
 // filter keeps the query in step with the search box. The text is read and
 // compared once per change, so a frame that changes nothing costs nothing.
 func (p *Page) filter() {
-	query := strings.ToLower(strings.TrimSpace(p.search.Text()))
-	if query != p.query {
-		p.query = query
+	if p.search.Update() {
 		p.foldOverride = false
 		p.treeView.ResetScroll()
 	}
 }
 
 // match reports whether a leaf survives the search: either its source's display
-// label or its own name matches p.query using cached lowercase strings so paint
+// label or its own name matches the query using cached lowercase strings so paint
 // allocates nothing.
 func (p *Page) match(branch, leaf int) bool {
-	if p.query == "" {
+	if p.search.Query() == "" {
 		return true
 	}
-	return strings.Contains(p.lowerLabels[branch], p.query) || strings.Contains(p.lowerSkills[branch][leaf], p.query)
+	return strings.Contains(p.lowerLabels[branch], p.search.Query()) || strings.Contains(p.lowerSkills[branch][leaf], p.search.Query())
 }
 
 // branchOpen reports whether a branch's leaves are drawn: a search opens every
 // branch that still has a match.
 func (p *Page) branchOpen(branch int) bool {
-	return p.query != "" && !p.foldOverride || !p.collapsed[branch]
+	return p.search.Query() != "" && !p.foldOverride || !p.collapsed[branch]
 }
 
 func (p *Page) toggleBranch(branch int) {
 	open := p.branchOpen(branch)
-	if p.query != "" && !p.foldOverride {
+	if p.search.Query() != "" && !p.foldOverride {
 		clear(p.collapsed)
 	}
 	p.foldOverride = true

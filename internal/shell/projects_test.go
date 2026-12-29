@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -1087,7 +1088,7 @@ func TestProjectToggleDoesNotRewriteUnrelatedProjects(t *testing.T) {
 }
 
 func BenchmarkProjectsPaint(b *testing.B) {
-	for _, state := range []string{"ready", "expanded", "instructions", "conflict", "discovery-error"} {
+	for _, state := range []string{"ready", "expanded", "instructions", "conflict", "discovery-error", "search", "confirm"} {
 		b.Run(state, func(b *testing.B) {
 			root := b.TempDir()
 			path := filepath.Join(root, "project")
@@ -1116,7 +1117,7 @@ func BenchmarkProjectsPaint(b *testing.B) {
 				if err := m.TakeoverSnippet(path, o, id); err != nil {
 					b.Fatal(err)
 				}
-			case "conflict":
+			case "conflict", "confirm":
 				m, err := projects.Open(cfg, nil)
 				if err != nil {
 					b.Fatal(err)
@@ -1128,7 +1129,7 @@ func BenchmarkProjectsPaint(b *testing.B) {
 				if err := m.Takeover(path, observed); err != nil {
 					b.Fatal(err)
 				}
-				writeProjectSeed(b, path, "AGENTS.md", "external")
+				writeProjectSeed(b, path, "AGENTS.md", strings.Repeat("external 外部内容\n", 128))
 			case "discovery-error":
 				writeProjectSeed(b, cfg.Pi, "sessions/bad.jsonl", "not JSON")
 			}
@@ -1145,6 +1146,22 @@ func BenchmarkProjectsPaint(b *testing.B) {
 				b.Fatal("not measuring a conflict")
 			}
 			switch state {
+			case "search":
+				for _, input := range []struct{ label, text string }{{"搜索项目", "PROJECT"}, {"搜索项目内容", "TDD"}} {
+					if err := session.ClickLabel(input.label); err != nil {
+						b.Fatal(err)
+					}
+					if err := session.Driver().Type(input.text); err != nil {
+						b.Fatal(err)
+					}
+				}
+			case "confirm":
+				if err := session.ClickLabel("处理项目外部修改"); err != nil {
+					b.Fatal(err)
+				}
+				if !hasHitLabel(session, "丢弃项目外部修改") {
+					b.Fatal("confirmation not visible")
+				}
 			case "instructions":
 				if err := session.ClickLabel("项目指令"); err != nil {
 					b.Fatal(err)

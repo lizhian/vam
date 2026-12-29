@@ -227,7 +227,8 @@ func TestWorktreeTreeGroupingVisibilitySortingAndCount(t *testing.T) {
 		t.Fatal("parent without configured child should default collapsed")
 	}
 	computeNodeVisibility(unconfiguredParent, projectFilterCommon, "feat/tree-ui", &vis)
-	p.projectQuery = "feat/tree-ui"
+	p.projectSearch.Field.SetText("feat/tree-ui")
+	p.projectSearch.Update()
 	if !p.isProjectNodeOpen(unconfiguredParent, vis) {
 		t.Fatal("child-matched search should auto-expand collapsed parent")
 	}
@@ -379,7 +380,8 @@ func TestTempConversationDirTreeGroupingSortingAndVisibility(t *testing.T) {
 	}
 	// Search by child relative path auto-expands collapsed parent and narrows to matching child.
 	computeNodeVisibility(unconfigured, projectFilterCommon, "sub/chat-b", &vis)
-	p.projectQuery = "sub/chat-b"
+	p.projectSearch.Field.SetText("sub/chat-b")
+	p.projectSearch.Update()
 	if !vis.show || vis.parentMatch || !vis.childMatched || vis.visibleChildren != 1 || !vis.children[0] || vis.children[1] {
 		t.Fatalf("child rel search visibility = %+v", vis)
 	}

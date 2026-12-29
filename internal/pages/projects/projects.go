@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/lizhian/vam/internal/icons"
 	"github.com/lizhian/vam/internal/instructions"
@@ -80,16 +81,14 @@ type Page struct {
 	selected              string
 	selectedItem          projectItem
 	projectFilter         projectFilter
-	projectSearch         ui.Field
-	projectQuery          string
+	projectSearch         pages.SearchField
 	projectsDirty         bool
 	projectExpanded       map[string]bool
 	projectFilterExpanded map[string]bool
 
 	tab               tabKind
 	statusFilter      statusFilter
-	itemSearch        ui.Field
-	itemQuery         string
+	itemSearch        pages.SearchField
 	groups            []sourceGroup
 	snippets          []snippetItem
 	retained          []retainedItem
@@ -105,10 +104,8 @@ type Page struct {
 	bodyHeight   float32
 	preview      previewReader
 
-	modal       *kit.Modal
-	pending     string
-	observation instructions.Observation
-	resolving   bool
+	modal        *kit.Modal
+	confirmation projectConfirmation
 
 	entered         bool
 	settingsOpen    bool
@@ -182,7 +179,7 @@ func New(tree *gfx.Tree, scope gfx.Scope, m *model.Manager, loadErr error, inval
 func (p *Page) Name() string      { return "Projects" }
 func (p *Page) Pane() *pages.Pane { return &p.pane }
 func (p *Page) Fields() []*ui.Field {
-	return []*ui.Field{&p.projectSearch, &p.itemSearch, &p.settingsName, &p.settingsPath}
+	return []*ui.Field{&p.projectSearch.Field, &p.itemSearch.Field, &p.settingsName, &p.settingsPath}
 }
 
 func (p *Page) Enter() {
@@ -402,9 +399,7 @@ func (p *Page) result(err error) {
 }
 
 func (p *Page) filterProjects() {
-	query := strings.ToLower(strings.TrimSpace(p.projectSearch.Text()))
-	if query != p.projectQuery {
-		p.projectQuery = query
+	if p.projectSearch.Update() {
 		p.projectFilterExpanded = nil
 		p.recomputeVisibleProjects()
 	} else if p.projectsDirty {
@@ -421,7 +416,7 @@ func (p *Page) recomputeVisibleProjects() {
 	}
 	visible := 0
 	for i, node := range p.nodes {
-		computeNodeVisibility(node, p.projectFilter, p.projectQuery, &p.visibleNodes[i])
+		computeNodeVisibility(node, p.projectFilter, p.projectSearch.Query(), &p.visibleNodes[i])
 		if p.visibleNodes[i].show {
 			visible += 1 + p.visibleNodes[i].visibleChildren
 		}
@@ -435,7 +430,7 @@ func (p *Page) recomputeVisibleProjects() {
 }
 
 func (p *Page) inProjectFilterMode() bool {
-	return p.projectQuery != "" || p.projectFilter == projectFilterConfigured
+	return p.projectSearch.Query() != "" || p.projectFilter == projectFilterConfigured
 }
 
 func (p *Page) isProjectNodeOpen(node projectNode, vis projectNodeVisibility) bool {
@@ -467,14 +462,6 @@ func (p *Page) toggleProjectNode(path string, open bool) {
 	p.projectExpanded[path] = !open
 }
 
-func (p *Page) filterItems() {
-	query := strings.ToLower(strings.TrimSpace(p.itemSearch.Text()))
-	if query != p.itemQuery {
-		p.itemQuery = query
-		p.foldOverride = false
-	}
-}
-
 func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 	if !p.entered {
 		p.Enter()
@@ -500,7 +487,7 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 			}
 		})
 		ui.Column(f).PadSides(0, paneInset, 8, paneInset).Children(func() {
-			ui.TextField(f, &p.projectSearch, "搜索项目", "搜索项目名称或路径…", ui.WithID(p.ids.projectSearch)).FillWidth()
+			ui.TextField(f, &p.projectSearch.Field, "搜索项目", "搜索项目名称或路径…", ui.WithID(p.ids.projectSearch)).FillWidth()
 		})
 		ui.Row(f).PadSides(0, paneInset, 8, paneInset).Gap(4).Items(ui.Center).Children(func() {
 			for i, option := range p.ids.projectFilters {
@@ -561,7 +548,7 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 				ui.Paragraph(f, "未发现可用的本地项目。", 3).FontSize(12).Muted().Pad(8)
 			} else if p.visibleProjectCount == 0 {
 				msg := "没有匹配的项目。"
-				if p.projectQuery == "" && p.projectFilter == projectFilterCommon {
+				if p.projectSearch.Query() == "" && p.projectFilter == projectFilterCommon {
 					msg = "当前“常用”视图无可显示项目，可搜索或切至“全部”。"
 				}
 				ui.Paragraph(f, msg, 3).FontSize(12).Muted().Pad(8)
@@ -689,7 +676,9 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 		p.drawSettingsContent(f, theme)
 		return
 	}
-	p.filterItems()
+	if p.itemSearch.Update() {
+		p.foldOverride = false
+	}
 
 	ui.Column(f).Grow(1).FillWidth().PadSides(10, 16, 10, 16).Gap(8).Children(func() {
 		if p.loadErr != "" {
@@ -729,7 +718,7 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 		}
 		if p.view.Paused {
 			if p.alertBanner(f, theme, "项目 AGENTS.md 已被外部修改，已暂停自动生成。", "处理项目外部修改", true) {
-				p.resolve()
+				p.confirmInstructions("")
 			}
 		}
 
@@ -748,7 +737,7 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 		}
 		ui.Flow(f).FillWidth().Gap(6).LineGap(6).Children(func() {
 			ui.Row(f).Basis(0).Grow(1).MinWidth(160).Children(func() {
-				ui.TextField(f, &p.itemSearch, "搜索项目内容", placeholder, ui.WithID(p.ids.itemSearch)).FillWidth()
+				ui.TextField(f, &p.itemSearch.Field, "搜索项目内容", placeholder, ui.WithID(p.ids.itemSearch)).FillWidth()
 			})
 			ui.Row(f).Shrink(0).Gap(4).Items(ui.Center).Children(func() {
 				for i, option := range p.ids.statusFilters {
@@ -912,7 +901,7 @@ func (p *Page) drawFoldButton(f ui.C, theme gfx.Theme) {
 
 func (p *Page) groupHasVisibleSkills(g sourceGroup) bool {
 	for _, sk := range g.Skills {
-		if matchSkill(g, sk, p.statusFilter, p.itemQuery) {
+		if matchSkill(g, sk, p.statusFilter, p.itemSearch.Query()) {
 			return true
 		}
 	}
@@ -923,7 +912,7 @@ func (p *Page) isGroupOpen(g sourceGroup) bool {
 	if open, ok := p.expanded[g.Source]; ok {
 		return open
 	}
-	if (p.itemQuery != "" || p.statusFilter != statusFilterAll) && !p.foldOverride {
+	if (p.itemSearch.Query() != "" || p.statusFilter != statusFilterAll) && !p.foldOverride {
 		return true
 	}
 	return g.AddedCount > 0
@@ -934,7 +923,7 @@ func (p *Page) toggleGroup(g sourceGroup) {
 	if p.expanded == nil {
 		p.expanded = map[string]bool{}
 	}
-	if (p.itemQuery != "" || p.statusFilter != statusFilterAll) && !p.foldOverride {
+	if (p.itemSearch.Query() != "" || p.statusFilter != statusFilterAll) && !p.foldOverride {
 		for _, item := range p.groups {
 			if p.groupHasVisibleSkills(item) {
 				p.expanded[item.Source] = true
@@ -995,7 +984,7 @@ func (p *Page) skills(f ui.C, theme gfx.Theme) {
 			continue
 		}
 		for _, sk := range g.Skills {
-			if !matchSkill(g, sk, p.statusFilter, p.itemQuery) {
+			if !matchSkill(g, sk, p.statusFilter, p.itemSearch.Query()) {
 				continue
 			}
 			active := p.preview.key == sk.Key
@@ -1053,7 +1042,7 @@ func (p *Page) instructions(f ui.C, theme gfx.Theme) {
 
 	shownSnippets := 0
 	for _, sn := range p.snippets {
-		if !matchSnippet(sn, p.statusFilter, p.itemQuery) {
+		if !matchSnippet(sn, p.statusFilter, p.itemSearch.Query()) {
 			continue
 		}
 		shownSnippets++
@@ -1088,14 +1077,7 @@ func (p *Page) instructions(f ui.C, theme gfx.Theme) {
 			if projectSwitch(f, theme, sn.SwitchID, sn.SwitchLabel, sn.Enabled, sn.Global) {
 				err := p.manager.SetSnippet(p.selected, sn.ID, !sn.Enabled)
 				if errors.Is(err, model.ErrTakeover) {
-					p.pending = sn.ID
-					p.resolving = false
-					obs, obsErr := p.manager.Observe(p.selected)
-					if obsErr == nil {
-						p.observation = obs
-						p.modal.Open = true
-					}
-					p.result(obsErr)
+					p.confirmInstructions(sn.ID)
 				} else {
 					p.selectionChanged(tabInstructions, err)
 				}
@@ -1105,7 +1087,7 @@ func (p *Page) instructions(f ui.C, theme gfx.Theme) {
 
 	shownRetained := false
 	for _, r := range p.retained {
-		if !matchRetained(r, p.statusFilter, p.itemQuery) {
+		if !matchRetained(r, p.statusFilter, p.itemSearch.Query()) {
 			continue
 		}
 		if !shownRetained {
@@ -1152,14 +1134,30 @@ func (p *Page) openSkillPreview(sourceLabel string, skill skillItem) {
 	p.preview.show(skill.Key, skill.Name, subtitle, formatSkillMarkdown(doc, skill.Name), err)
 }
 
-func (p *Page) resolve() {
-	var err error
-	p.observation, err = p.manager.Observe(p.selected)
+// A takeover chooses one snippet. An empty snippet means the project
+// already owns the output and the user is resolving an external edit.
+type projectConfirmation struct {
+	path, snippet string
+	observed      instructions.Observation
+	body          string
+	lines         int
+}
+
+func (p *Page) confirmInstructions(snippet string) {
+	observed, err := p.manager.Observe(p.selected)
 	p.result(err)
-	if err == nil {
-		p.resolving = true
-		p.modal.Open = true
+	if err != nil {
+		return
 	}
+	body := string(observed.Body)
+	if observed.Missing {
+		body = "（文件不存在）"
+	}
+	p.confirmation = projectConfirmation{
+		path: p.selected, snippet: snippet, observed: observed, body: body,
+		lines: strings.Count(body, "\n") + 1 + utf8.RuneCountInString(body)/20,
+	}
+	p.modal.Open = true
 }
 
 func (p *Page) Overlay(canvas *gfx.Canvas, theme gfx.Theme) {
@@ -1194,41 +1192,50 @@ func (p *Page) Shortcut(event gfx.KeyEvent) gfx.EventResult {
 }
 
 func (p *Page) Dialog(f ui.C, theme gfx.Theme) {
+	if !p.modal.Open {
+		return
+	}
+	c := &p.confirmation
+	if c.path != p.selected {
+		p.modal.Open = false
+		p.confirmation = projectConfirmation{}
+		return
+	}
+	resolving := c.snippet == ""
 	title := "确认接管项目 AGENTS.md"
-	if p.resolving {
+	if resolving {
 		title = "处理项目外部修改"
 	}
 	p.modal.Draw(f, kit.ModalSpec{Title: title, Width: 520}, func() {
 		ui.Paragraph(f, "现有正文将保留在此项目，不进入公共片段库。外部修改会暂停后续生成。", 4).FontSize(12).Muted()
-		body := string(p.observation.Body)
-		if p.observation.Missing {
-			body = "（文件不存在）"
-		}
 		ui.Scroll(f.Key("project-confirm-body")).Height(260).FillWidth().Pad(10).Radius(6).
 			Background(theme.Card).Border(1, theme.Border).Children(func() {
-			ui.Paragraph(f, body, max(1, strings.Count(body, "\n")+1)+len([]rune(body))/20).FontSize(12)
+			ui.Paragraph(f, c.body, c.lines).FontSize(12)
 		})
 	}, func() {
 		cancelLabel := "取消接管"
-		if p.resolving {
+		if resolving {
 			cancelLabel = "取消"
 		}
 		if ui.Button(f, cancelLabel).Outline().Clicked() {
 			p.modal.Open = false
 		}
-		if p.resolving {
+		if resolving {
 			if ui.Button(f, "保留外部内容后重新生成").Clicked() {
-				p.selectionChanged(tabInstructions, p.manager.Resolve(p.selected, p.observation, true))
+				p.selectionChanged(tabInstructions, p.manager.Resolve(c.path, c.observed, true))
 				p.modal.Open = false
 			}
 			if ui.Button(f, "丢弃项目外部修改").Clicked() {
-				p.selectionChanged(tabInstructions, p.manager.Resolve(p.selected, p.observation, false))
+				p.selectionChanged(tabInstructions, p.manager.Resolve(c.path, c.observed, false))
 				p.modal.Open = false
 			}
 		} else if ui.Button(f, "确认接管").Clicked() {
-			err := p.manager.TakeoverSnippet(p.selected, p.observation, p.pending)
+			err := p.manager.TakeoverSnippet(c.path, c.observed, c.snippet)
 			p.selectionChanged(tabInstructions, err)
 			p.modal.Open = false
 		}
 	})
+	if !p.modal.Open {
+		p.confirmation = projectConfirmation{}
+	}
 }
