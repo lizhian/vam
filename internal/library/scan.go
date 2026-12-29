@@ -20,6 +20,10 @@ func (l *Library) scan(only string) domain.Catalog {
 	var catalog domain.Catalog
 	for _, entry := range entries {
 		name := entry.Name()
+		if only == "" && entry.IsDir() && strings.HasPrefix(name, swapPrefix) {
+			catalog.Err = errors.Join(catalog.Err, fmt.Errorf("来源更新尚未清理：%s", name))
+			continue
+		}
 		if !entry.IsDir() || strings.HasPrefix(name, ".") || (only != "" && name != only) {
 			continue
 		}

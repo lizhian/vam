@@ -1,0 +1,153 @@
+package library
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/lizhian/vam/internal/domain"
+)
+
+func TestRecoveryOfInterruptedSourceReplacement(t *testing.T) {
+	for _, phase := range []string{"before-backup", "before-publish", "after-publish", "conflict"} {
+		t.Run(phase, func(t *testing.T) {
+			l := newLibrary(t, twoSkills())
+			if err := l.Install(t.Context(), "a/b", nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := l.SetEnabled("a@b", "tdd", true); err != nil {
+				t.Fatal(err)
+			}
+			if err := l.SetExpired("a@b", "code-review", true); err != nil {
+				t.Fatal(err)
+			}
+			cfg := l.config
+			if err := l.Close(); err != nil {
+				t.Fatal(err)
+			}
+			work := filepath.Join(cfg.Root, ".vam-swap-123")
+			next := filepath.Join(work, ".next")
+			if err := os.MkdirAll(filepath.Join(next, "tdd"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(next, "tdd", "SKILL.md"), []byte("new"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			current := filepath.Join(cfg.Root, "a@b")
+			previous := filepath.Join(work, "a@b")
+			if phase != "before-backup" {
+				if err := os.Rename(current, previous); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch phase {
+			case "after-publish":
+				if err := os.Rename(next, current); err != nil {
+					t.Fatal(err)
+				}
+			case "conflict":
+				if err := os.WriteFile(current, []byte("mine"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if other, err := New(cfg); err == nil {
+					other.Close()
+					t.Fatal("ignored recovery conflict")
+				}
+				if got, err := os.ReadFile(current); err != nil || string(got) != "mine" {
+					t.Fatal("overwrote the conflict")
+				}
+				if _, err := os.Stat(filepath.Join(previous, "tdd", "SKILL.md")); err != nil {
+					t.Fatal("lost backup", err)
+				}
+				if err := os.Remove(current); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 {
+				reopened, err := New(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				catalog := reopened.Catalog()
+				if err := reopened.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if catalog.Err != nil || len(catalog.Sources) != 1 {
+					t.Fatalf("lost source: %+v", catalog)
+				}
+				skills := catalog.Sources[0].Skills
+				if !skills[len(skills)-1].Enabled {
+					t.Fatal("lost enabled link")
+				}
+				want := "# tdd"
+				if phase == "after-publish" {
+					want = "new"
+				} else if !skills[0].Expired {
+					t.Fatal("lost expiration mark")
+				}
+				if got, err := os.ReadFile(filepath.Join(current, "tdd", "SKILL.md")); err != nil || string(got) != want {
+					t.Fatalf("skill=%q, %v, want %q", got, err, want)
+				}
+				if _, err := os.Lstat(work); !os.IsNotExist(err) {
+					t.Fatalf("unfinished transaction: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestUnidentifiedPreviousSourceSurvivesStartup(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	cfg := l.config
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	previous := filepath.Join(cfg.Root, ".previous-123", "mine")
+	if err := os.MkdirAll(previous, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(previous, "SKILL.md")
+	if err := os.WriteFile(file, []byte("only copy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if got, err := os.ReadFile(file); err != nil || string(got) != "only copy" {
+		t.Fatalf("lost previous version: %q, %v", got, err)
+	}
+	if got := reopened.Catalog(); len(got.Sources) != 0 {
+		t.Fatalf("unidentified backup became an installed source: %+v", got)
+	}
+}
+
+func TestUpdateDoesNotReplaceDirectoryChangedDuringFetch(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	if err := l.Install(t.Context(), "a/b", nil); err != nil {
+		t.Fatal(err)
+	}
+	current := filepath.Join(l.config.Root, "a@b")
+	marker := filepath.Join(current, "local")
+	result := l.UpdateSource(t.Context(), "a@b", func(progress domain.UpdateProgress) {
+		if progress.Stage != domain.ProgressMigrating {
+			return
+		}
+		if err := os.Rename(current, filepath.Join(l.config.Root, "moved")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(current, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(marker, []byte("mine"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if result.Err == nil {
+		t.Error("unexpected success")
+	}
+	if got, err := os.ReadFile(marker); err != nil || string(got) != "mine" {
+		t.Fatalf("replaced unrelated directory: %q, %v", got, err)
+	}
+}

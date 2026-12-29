@@ -10,7 +10,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
@@ -71,7 +70,9 @@ func New(config Config) (*Library, error) {
 	}
 	library := &Library{config: config, links: storage.GlobalLinks(config.Root, config.EnabledDir)}
 	library.clearTmp()
-	library.clearLeftovers()
+	if err := library.recoverUpdates(); err != nil {
+		return nil, err
+	}
 	if err := library.migrateNames(); err != nil {
 		return nil, err
 	}
@@ -137,27 +138,6 @@ func (l *Library) clearTmp() {
 	for _, entry := range entries {
 		if err := os.RemoveAll(filepath.Join(l.config.Tmp, entry.Name())); err != nil {
 			log.Printf("library: 清理临时目录失败: %v", err)
-		}
-	}
-}
-
-// clearLeftovers removes what an install or an update was holding when the
-// application quit: a staging folder, the copy it was building, and the previous
-// version a swap had moved aside. The scan ignores them, so without this they
-// would sit in the library for good.
-func (l *Library) clearLeftovers() {
-	entries, err := os.ReadDir(l.config.Root)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasPrefix(name, ".staging-") && !strings.HasPrefix(name, ".update-") &&
-			!strings.HasPrefix(name, ".previous-") {
-			continue
-		}
-		if err := os.RemoveAll(filepath.Join(l.config.Root, name)); err != nil {
-			log.Printf("library: 清理 %s 失败: %v", name, err)
 		}
 	}
 }

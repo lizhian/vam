@@ -3,7 +3,6 @@ package library
 import (
 	"context"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 
@@ -61,8 +60,15 @@ func (l *Library) update(ctx context.Context, source domain.Source, done, total 
 			progress(domain.UpdateProgress{Source: source.Repo, Done: done, Total: total, Stage: stage})
 		}
 	}
-	err := l.fetch(ctx, source.Repo, report, func(stage string) error {
-		return l.replace(stage, source.Name)
+	original, err := os.Lstat(filepath.Join(l.config.Root, source.Name))
+	if err != nil {
+		return domain.UpdateResult{Source: source.Repo, Err: err}
+	}
+	if !original.IsDir() {
+		return domain.UpdateResult{Source: source.Repo, Err: domain.ErrNoSkills}
+	}
+	err = l.fetch(ctx, source.Repo, report, func(stage string) error {
+		return l.replace(stage, source.Name, original)
 	})
 	if err == nil {
 		if pruneErr := l.pruneEnabled(source); pruneErr != nil {
@@ -70,30 +76,4 @@ func (l *Library) update(ctx context.Context, source domain.Source, done, total 
 		}
 	}
 	return domain.UpdateResult{Source: source.Repo, Err: err}
-}
-
-func (l *Library) replace(stage, name string) error {
-	final := filepath.Join(l.config.Root, name)
-	// The old folder is moved aside rather than removed, so a swap that fails
-	// half way can put back exactly what was there.
-	previous, err := os.MkdirTemp(l.config.Root, ".previous-")
-	if err != nil {
-		return fmt.Errorf("创建备份目录失败: %w", err)
-	}
-	if err := os.Remove(previous); err != nil {
-		return fmt.Errorf("创建备份目录失败: %w", err)
-	}
-	if err := os.Rename(final, previous); err != nil {
-		return fmt.Errorf("备份旧版本失败: %w", err)
-	}
-	if err := os.Rename(stage, final); err != nil {
-		if restore := os.Rename(previous, final); restore != nil {
-			return fmt.Errorf("写入新版本失败: %v; 恢复旧版本也失败: %w", err, restore)
-		}
-		return fmt.Errorf("写入新版本失败: %w", err)
-	}
-	if err := os.RemoveAll(previous); err != nil {
-		log.Printf("library: 删除旧版本失败: %v", err)
-	}
-	return nil
 }
