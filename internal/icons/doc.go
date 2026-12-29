@@ -1,6 +1,7 @@
 // Package icons holds the vector glyphs the window draws, compiled from the
-// Lucide set (<https://lucide.dev>) ahead of time so no SVG parser ships in the
-// application.
+// SVG sources ahead of time so no SVG parser ships in the application.
+// These include the Lucide set (<https://lucide.dev>) and the original
+// editor glyphs migrated from motty. See LICENSE for attribution.
 //
 // To add a glyph, save its SVG from lucide.dev into svg/ and run
 // `go generate ./internal/icons`. icons.go is generated from those sources: edit

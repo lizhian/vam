@@ -5,6 +5,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/lizhian/vam/internal/icons"
 	"github.com/lizhian/vam/internal/previewimage"
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/components"
@@ -208,7 +209,7 @@ func (v *editorView) paintPreview(c *gfx.Canvas, theme gfx.Theme, source string)
 		bounds.Y += origin.Y
 		button := gfx.Rect{X: bounds.X + bounds.Width - 30, Y: bounds.Y + 3, Width: 26, Height: 22}
 		if contains(b, button.X, button.Y) && contains(b, button.X+button.Width, button.Y+button.Height) {
-			components.BeginButton(c, theme, v.copies.At(i), button).Height(22).WithIcon(noteIcons["Copy"]).IconSmall().Ghost("复制代码")
+			components.BeginButton(c, theme, v.copies.At(i), button).Height(22).WithIcon(icons.Copy).IconSmall().Ghost("复制代码")
 		}
 	}
 	area.EndContent()

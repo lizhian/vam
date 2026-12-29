@@ -3,6 +3,7 @@ package agentsmd
 import (
 	"slices"
 
+	"github.com/lizhian/vam/internal/icons"
 	"github.com/lizhian/vam/internal/kit"
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
@@ -19,7 +20,7 @@ func (v *editorView) declare(f ui.C, theme gfx.Theme) {
 	n := v.p.store.Data.Snippet(v.selected)
 	if n == nil {
 		ui.Row(f).Height(24).Children(func() {
-			if iconAction(f, theme, v.ids["library"], "显示 / 隐藏片段列表", noteIcons["PanelLeft"]) {
+			if iconAction(f, theme, v.ids["library"], "显示 / 隐藏片段列表", icons.PanelLeft) {
 				v.p.toggleLibrary()
 			}
 		})
@@ -42,20 +43,20 @@ func (v *editorView) declare(f ui.C, theme gfx.Theme) {
 	_, trailing := f.TitlebarInsets()
 	ui.Flow(f).FillWidth().PadRight(trailing).Gap(6).LineGap(4).MovesWindow().Children(func() {
 		ui.Row(f).Basis(0).Grow(1).MinWidth(160).Height(24).Items(ui.Center).Gap(6).Children(func() {
-			if iconAction(f, theme, v.ids["library"], "显示 / 隐藏片段列表", noteIcons["PanelLeft"]) {
+			if iconAction(f, theme, v.ids["library"], "显示 / 隐藏片段列表", icons.PanelLeft) {
 				v.p.toggleLibrary()
 			}
 			ui.TextField(f, &v.titleField, "片段名称", "无标题", ui.WithID(v.ids["title"])).Basis(0).Grow(1).FillWidth().Height(24).PadSides(0, 8, 0, 8).FontSize(12).Bold().Color(theme.Foreground).Background(theme.Background).Border(0, theme.Background).Shadow(gfx.ShadowNone)
 		})
 		ui.Row(f).Height(24).Items(ui.Center).Gap(6).Shrink(0).Children(func() {
-			tagButton := ui.Row(f).Size(24, 24).Radius(6).Center().HitWith(v.ids["tags"], "管理标签", gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand}).Tooltip("管理标签").Hover(ui.Look{}.Background(theme.Hover)).Children(func() { ui.Icon(f, noteIcons["Tags"]).Size(16, 16).Color(theme.MutedForeground) })
+			tagButton := ui.Row(f).Size(24, 24).Radius(6).Center().HitWith(v.ids["tags"], "管理标签", gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand}).Tooltip("管理标签").Hover(ui.Look{}.Background(theme.Hover)).Children(func() { ui.Icon(f, icons.Tags).Size(16, 16).Color(theme.MutedForeground) })
 			if tagButton.Clicked() {
 				v.openTags()
 			}
 			v.p.drawTagsPopover(f, tagButton, min(max(v.bodyWidth/2, 340), max(1, f.Bounds().Width-24)))
 
 			if !v.requests.Empty() {
-				if iconAction(f, theme, v.ids["load-images"], "加载图片", noteIcons["Image"]) {
+				if iconAction(f, theme, v.ids["load-images"], "加载图片", icons.Image) {
 					v.loadImages()
 				}
 			}
@@ -78,11 +79,11 @@ func (v *editorView) declare(f ui.C, theme gfx.Theme) {
 					icon := gfx.Icon{}
 					switch i {
 					case 2:
-						icon = noteIcons["Italic"]
+						icon = icons.Italic
 					case 10:
-						icon = noteIcons["Table"]
+						icon = icons.Table
 					case 11:
-						icon = noteIcons["Minus"]
+						icon = icons.Minus
 					}
 					id := v.formats.At(i)
 					if len(icon.Commands) > 0 {
@@ -120,7 +121,14 @@ func (v *editorView) declare(f ui.C, theme gfx.Theme) {
 	v.slotted = true
 }
 
-var workspaceModes = []struct{ mode, label, icon string }{{"source", "源码", "CodeXml"}, {"split", "分栏", "Columns2"}, {"preview", "预览", "Eye"}}
+var workspaceModes = [...]struct {
+	mode, label string
+	icon        gfx.Icon
+}{
+	{"source", "源码", icons.CodeXml},
+	{"split", "分栏", icons.Columns2},
+	{"preview", "预览", icons.Eye},
+}
 var formatNames = []string{"标题", "加粗", "斜体", "行内代码", "代码块", "无序列表", "有序列表", "任务项", "引用", "链接", "表格", "分隔线"}
 
 func (v *editorView) declareTags(f ui.C, theme gfx.Theme, tags []string) {
@@ -145,7 +153,7 @@ func (v *editorView) declareTags(f ui.C, theme gfx.Theme, tags []string) {
 			tag := tags[i]
 			ui.Row(f.Key(tag)).Height(22).Radius(11).Background(theme.Secondary).PadSides(0, 6, 0, 8).Items(ui.Center).Gap(4).Children(func() {
 				ui.Text(f, v.tagLabels[i]).FontSize(12).Color(theme.Foreground)
-				if ui.Row(f).Size(14, 14).Center().Radius(3).HitWith(v.tagRemoves.At(i), tag, gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand}).Tooltip(tag).Hover(ui.Look{}.Background(theme.Hover)).Children(func() { ui.Icon(f, noteIcons["X"]).Size(12, 12).Color(theme.MutedForeground) }).Clicked() {
+				if ui.Row(f).Size(14, 14).Center().Radius(3).HitWith(v.tagRemoves.At(i), tag, gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand}).Tooltip(tag).Hover(ui.Look{}.Background(theme.Hover)).Children(func() { ui.Icon(f, icons.X).Size(12, 12).Color(theme.MutedForeground) }).Clicked() {
 					v.p.target = v.selected
 					v.p.toggleTag(tag)
 				}
@@ -178,7 +186,7 @@ func (v *editorView) drawModes(d *ui.DrawContext) {
 	result := components.BeginButtonGroup(d.Canvas, d.Theme.WithControlHeight(24), d.Rect, v.modeOptions[:]).Paint()
 	for i, m := range workspaceModes {
 		x := d.Rect.X + (float32(i)+.5)*(d.Rect.Width/3) - 8
-		d.Canvas.DrawIcon(noteIcons[m.icon], gfx.Rect{X: x, Y: d.Rect.Y + (d.Rect.Height-16)/2, Width: 16, Height: 16}, d.Theme.Foreground)
+		d.Canvas.DrawIcon(m.icon, gfx.Rect{X: x, Y: d.Rect.Y + (d.Rect.Height-16)/2, Width: 16, Height: 16}, d.Theme.Foreground)
 		for j := first; j < len(d.Canvas.Hits()); j++ {
 			hit := &d.Canvas.Hits()[j]
 			if hit.ID == v.ids[m.mode] {

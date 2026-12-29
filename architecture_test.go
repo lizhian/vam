@@ -114,7 +114,7 @@ func architectureIssues(t *testing.T, root fs.FS, module string) []string {
 		"internal/version":        nil,
 		"internal/kit":            {"internal/icons", "internal/version"},
 		"internal/pages":          {"internal/kit", "internal/domain"},
-		"internal/pages/agentsmd": {"internal/pages", "internal/kit", "internal/instructions", "internal/previewimage"},
+		"internal/pages/agentsmd": {"internal/pages", "internal/kit", "internal/icons", "internal/instructions", "internal/previewimage"},
 		"internal/previewimage":   nil,
 		"internal/pages/projects": {"internal/pages", "internal/kit", "internal/icons", "internal/instructions", "internal/projects"},
 		"internal/pages/settings": {"internal/pages", "internal/kit", "internal/settings"},

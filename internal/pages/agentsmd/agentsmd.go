@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lizhian/vam/internal/icons"
 	"github.com/lizhian/vam/internal/instructions"
 	"github.com/lizhian/vam/internal/kit"
 	"github.com/lizhian/vam/internal/pages"
@@ -380,7 +381,7 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 				p.visible = p.visibleRows()
 			}
 
-			if p.icon(f, theme, "add", "新建片段", noteIcons["SquarePen"]) {
+			if p.icon(f, theme, "add", "新建片段", icons.SquarePen) {
 				p.create()
 			}
 		})
@@ -432,7 +433,7 @@ func (p *Page) drawRow(f ui.C, theme gfx.Theme, r *row) {
 				handle = handle.DragSource(&p.dragState)
 			}
 			handle.Children(func() { ui.Text(f, "⠿").FontSize(14).Muted() })
-			ui.Icon(f, noteIcons["MitMarkdown"]).Size(16, 16)
+			ui.Icon(f, icons.MitMarkdown).Size(16, 16)
 			ui.Text(f, r.Name).FontSize(12).Color(theme.Foreground).Ellipsis().FillWidth()
 		}).Clicked() {
 			p.selectSnippet(r.ID)
