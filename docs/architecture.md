@@ -4,7 +4,7 @@
 
 ## 运行路径与模块所有权
 
-箭头表示源码依赖。省略标准库与第三方包。完整的当前边可用 `go list -f '{{.ImportPath}} {{join .Imports " "}}' ./...` 复核。
+箭头表示源码依赖。省略标准库与第三方包。跨层依赖由 [架构测试](../architecture_test.go) 检查，规则见 [ADR 0014](adr/0014-architecture-checks.md)。完整的当前边可用 `go list -f '{{.ImportPath}} {{join .Imports " "}}' ./...` 复核。
 
 ```text
 main → storage, library, skillinstall, domain, instructions, projects, settings, shell

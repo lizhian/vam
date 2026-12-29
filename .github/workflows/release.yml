@@ -27,19 +27,9 @@ defaults:
 
 jobs:
   check:
-    name: Check release
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-      - name: Prepare tag version
-        run: python3 tools/release.py prepare "$RELEASE_TAG"
-      - name: Check and test
-        run: |
-          go vet ./...
-          go test ./... -count=1
+    uses: ./.github/workflows/check.yml
+    with:
+      release_tag: ${{ inputs.version || github.ref_name }}
 
   build:
     name: Package ${{ matrix.target }}/${{ matrix.arch }}
