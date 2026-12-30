@@ -5,13 +5,30 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/lizhian/vam/internal/icons"
+	"github.com/lizhian/vam/internal/kit"
+	"github.com/lizhian/vam/internal/previewimage"
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/markdown"
+	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/text/find"
 	"github.com/vivaui/viva/ui"
 )
+
+// Draft text persists across selections, but native event handlers belong
+// only to the current binding. Revisiting a draft creates a new binding.
+type editorBinding struct {
+	*draft
+	titleInput, bodyInput app.TextInput
+}
+
+type editorIDs struct {
+	title, body, find, tags                           gfx.ID
+	sourceScroll, previewThumb, previewText, splitter gfx.ID
+	library, loadImages                               kit.IconButtonSpec
+}
 
 type editorView struct {
 	p                     *Page
@@ -22,9 +39,9 @@ type editorView struct {
 	tagLabels             []string
 	showTags              bool
 	selected, mode        string
-	ids                   map[string]gfx.ID
+	ids                   editorIDs
 	titleField, findField ui.Field
-	input                 app.TextInput
+	binding               *editorBinding
 	code                  components.CodeEditor
 	doc                   markdown.Document
 	rendered              components.MarkdownView
@@ -33,6 +50,8 @@ type editorView struct {
 	bodyWidth             float32
 	source, preview       gfx.Rect
 	cachedSource          string
+	parsed                bool
+	requests              previewimage.Batch
 	ready                 bool
 	width, height         float32
 	previewScroll         float32
@@ -47,7 +66,7 @@ type editorView struct {
 	links, copies         gfx.Scope
 	formats               gfx.Scope
 	modePainter           func(*ui.DrawContext)
-	modeOptions           [3]components.ButtonGroupOption
+	modeOptions           [len(workspaceModes)]components.ButtonGroupOption
 	tagRemoves            gfx.Scope
 	splitDragging         bool
 	split                 ui.SplitterState
@@ -57,9 +76,19 @@ type editorView struct {
 }
 
 func newEditor(p *Page, scope gfx.Scope) *editorView {
-	v := &editorView{p: p, mode: "source", ids: map[string]gfx.ID{}}
-	for _, name := range []string{"title", "body", "find", "find-prev", "find-next", "find-close", "source-scroll", "preview-thumb", "preview-text", "splitter", "tag", "source", "preview", "split", "load-images", "library", "tags", "tag-more"} {
-		v.ids[name] = p.tree.ID(scope, name)
+	v := &editorView{p: p, mode: modeSource}
+	v.ids = editorIDs{
+		title: p.tree.ID(scope, "title"), body: p.tree.ID(scope, "body"),
+		find: p.tree.ID(scope, "find"), tags: p.tree.ID(scope, "tags"),
+		sourceScroll: p.tree.ID(scope, "source-scroll"),
+		previewThumb: p.tree.ID(scope, "preview-thumb"),
+		previewText:  p.tree.ID(scope, "preview-text"),
+		splitter:     p.tree.ID(scope, "splitter"),
+		library:      kit.IconButtonSpec{ID: p.tree.ID(scope, "library"), Label: "显示 / 隐藏片段列表", Icon: icons.PanelLeft},
+		loadImages:   kit.IconButtonSpec{ID: p.tree.ID(scope, "load-images"), Label: "加载图片", Icon: icons.Image},
+	}
+	for i, m := range workspaceModes {
+		v.modeOptions[i].ID = p.tree.ID(scope, m.mode)
 	}
 	v.links = p.tree.Sub(scope, p.tree.Name("links"))
 	v.copies = p.tree.Sub(scope, p.tree.Name("copy-code"))
@@ -74,14 +103,16 @@ func newEditor(p *Page, scope gfx.Scope) *editorView {
 }
 func (v *editorView) bind() {
 	v.code = components.CodeEditor{}
-	v.ready = false
 	v.selection = ui.TextRange{}
-	v.images.clear()
+	v.clearImages()
+	v.binding = nil
 	if d := v.p.buffer(v.selected); d != nil {
+		v.binding = &editorBinding{draft: d}
+		v.binding.titleInput = v.newTextInput(d.title)
+		v.binding.bodyInput = v.newTextInput(d.body)
 		v.titleField.Bind(d.title)
 	}
 }
-func (v *editorView) activate() bool { return v.p.buffer(v.selected) != nil }
 
 func (v *editorView) paint(c *gfx.Canvas, theme gfx.Theme) {
 	v.source = gfx.Rect{}
@@ -89,7 +120,7 @@ func (v *editorView) paint(c *gfx.Canvas, theme gfx.Theme) {
 	if !v.slotted {
 		return
 	}
-	d := v.p.buffer(v.selected)
+	d := v.binding
 	if d == nil {
 		return
 	}
@@ -99,17 +130,17 @@ func (v *editorView) paint(c *gfx.Canvas, theme gfx.Theme) {
 		return
 	}
 	if v.focusFind {
-		c.RequestFocus(v.ids["find"])
+		c.RequestFocus(v.ids.find)
 		v.focusFind = false
 	}
 	mode := v.mode
-	if mode == "split" && b.Width < 640 {
-		mode = "source"
+	if mode == modeSplit && b.Width < 640 {
+		mode = modeSource
 	}
 	switch mode {
-	case "preview":
+	case modePreview:
 		v.preview = b
-	case "split":
+	case modeSplit:
 		if v.split.Pos <= 0 || v.split.Pos > b.Width-100 {
 			v.split.Pos = b.Width / 2
 		}
@@ -118,7 +149,7 @@ func (v *editorView) paint(c *gfx.Canvas, theme gfx.Theme) {
 		v.preview = b
 		v.preview.X += v.split.Pos + 4
 		v.preview.Width -= v.split.Pos + 4
-		c.HitWithOptions(v.ids["splitter"], gfx.Rect{X: b.X + v.split.Pos - 3, Y: b.Y, Width: 6, Height: b.Height}, "调整编辑分栏", gfx.HitOptions{Cursor: gfx.PointerCursorResizeHorizontal})
+		c.HitWithOptions(v.ids.splitter, gfx.Rect{X: b.X + v.split.Pos - 3, Y: b.Y, Width: 6, Height: b.Height}, "调整编辑分栏", gfx.HitOptions{Cursor: gfx.PointerCursorResizeHorizontal})
 	default:
 		v.source = b
 	}
@@ -133,7 +164,7 @@ func (v *editorView) paint(c *gfx.Canvas, theme gfx.Theme) {
 			}
 		}
 		r := d.body.Selection()
-		snap := components.CodeEditorSnapshot{ID: v.ids["body"], Label: "Markdown 源码", Value: d.body.String(), Wrap: true, LineNumbers: true, Focused: c.Focused() == v.ids["body"], ShowCaret: true, Caret: d.body.ByteOffset(r.End), SelectionStart: d.body.ByteOffset(r.Start), SelectionEnd: d.body.ByteOffset(r.End), FontSize: 13, TabWidth: 4, Language: "markdown", Highlight: v.highlight, CurrentLine: true, MatchBrackets: true, ScrollbarID: v.ids["source-scroll"]}
+		snap := components.CodeEditorSnapshot{ID: v.ids.body, Label: "Markdown 源码", Value: d.body.String(), Wrap: true, LineNumbers: true, Focused: c.Focused() == v.ids.body, ShowCaret: true, Caret: d.body.ByteOffset(r.End), SelectionStart: d.body.ByteOffset(r.Start), SelectionEnd: d.body.ByteOffset(r.End), FontSize: 13, TabWidth: 4, Language: "markdown", Highlight: v.highlight, CurrentLine: true, MatchBrackets: true, ScrollbarID: v.ids.sourceScroll}
 		if composition, ok := d.body.Composition(); ok {
 			snap.CompositionStart = d.body.ByteOffset(composition.Start)
 			snap.CompositionEnd = d.body.ByteOffset(composition.End)
@@ -148,29 +179,44 @@ func (v *editorView) paint(c *gfx.Canvas, theme gfx.Theme) {
 		v.paintPreview(c, theme, d.body.String())
 	}
 }
+
+// Source-only editing needs no Markdown parse unless an image might be
+// present. Resizing and new bitmaps require layout but never another parse.
+func (v *editorView) updateDocument(source string, preview bool) {
+	if v.cachedSource != source {
+		v.clearImages()
+		v.requests = previewimage.Batch{}
+		v.selection = ui.TextRange{}
+		v.cachedSource = source
+		v.parsed = false
+		if !preview && !strings.Contains(source, "![") {
+			return
+		}
+	} else if !preview {
+		return
+	}
+	if !v.parsed {
+		v.doc.Parse(source)
+		v.parsed = true
+		v.requests = imageReferences(&v.doc)
+	}
+}
+
 func (v *editorView) paintPreview(c *gfx.Canvas, theme gfx.Theme, source string) {
 	b := v.preview
 	width := max(1, b.Width-14)
-	if !v.ready || v.cachedSource != source || v.width != width || v.images.changed {
-		if v.cachedSource != source {
-			if v.images.source != source {
-				v.images.clear()
-			}
-			v.selection = ui.TextRange{}
-		}
-		v.doc.Parse(source)
+	v.updateDocument(source, true)
+	if !v.ready || v.width != width {
 		v.height = v.rendered.Layout(c, components.MarkdownStyle{Size: 13, LineHeight: 19, CodeInset: 28, Image: v.images.lookup}, &v.doc, width)
-		v.cachedSource = source
 		v.width = width
 		v.ready = true
-		v.images.changed = false
 	}
 	v.previewScroll = min(max(0, v.previewScroll), max(0, v.height-b.Height))
-	area := components.BeginScrollArea(c, theme, b, gfx.Size{Width: b.Width, Height: v.height + 12}).Offset(0, v.previewScroll).VerticalScrollbar(v.ids["preview-thumb"], "滚动预览", "")
+	area := components.BeginScrollArea(c, theme, b, gfx.Size{Width: b.Width, Height: v.height + 12}).Offset(0, v.previewScroll).VerticalScrollbar(v.ids.previewThumb, "滚动预览", "")
 	v.previewArea = area
 	geo := area.BeginContent()
 	v.previewScroll = geo.OffsetY
-	c.HitWithOptions(v.ids["preview-text"], b, "预览文本", gfx.HitOptions{Role: gfx.RoleGroup, SkipTab: true, ReadOnly: true, Cursor: gfx.PointerCursorText})
+	c.HitWithOptions(v.ids.previewText, b, "预览文本", gfx.HitOptions{Role: gfx.RoleGroup, SkipTab: true, ReadOnly: true, Cursor: gfx.PointerCursorText})
 	origin := gfx.Point{X: b.X + 6, Y: geo.Content.Y + 6}
 	v.rendered.Paint(c, components.MarkdownPaint{Look: components.MarkdownLookFor(theme), X: origin.X, Y: origin.Y, Clip: b, Links: v.links, Selection: v.selection})
 	for i, code := range v.rendered.Codes() {
@@ -179,7 +225,7 @@ func (v *editorView) paintPreview(c *gfx.Canvas, theme gfx.Theme, source string)
 		bounds.Y += origin.Y
 		button := gfx.Rect{X: bounds.X + bounds.Width - 30, Y: bounds.Y + 3, Width: 26, Height: 22}
 		if contains(b, button.X, button.Y) && contains(b, button.X+button.Width, button.Y+button.Height) {
-			components.BeginButton(c, theme, v.copies.At(i), button).Height(22).WithIcon(noteIcons["Copy"]).IconSmall().Ghost("复制代码")
+			components.BeginButton(c, theme, v.copies.At(i), button).Height(22).WithIcon(icons.Copy).IconSmall().Ghost("复制代码")
 		}
 	}
 	area.EndContent()
@@ -206,14 +252,14 @@ func contains(r gfx.Rect, x, y float32) bool {
 func (v *editorView) scroll(e gfx.ScrollEvent) gfx.EventResult {
 	if contains(v.source, e.X, e.Y) {
 		r := v.code.Scroll(e)
-		if v.mode == "split" && v.code.MaxScrollY() > 0 {
+		if v.mode == modeSplit && v.code.MaxScrollY() > 0 {
 			v.previewScroll = v.code.ScrollY() / v.code.MaxScrollY() * max(0, v.height-v.preview.Height)
 		}
 		return r
 	}
 	if contains(v.preview, e.X, e.Y) {
 		v.previewScroll = max(0, min(max(0, v.height-v.preview.Height), v.previewScroll+e.DeltaY))
-		if v.mode == "split" && v.height > v.preview.Height {
+		if v.mode == modeSplit && v.height > v.preview.Height {
 			v.code.SetScrollY(v.previewScroll / (v.height - v.preview.Height) * v.code.MaxScrollY())
 		}
 		return gfx.EventResult{Handled: true, Repaint: true}
@@ -221,15 +267,15 @@ func (v *editorView) scroll(e gfx.ScrollEvent) gfx.EventResult {
 	return gfx.EventResult{}
 }
 func (v *editorView) pointer(e gfx.PointerEvent) gfx.EventResult {
-	if e.Kind == gfx.PointerDown && (e.Target == v.ids["body"] || e.Target == v.ids["title"]) {
-		if !v.activate() {
+	if e.Kind == gfx.PointerDown && (e.Target == v.ids.body || e.Target == v.ids.title) {
+		if v.binding == nil {
 			return gfx.EventResult{Handled: true}
 		}
 	}
 	if r := v.code.Pointer(e); r.Handled {
 		return r
 	}
-	if e.Kind == gfx.PointerDown && e.Target == v.ids["splitter"] {
+	if e.Kind == gfx.PointerDown && e.Target == v.ids.splitter {
 		v.splitDragging = true
 	}
 	if v.splitDragging {
@@ -242,7 +288,7 @@ func (v *editorView) pointer(e gfx.PointerEvent) gfx.EventResult {
 			return gfx.EventResult{Handled: true, Repaint: true}
 		}
 	}
-	if e.Kind == gfx.PointerDown && e.Target == v.ids["preview-thumb"] {
+	if e.Kind == gfx.PointerDown && e.Target == v.ids.previewThumb {
 		v.previewDrag = true
 		v.previewGrab = e.Y - v.previewArea.Geometry().VerticalThumb.Y
 	}
@@ -272,43 +318,40 @@ func (v *editorView) pointer(e gfx.PointerEvent) gfx.EventResult {
 	}
 	return gfx.EventResult{}
 }
-func (v *editorView) textInput(ctx app.TextInputContext) *app.TextInput {
-	if ctx.ID != v.ids["body"] && ctx.ID != v.ids["title"] {
-		return nil
+
+// Stop a pending batch before the next paint can observe the new source.
+// Moving the caret and editing the title keep the current document intact.
+func (v *editorView) edited() {
+	if v.binding.body.String() != v.cachedSource {
+		v.clearImages()
 	}
-	d := v.p.buffer(v.selected)
-	if d == nil || v.p.store.Data.Snippet(v.selected) == nil {
-		return nil
-	}
-	editor := d.body
-	if ctx.ID == v.ids["title"] {
-		editor = d.title
-	}
-	state := app.TextStateOf(editor)
-	v.input = app.TextInput{State: state, NavigationKeys: ctx.NavigationKeys, HideNativeOverlays: ctx.ID == v.ids["body"]}
-	id := v.selected
-	v.input.OnEvent = func(event app.TextEvent) (app.TextState, error) {
-		if v.selected != id || v.p.store.Data.Snippet(id) == nil || v.p.buffer(id) != d {
-			return app.TextState{}, nil
-		}
-		if !v.activate() {
+	v.p.invalidate()
+}
+
+func (v *editorView) newTextInput(editor *text.Editor) app.TextInput {
+	bound := v.binding
+	body := editor == bound.body
+	return app.TextInput{
+		HideNativeOverlays: body,
+		OnEvent: func(event app.TextEvent) (app.TextState, error) {
+			if v.binding != bound || v.p.store.Data.Snippet(v.selected) == nil {
+				return app.TextState{}, nil
+			}
+			event.Apply(editor)
+			if body {
+				v.code.Reveal(editor.ByteOffset(editor.Caret()))
+			}
+			v.edited()
 			return app.TextStateOf(editor), nil
-		}
-		event.Apply(editor)
-		if editor == d.body {
-			v.code.Reveal(d.body.ByteOffset(d.body.Caret()))
-		}
-		v.p.invalidate()
-		return app.TextStateOf(editor), nil
+		},
 	}
-	return &v.input
 }
 
 func (v *editorView) stepFind(forward bool) {
-	if !v.activate() {
+	if v.binding == nil {
 		return
 	}
-	d := v.p.buffer(v.selected)
+	d := v.binding
 	v.find.Update(d.body.String())
 	v.find.Step(d.body, forward)
 	v.code.Reveal(d.body.ByteOffset(d.body.Caret()))
@@ -324,29 +367,29 @@ func (v *editorView) key(e gfx.KeyEvent) gfx.EventResult {
 	if command && strings.ToLower(e.Text) == "f" {
 		v.findOpen = true
 		v.focusFind = true
-		if v.mode == "preview" {
-			v.mode = "source"
+		if v.mode == modePreview {
+			v.mode = modeSource
 		}
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
-	if v.findOpen && e.Target == v.ids["find"] && e.Key == gfx.KeyEnter {
+	if v.findOpen && e.Target == v.ids.find && e.Key == gfx.KeyEnter {
 		v.stepFind(e.Modifiers&gfx.ModifierShift == 0)
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
 	if v.findOpen && e.Key == gfx.KeyEscape {
 		v.findOpen = false
-		return gfx.EventResult{Handled: true, Repaint: true, Focus: v.ids["body"]}
+		return gfx.EventResult{Handled: true, Repaint: true, Focus: v.ids.body}
 	}
-	if e.Target != v.ids["body"] || !v.activate() {
+	if e.Target != v.ids.body || v.binding == nil {
 		return gfx.EventResult{}
 	}
-	d := v.p.buffer(v.selected)
+	d := v.binding
 	if _, composing := d.body.Composition(); composing {
 		return gfx.EventResult{}
 	}
 	if command, ok := components.CodeEditorCommandForKey(e); ok {
 		if command.Apply(d.body) {
-			v.p.invalidate()
+			v.edited()
 			return gfx.EventResult{Handled: true, Repaint: true}
 		}
 	}
@@ -359,55 +402,19 @@ func (v *editorView) key(e gfx.KeyEvent) gfx.EventResult {
 	return gfx.EventResult{}
 }
 
-var formatLabels = []string{"H1", "B", "I", "`", "{ }", "•", "1.", "☑", "❞", "↗", "表格", "—"}
-
-func (v *editorView) format(index int) {
-	if !v.activate() {
+func (v *editorView) format(cmd *formatCommand) {
+	if v.binding == nil {
 		return
 	}
-	d := v.p.buffer(v.selected)
-	if _, composing := d.body.Composition(); composing {
+	body := v.binding.body
+	if _, composing := body.Composition(); composing {
 		return
 	}
-	r := d.body.Selection()
+	r := body.Selection()
 	r.Start, r.End = min(r.Start, r.End), max(r.Start, r.End)
-	value := []rune(d.body.String())
-	selected := string(value[r.Start:r.End])
-	prefix, suffix := "", ""
-	switch index {
-	case 0:
-		prefix = "# "
-	case 1:
-		prefix = "**"
-		suffix = "**"
-	case 2:
-		prefix = "*"
-		suffix = "*"
-	case 3:
-		prefix = "`"
-		suffix = "`"
-	case 4:
-		prefix = "```\n"
-		suffix = "\n```"
-	case 5:
-		prefix = "- "
-	case 6:
-		prefix = "1. "
-	case 7:
-		prefix = "- [ ] "
-	case 8:
-		prefix = "> "
-	case 9:
-		prefix = "["
-		suffix = "](https://)"
-	case 10:
-		prefix = "\n| 列1 | 列2 |\n| --- | --- |\n| "
-		suffix = " |  |\n"
-	case 11:
-		prefix = "\n\n---\n\n"
-	}
-	d.body.ReplaceRange(r, prefix+selected+suffix)
-	v.p.invalidate()
+	selected := body.String()[body.ByteOffset(r.Start):body.ByteOffset(r.End)]
+	body.ReplaceRange(r, cmd.prefix+selected+cmd.suffix)
+	v.edited()
 }
 
 func (v *editorView) openTags() {

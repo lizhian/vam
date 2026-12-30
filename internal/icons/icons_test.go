@@ -1,28 +1,46 @@
 package icons
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/tools/iconcompile"
 )
 
-// TestTheWindowIconsCompiled checks that every glyph the window draws came out
-// of the compiler with Lucide's geometry and with something to paint. A source
-// that compiles to no commands draws nothing, and under `viva dev` nothing is
-// what a working glyph looks like too, so only a test can tell the two apart.
+// Rebuild in memory with the compiler version from go.mod. This covers
+// every source including icons added since the previous release.
 func TestTheWindowIconsCompiled(t *testing.T) {
-	for name, icon := range map[string]gfx.Icon{
-		"sun":              Sun,
-		"chevrons-down-up": ChevronsDownUp,
-		"chevrons-up-down": ChevronsUpDown,
-		"moon":             Moon,
-		"plus":             Plus,
-		"refresh-cw":       RefreshCw,
-		"x":                X,
-		"folder-open":      FolderOpen,
-		"settings":         Settings,
-	} {
+	files, err := filepath.Glob("svg/*.svg")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no icon sources: %v", err)
+	}
+	read := func(name string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	icons := make(map[string]gfx.Icon, len(files))
+	for _, file := range files {
+		name := strings.TrimSuffix(filepath.Base(file), ".svg")
+		icon, err := iconcompile.Compile(name, read(file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		icons[name] = icon
 		t.Run(name, func(t *testing.T) {
+			if name == "mit-markdown" {
+				if icon.ViewBox != 32 || len(icon.Layers) != 1 || len(icon.Layers[0].Commands) == 0 {
+					t.Fatal("invalid filled Markdown glyph")
+				}
+				return
+			}
 			if icon.ViewBox != 24 {
 				t.Errorf("ViewBox = %v, want Lucide's 24", icon.ViewBox)
 			}
@@ -38,5 +56,12 @@ func TestTheWindowIconsCompiled(t *testing.T) {
 				t.Errorf("%d filled layers, want none", len(icon.Layers))
 			}
 		})
+	}
+	generated, err := iconcompile.Generate("icons", icons, string(read("LICENSE")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(read("icons.go"), generated) {
+		t.Error("stale icon definitions: run go generate ./internal/icons with the Viva version in go.mod")
 	}
 }

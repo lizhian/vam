@@ -7,6 +7,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// SkillFile is the entry document within each skill directory.
+const SkillFile = "SKILL.md"
+
 // Document is one skill's SKILL.md: what it declares about itself, and its body.
 type Document struct {
 	// CharacterCount counts non-whitespace Unicode characters in the full file.
@@ -18,6 +21,27 @@ type Document struct {
 	Description string
 	// Body is the markdown after the declaration block.
 	Body string
+}
+
+// WithHeading puts the declared name and summary in the selectable,
+// scrolling document. A linked file can instead be shown as Body alone.
+func (d Document) WithHeading(fallback string) string {
+	name := d.Name
+	if name == "" {
+		name = fallback
+	}
+	var b strings.Builder
+	if name != "" {
+		b.WriteString("# ")
+		b.WriteString(name)
+		b.WriteString("\n\n")
+	}
+	if d.Description != "" {
+		b.WriteString(d.Description)
+		b.WriteString("\n\n")
+	}
+	b.WriteString(d.Body)
+	return b.String()
 }
 
 // declaration is the block a SKILL.md may open with.

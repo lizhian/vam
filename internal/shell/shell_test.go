@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,10 +17,28 @@ import (
 	"github.com/vivaui/viva/headless"
 
 	"github.com/lizhian/vam/internal/domain"
+	"github.com/lizhian/vam/internal/instructions"
 	"github.com/lizhian/vam/internal/kit"
 	"github.com/lizhian/vam/internal/library"
+	"github.com/lizhian/vam/internal/pages"
+	"github.com/lizhian/vam/internal/projects"
+	"github.com/lizhian/vam/internal/settings"
 	"github.com/lizhian/vam/internal/storage"
 )
+
+func isolatedWindow(t testing.TB, store domain.Store, root string) (*Shell, string) {
+	t.Helper()
+	config := projects.Config{
+		Home:   root,
+		Root:   filepath.Join(root, "projects"),
+		Skills: filepath.Join(root, "skills"),
+		Instructions: instructions.Config{
+			Root: filepath.Join(root, "agentsmd"), Target: filepath.Join(root, "AGENTS.md"),
+		},
+	}
+	settingsPath := filepath.Join(root, settings.FileName)
+	return New(store, config, settings.NewStore(settingsPath)), settingsPath
+}
 
 // newWindow builds the window over the placeholder store, driven without a
 // window: the driver runs the real painter and input router.
@@ -31,7 +50,7 @@ func newWindow(t *testing.T) (*Shell, *app.Driver) {
 // newWindowWith builds the window over a store of the test's own.
 func newWindowWith(t *testing.T, store domain.Store) (*Shell, *app.Driver) {
 	t.Helper()
-	window := New(store)
+	window, _ := isolatedWindow(t, store, t.TempDir())
 	var canvas gfx.Canvas
 	driver, err := app.NewDriver(window.Config(), &canvas)
 	if err != nil {
@@ -44,8 +63,8 @@ func newWindowWith(t *testing.T, store domain.Store) (*Shell, *app.Driver) {
 // emptyStore is a store with nothing installed, which is what a first run sees.
 type emptyStore struct{ *domain.Memory }
 
-// Sources reports an empty library.
-func (emptyStore) Sources() []domain.Source { return nil }
+// Catalog reports an empty library.
+func (emptyStore) Catalog() domain.Catalog { return domain.Catalog{} }
 
 // stubInstaller fetches a repository the way the skills CLI would, without a
 // network: two skills, one of which declares itself and is long enough to need
@@ -431,7 +450,7 @@ func TestEmptyLibrarySaysSo(t *testing.T) {
 func TestPaneButtonsSitAboveTheSearchBox(t *testing.T) {
 	window, driver := newWindow(t)
 	pane := window.page().Pane()
-	pane.Split.Pos = pane.Min
+	pane.Split.Pos = pages.MinPaneWidth
 	if err := driver.Resize(1100, 720); err != nil {
 		t.Fatal(err)
 	}
@@ -922,7 +941,7 @@ func TestSkillSwitchesManageLinksWithoutSelectingOrFolding(t *testing.T) {
 // BenchmarkSkillsPaint measures a complete steady-state frame with the tree's
 // switches and the selected document, without opening a native window.
 func BenchmarkSkillsPaint(b *testing.B) {
-	window := New(domain.NewMemory())
+	window, _ := isolatedWindow(b, domain.NewMemory(), b.TempDir())
 	var canvas gfx.Canvas
 	driver, err := app.NewDriver(window.Config(), &canvas)
 	if err != nil {
@@ -948,12 +967,12 @@ func BenchmarkSkillsPaint(b *testing.B) {
 // overflowingSkills keeps the fixture independent of network and user files.
 type overflowingSkills struct{ *domain.Memory }
 
-func (overflowingSkills) Sources() []domain.Source {
+func (overflowingSkills) Catalog() domain.Catalog {
 	skills := make([]domain.Skill, 60)
 	for i := range skills {
 		skills[i].Name = fmt.Sprintf("skill-%02d", i)
 	}
-	return []domain.Source{{Name: "many", Skills: skills}}
+	return domain.Catalog{Sources: []domain.Source{{Name: "many", Skills: skills}}}
 }
 
 func TestSkillsListScrollsWithoutMovingSearch(t *testing.T) {
@@ -1066,9 +1085,13 @@ func TestToolbarFoldsAndExpandsAllSources(t *testing.T) {
 	if !hasHit("tdd") || !hasHit("research") {
 		t.Fatal("expand all did not reveal skills")
 	}
+	clickLabel(t, driver, "全部收起")
 	clickLabel(t, driver, "搜索 Skills")
 	if err := driver.Type("tdd"); err != nil {
 		t.Fatal(err)
+	}
+	if !hasHit("全部收起") || !hasHit("tdd") {
+		t.Fatal("first search frame shows an expanded tree with the wrong fold action")
 	}
 	clickLabel(t, driver, "全部收起")
 	if hasHit("tdd") {
@@ -1077,6 +1100,21 @@ func TestToolbarFoldsAndExpandsAllSources(t *testing.T) {
 	clickLabel(t, driver, "全部展开")
 	if !hasHit("tdd") || hasHit("research") {
 		t.Fatal("expand all lost search filter")
+	}
+}
+
+func TestFoldActionUsesOnlyVisibleSources(t *testing.T) {
+	_, d := newWindow(t)
+	clearAndType(t, d, "搜索 Skills", "tdd")
+	clickLabel(t, d, "开发")
+	if hitByLabel(t, d, "全部展开").Disabled {
+		t.Fatal("matching source cannot be expanded")
+	}
+	clickLabel(t, d, "全部展开")
+	hitByLabel(t, d, "tdd")
+	clearAndType(t, d, "搜索 Skills", "no-such-source")
+	if !hitByLabel(t, d, "全部展开").Disabled {
+		t.Fatal("fold action enabled without matches")
 	}
 }
 
@@ -1125,7 +1163,7 @@ func TestURLInstallAndRemoveFromDialog(t *testing.T) {
 }
 
 func TestWindowTitleIsVam(t *testing.T) {
-	window := New(domain.NewMemory())
+	window, _ := isolatedWindow(t, domain.NewMemory(), t.TempDir())
 	if got := window.Config().Title; got != "vam" {
 		t.Fatalf("Title = %q, want %q", got, "vam")
 	}
@@ -1142,7 +1180,7 @@ func TestStartupErrorWindowDisplaysConflictAndDoesNotTouchStorage(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	migrationErr := storage.Migrate(home)
+	migrationErr := storage.Migrate(home, projects.PathsForMigration)
 	if migrationErr == nil {
 		t.Fatal("expected migration conflict error")
 	}
@@ -1267,8 +1305,8 @@ func TestSkillSwitchRightMarginAlignsWithSearchAndIsClickable(t *testing.T) {
 
 type searchFixtureStore struct{ *domain.Memory }
 
-func (searchFixtureStore) Sources() []domain.Source {
-	return []domain.Source{
+func (searchFixtureStore) Catalog() domain.Catalog {
+	return domain.Catalog{Sources: []domain.Source{
 		{
 			Name: "DietrichGebert@ponytail",
 			Repo: "DietrichGebert/ponytail",
@@ -1298,7 +1336,7 @@ func (searchFixtureStore) Sources() []domain.Source {
 				{Name: "Convex Best Practices"},
 			},
 		},
-	}
+	}}
 }
 
 func TestSearchMatchesSourceLabels(t *testing.T) {
@@ -1336,6 +1374,23 @@ func TestSearchMatchesSourceLabels(t *testing.T) {
 				t.Fatalf("%q is unexpectedly shown in tree", name)
 			}
 		}
+	}
+
+	for _, tc := range []struct{ query, want string }{
+		{"", "开发"}, {"dietrichgebert/ponytail", "alpha"}, {"PONYTAIL", "alpha"},
+		{"TDD", "tdd"}, {"BEST", "Convex Best Practices"}, {"HTTPS://ARCHIFY", "diagram"},
+		{"@", ""}, {"research", ""},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			d := searchFor(t, tc.query)
+			if tc.want == "" {
+				if !drawn(t, d, "没有匹配的来源或技能") {
+					t.Errorf("unexpected match for %q", tc.query)
+				}
+			} else if !hasHit(d, tc.want) {
+				t.Errorf("missing %s for %q", tc.want, tc.query)
+			}
+		})
 	}
 
 	t.Run("case-insensitive repo owner reveals all its skills", func(t *testing.T) {
@@ -1434,7 +1489,13 @@ func newStickyFixtureStore() *stickyFixtureStore {
 	}
 }
 
-func (s *stickyFixtureStore) Sources() []domain.Source { return s.sources }
+func (s *stickyFixtureStore) Catalog() domain.Catalog {
+	sources := slices.Clone(s.sources)
+	for i := range sources {
+		sources[i].Skills = slices.Clone(sources[i].Skills)
+	}
+	return domain.Catalog{Sources: sources}
+}
 
 func (s *stickyFixtureStore) Document(source, skill, file string) (domain.Document, error) {
 	return domain.Document{Name: skill, Body: "# " + skill + "\n\nDetail body for " + skill + "\n"}, nil
@@ -1564,5 +1625,145 @@ func TestSkillsSourceHeadersStickWhileScrolling(t *testing.T) {
 	}
 	if got := hitBounds(t, driver, "alpha/repo").Y; got != top {
 		t.Fatalf("during filtered scroll, alpha/repo header at %v, want held at %v", got, top)
+	}
+}
+
+func TestWindowFixtureIgnoresDefaultStores(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CODEX_HOME", filepath.Join(home, "codex"))
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, "pi"))
+	// Simulate a real selection that is absent from the fixture's skill library.
+	project := filepath.Join(home, "repo")
+	writeProjectSeed(t, project, "marker", "")
+	config := filepath.Join(home, ".vam", "projects", "projects.json")
+	before := fmt.Sprintf(`{"version":1,"projects":{%q:{"skills":[{"Source":"src","Name":"mine"}]}}}`, project)
+	writeProjectSeed(t, filepath.Dir(config), filepath.Base(config), before)
+	_, driver := newWindow(t)
+	clickLabel(t, driver, "AGENTS.md")
+	after, err := os.ReadFile(config)
+	if err != nil || string(after) != before {
+		t.Fatalf("test window modified default project choices: %q, %v", after, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".agents", "AGENTS.md")); !os.IsNotExist(err) {
+		t.Fatalf("test window claimed the default instruction target: %v", err)
+	}
+}
+
+func TestPartialScanKeepsHealthySkillsAndUpdateResult(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "skills")
+	writeProjectSeed(t, root, "a@b/healthy/SKILL.md", "# healthy")
+	writeProjectSeed(t, root, "c@d/healthy/SKILL.md", "# healthy")
+	broken := filepath.Join(root, "a@b", "bad")
+	if err := os.MkdirAll(broken, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("SKILL.md", filepath.Join(broken, "SKILL.md")); err != nil {
+		t.Fatal(err)
+	}
+	lib, err := library.New(library.Config{Root: root, EnabledDir: filepath.Join(dir, "global"), Tmp: filepath.Join(dir, "tmp"), DBPath: filepath.Join(dir, "db"), Installer: stubInstaller{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	_, driver := newWindowWith(t, lib)
+	clickLabel(t, driver, "更新")
+	settle(t, driver, func() bool {
+		for _, hit := range driver.Snapshot().Hits {
+			if hit.Label == "启用技能 c/d/tdd" {
+				return true
+			}
+		}
+		return false
+	})
+	var text strings.Builder
+	for _, label := range driver.Snapshot().Labels {
+		text.WriteString(label.Value)
+	}
+	if !strings.Contains(text.String(), "1 个来源已更新，1 个失败") || !strings.Contains(text.String(), "a/b") {
+		t.Errorf("missing operation result: %s", text.String())
+	}
+	const toggle = "启用技能 a/b/healthy"
+	clickLabel(t, driver, toggle)
+	if !hitByLabel(t, driver, toggle).Checked {
+		t.Fatal("healthy skill not enabled")
+	}
+	clickLabel(t, driver, toggle)
+	if hitByLabel(t, driver, toggle).Checked {
+		t.Fatal("healthy skill not disabled")
+	}
+}
+
+func TestOnlyTheVisiblePageCanSupplyTextInput(t *testing.T) {
+	window, _ := isolatedWindow(t, domain.NewMemory(), t.TempDir())
+	cfg := window.Config()
+	var canvas gfx.Canvas
+	driver, err := app.NewDriver(cfg, &canvas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer driver.Close()
+	skill := app.TextInputContext{ID: hitByLabel(t, driver, "搜索 Skills").ID}
+	if cfg.TextInput(skill) == nil {
+		t.Fatal("missing skill search owner")
+	}
+	clickLabel(t, driver, "Projects")
+	project := app.TextInputContext{ID: hitByLabel(t, driver, "搜索项目").ID}
+	if cfg.TextInput(skill) != nil || cfg.TextInput(project) == nil {
+		t.Error("project page accepted hidden skill input")
+	}
+	clickLabel(t, driver, "软件设置")
+	if cfg.TextInput(project) != nil || cfg.TextInput(skill) != nil {
+		t.Error("settings retained hidden input owners")
+	}
+	clickLabel(t, driver, "Skills")
+	if cfg.TextInput(skill) == nil || cfg.TextInput(project) != nil {
+		t.Error("navigation did not restore the right owner")
+	}
+}
+
+func TestSkillsFoldingAndIdentityFollowTheSourceAfterRemoval(t *testing.T) {
+	_, driver := newWindow(t)
+	clickLabel(t, driver, "排查")
+	before := hitByLabel(t, driver, "research").ID
+	clickLabel(t, driver, "删除来源")
+	clickLabel(t, driver, "确认删除")
+	var found bool
+	for _, hit := range driver.Snapshot().Hits {
+		if hit.Label == "diagnosing-bugs" {
+			t.Error("removal expanded the previously folded source")
+		}
+		if hit.Label == "research" {
+			found = true
+			if hit.ID != before {
+				t.Error("unrelated skill lost its stable identity")
+			}
+		}
+	}
+	if !found {
+		t.Error("unrelated source inherited the removed row's fold state")
+	}
+}
+
+func TestSkillsIdentitySurvivesSortAfterEnabling(t *testing.T) {
+	_, driver := newWindow(t)
+	before := hitByLabel(t, driver, "tdd").ID
+	clickLabel(t, driver, "启用技能 开发/tdd")
+	if after := hitByLabel(t, driver, "tdd").ID; after != before {
+		t.Fatalf("identity changed on sort: %v -> %v", before, after)
+	}
+}
+
+func TestSkillsSelectionAndDocumentFollowExternalRemovalOnRefresh(t *testing.T) {
+	store := domain.NewMemory()
+	_, driver := newWindowWith(t, store)
+	if err := store.Remove("开发"); err != nil {
+		t.Fatal(err)
+	}
+	clickLabel(t, driver, "启用技能 调研与写作/research")
+	if drawn(t, driver, "building-with-viva") {
+		t.Fatal("the previous skill's document outlived the selection")
 	}
 }

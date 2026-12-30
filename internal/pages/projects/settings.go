@@ -2,7 +2,6 @@ package projects
 
 import (
 	"errors"
-	"os"
 	"strings"
 
 	"github.com/lizhian/vam/internal/icons"
@@ -40,25 +39,40 @@ func (p *Page) resetSettingsForm() {
 	p.settingsPath.SetText("")
 }
 
+type tempDirRow struct {
+	model.TempConversationDir
+	key, shortPath, editLabel string
+	available                 bool
+	editID                    gfx.ID
+	remove                    kit.IconButtonSpec
+}
+
 func (p *Page) reloadTempDirs() {
-	p.tempDirs = p.manager.TempConversationDirs()
-	exists := make(map[string]bool, len(p.tempDirs))
-	for _, td := range p.tempDirs {
-		info, err := os.Stat(td.Path)
-		exists[td.Path] = err == nil && info.IsDir()
+	rules := p.manager.TempConversationDirs()
+	edits, removes := p.rowScope("temp-dir-edit"), p.rowScope("temp-dir-delete")
+	p.tempDirs = make([]tempDirRow, len(rules))
+	for i, rule := range rules {
+		p.tempDirs[i] = tempDirRow{
+			TempConversationDir: rule,
+			key:                 "td:" + rule.Path,
+			shortPath:           shortenPath(rule.Path, p.home),
+			available:           rule.Available(),
+			editID:              p.tree.ID(edits, rule.Path),
+			editLabel:           "编辑临时对话目录 " + rule.Name,
+			remove: kit.IconButtonSpec{
+				ID:    p.tree.ID(removes, rule.Path),
+				Label: "删除临时对话目录 " + rule.Name,
+				Icon:  icons.Trash,
+			},
+		}
 	}
-	p.tempDirExists = exists
 }
 
 func (p *Page) drawSettingsHeader(f ui.C, theme gfx.Theme) {
-	ui.Column(f).Height(32).Shrink(0).FillWidth().Children(func() {
-		ui.Row(f).Basis(0).Grow(1).FillWidth().PadSides(0, 8, 0, 16).Gap(8).Items(ui.Center).MovesWindow().Children(func() {
-			ui.Text(f, "Projects 设置").FontSize(12).Bold().Basis(0).Grow(1).Ellipsis()
-			if ui.Button(f.Key("settings-back"), "返回").Outline().XSmall().Shrink(0).Clicked() {
-				p.closeSettings()
-			}
-		})
-		ui.Row(f).Height(1).Shrink(0).FillWidth().Background(theme.Border)
+	kit.Toolbar(f, theme, kit.ToolbarSpec{Title: "Projects 设置"}, func() {
+		if ui.Button(f.Key("settings-back"), "返回").Outline().XSmall().Shrink(0).Clicked() {
+			p.closeSettings()
+		}
 	})
 }
 
@@ -94,24 +108,24 @@ func (p *Page) drawSettingsContent(f ui.C, theme gfx.Theme) {
 	})
 }
 
-func (p *Page) drawTempDirRow(f ui.C, theme gfx.Theme, td model.TempConversationDir) {
-	ui.Row(f.Key("td:"+td.Path)).FillWidth().PadSides(8, 10, 8, 10).Radius(6).
+func (p *Page) drawTempDirRow(f ui.C, theme gfx.Theme, td tempDirRow) {
+	ui.Row(f.Key(td.key)).FillWidth().PadSides(8, 10, 8, 10).Radius(6).
 		Background(theme.Card).Border(1, theme.Border).Items(ui.Center).Gap(8).Children(func() {
 		ui.Column(f).Basis(0).Grow(1).Gap(2).Children(func() {
 			ui.Row(f).FillWidth().Items(ui.Center).Gap(6).Children(func() {
 				ui.Text(f, td.Name).FontSize(12).Bold().Basis(0).Grow(1).Ellipsis()
-				if !p.tempDirExists[td.Path] {
+				if !td.available {
 					ui.Text(f, "目录不存在").FontSize(10).Muted().Shrink(0)
 				}
 			})
-			ui.Text(f, shortenPath(td.Path, p.home)).FontSize(11).Muted().FillWidth().Ellipsis()
+			ui.Text(f, td.shortPath).FontSize(11).Muted().FillWidth().Ellipsis()
 		})
 		ui.Row(f).Shrink(0).Items(ui.Center).Gap(4).Children(func() {
 			editingThis := p.settingsEditing == td.Path
 			edit := ui.Row(f).PadSides(4, 8, 4, 8).Radius(6).Center().
 				Border(1, theme.Border).
 				Hover(ui.Look{}.Background(theme.Hover)).
-				HitWith(p.tree.ID(p.tempEditScope, td.Path), "编辑临时对话目录 "+td.Name, gfx.HitOptions{
+				HitWith(td.editID, td.editLabel, gfx.HitOptions{
 					Role:     gfx.RoleButton,
 					Cursor:   gfx.PointerCursorHand,
 					Selected: editingThis,
@@ -124,14 +138,10 @@ func (p *Page) drawTempDirRow(f ui.C, theme gfx.Theme, td model.TempConversation
 			}).Clicked() {
 				p.settingsEditing = td.Path
 				p.settingsName.SetText(td.Name)
-				p.settingsPath.SetText(shortenPath(td.Path, p.home))
+				p.settingsPath.SetText(td.shortPath)
 				p.settingsErr = ""
 			}
-			if kit.IconButton(f, theme, kit.IconButtonSpec{
-				ID:    p.tree.ID(p.tempDeleteScope, td.Path),
-				Label: "删除临时对话目录 " + td.Name,
-				Icon:  icons.Trash,
-			}) {
+			if kit.IconButton(f, theme, td.remove) {
 				p.deleteTempDir(td.Path)
 			}
 		})
@@ -172,15 +182,9 @@ func (p *Page) drawTempDirForm(f ui.C, theme gfx.Theme) {
 }
 
 func (p *Page) pickTempDir() {
-	initialDir := p.home
-	if expanded, err := model.ExpandTempDirPath(p.settingsPath.Text()); err == nil {
-		if info, statErr := os.Stat(expanded); statErr == nil && info.IsDir() {
-			initialDir = expanded
-		}
-	}
 	chosen, err := app.OpenDirectoryPath(app.OpenDirectoryOptions{
 		Title:            "选择临时对话目录",
-		InitialDirectory: initialDir,
+		InitialDirectory: p.manager.InitialTempDir(p.settingsPath.Text()),
 	})
 	if errors.Is(err, app.ErrCanceled) {
 		return

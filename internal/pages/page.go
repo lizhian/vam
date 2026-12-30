@@ -4,6 +4,7 @@ package pages
 
 import (
 	"github.com/lizhian/vam/internal/kit"
+	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 )
@@ -13,11 +14,18 @@ import (
 type Page interface {
 	// Name is the navigation label.
 	Name() string
+	// Enter runs after navigation, BeforeLeave may keep an unsaved page active.
+	Enter()
+	BeforeLeave() bool
+	// Busy defers idle close while work is still in progress.
+	Busy() bool
+	// NeedsAttention holds idle exit while the page awaits a decision.
+	NeedsAttention() bool
+	Key(gfx.KeyEvent) gfx.EventResult
 	// Pane is the page's own column beside the content, or nil.
 	Pane() *Pane
-	// Fields are the page's text fields, which the shell hands to the platform so
-	// typing reaches the focused one.
-	Fields() []*ui.Field
+	// TextInput supplies only this page's controls, including custom editors.
+	TextInput(app.TextInputContext) *app.TextInput
 	Header(f ui.C, theme gfx.Theme)
 	// Content paints the page body in the column the shell opened for it.
 	Content(f ui.C, theme gfx.Theme)
@@ -41,24 +49,68 @@ type Page interface {
 	Wake()
 }
 
+// CloseGuard returns true if closing can proceed immediately. If blocked,
+// a later user approval calls resume once. Dismissal discards it.
+type CloseGuard interface {
+	BeforeClose(resume func()) bool
+}
+
+// Every list pane leaves enough space for a search field and row controls.
+// Skills intentionally opens narrower than the editor and project lists.
+const (
+	MinPaneWidth     = 196
+	DefaultPaneWidth = 244
+)
+
 // Pane is a page's own column beside the content. The page owns the width, the
 // shell owns the splitter that changes it.
 type Pane struct {
 	Split *ui.SplitterState
-	// Min is the narrowest the column may get.
-	Min  float32
-	Draw func(f ui.C, theme gfx.Theme, width float32)
+	Draw  func(f ui.C, theme gfx.Theme, width float32)
 }
 
 // Base answers for the parts a page does not have, so a page declares only what
 // it uses.
-type Base struct{}
+type Base struct {
+	fields  app.TextInputProvider
+	readers []*Reader
+	modals  []*kit.Modal
+}
+
+func (Base) Enter()                           {}
+func (Base) BeforeLeave() bool                { return true }
+func (Base) Busy() bool                       { return false }
+func (Base) Key(gfx.KeyEvent) gfx.EventResult { return gfx.EventResult{} }
 
 // Pane reports that the page has no column of its own.
 func (Base) Pane() *Pane { return nil }
 
-// Fields reports that the page has no text fields.
-func (Base) Fields() []*ui.Field { return nil }
+// NewModal registers a page dialog with idle exit. Manual close still goes
+// through BeforeClose, which can save a draft or request confirmation.
+func (b *Base) NewModal(tree *gfx.Tree, scope gfx.Scope, name string) *kit.Modal {
+	m := kit.NewModal(tree, scope, name)
+	b.modals = append(b.modals, m)
+	return m
+}
+
+func (b *Base) NeedsAttention() bool {
+	for _, m := range b.modals {
+		if m.Open {
+			return true
+		}
+	}
+	return false
+}
+
+// BindFields registers this page's Viva fields once during construction.
+func (b *Base) BindFields(fields ...*ui.Field) { b.fields = ui.Fields(fields...) }
+
+func (b *Base) TextInput(ctx app.TextInputContext) *app.TextInput {
+	if b.fields == nil {
+		return nil
+	}
+	return b.fields(ctx)
+}
 
 // Dialog reports that the page has no modal.
 func (Base) Dialog(ui.C, gfx.Theme) {}
@@ -66,27 +118,8 @@ func (Base) Dialog(ui.C, gfx.Theme) {}
 // Overlay reports that the page draws nothing itself.
 func (Base) Overlay(*gfx.Canvas, gfx.Theme) {}
 
-// Scroll reports that the page has nothing of its own to scroll.
-func (Base) Scroll(gfx.ScrollEvent) gfx.EventResult { return gfx.EventResult{} }
-
-// Pointer reports that the page draws nothing that can be selected.
-func (Base) Pointer(gfx.PointerEvent) gfx.EventResult { return gfx.EventResult{} }
-
-// Shortcut reports that the page owns no chords.
-func (Base) Shortcut(gfx.KeyEvent) gfx.EventResult { return gfx.EventResult{} }
-
 // Wake reports that the page has no background work to apply.
 func (Base) Wake() {}
-
-// Placeholder is the body a page shows before it has anything to show: a title,
-// one line of explanation and an empty card where the content will go.
-func Placeholder(f ui.C, theme gfx.Theme, title, note string) {
-	ui.Column(f).Grow(1).Pad(28).Gap(14).Children(func() {
-		ui.Text(f, title).FontSize(22).Bold()
-		ui.Paragraph(f, note, 2).FontSize(13).Muted()
-		ui.Column(f).Grow(1).Radius(10).Background(theme.Card).Border(1, theme.Border)
-	})
-}
 
 // Header leaves a drag strip on pages without a toolbar.
 func (Base) Header(f ui.C, _ gfx.Theme) {

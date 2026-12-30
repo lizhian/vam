@@ -1,10 +1,15 @@
 package projects_test
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -309,5 +314,178 @@ func TestDiscoverTemporaryConversationDirsGroupingAndPriority(t *testing.T) {
 	wtOut, ok := findDiscovered(t, list, wtOutsideChained)
 	if !ok || wtOut.MainRepo != "" || wtOut.TempDirParent != "" {
 		t.Fatalf("wtOutsideChained = %+v (ok=%v)", wtOut, ok)
+	}
+}
+
+func TestDiscoverReadsIndexAtLiteralCodexHome(t *testing.T) {
+	for _, part := range []string{"codex #1", "中文 %2F root", "codex?value"} {
+		if runtime.GOOS == "windows" && part == "codex?value" {
+			continue
+		}
+		t.Run(part, func(t *testing.T) {
+			root := t.TempDir()
+			project := filepath.Join(root, "repo")
+			if err := os.Mkdir(project, 0700); err != nil {
+				t.Fatal(err)
+			}
+			seed := filepath.Join(root, "seed.sqlite")
+			createSQLiteThreads(t, seed, "CREATE TABLE threads (cwd TEXT)", func(db *sql.DB) error {
+				_, err := db.Exec("INSERT INTO threads VALUES (?)", project)
+				return err
+			})
+			before, err := os.ReadFile(seed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := projects.Config{Root: filepath.Join(root, "data"), Codex: filepath.Join(root, part)}
+			file := filepath.Join(cfg.Codex, "state_5.sqlite")
+			if err := os.Mkdir(cfg.Codex, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(seed, file); err != nil {
+				t.Fatal(err)
+			}
+			m, err := projects.Open(cfg, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			list, err := m.Discover()
+			if err != nil || len(list) != 1 || list[0].Path != project {
+				t.Errorf("failed literal lookup: %+v %v", list, err)
+			}
+			if after, err := os.ReadFile(file); err != nil || !bytes.Equal(before, after) {
+				t.Error("modified Codex data", err)
+			}
+			if children, err := os.ReadDir(root); err != nil || len(children) != 2 {
+				t.Errorf("wrote a sibling database: %v %v", children, err)
+			}
+		})
+	}
+}
+
+func TestDiscoverRetainsIndependentToolsAndBoundsSessionHeaders(t *testing.T) {
+	root := t.TempDir()
+	cfg := projects.Config{Root: filepath.Join(root, "private"), Codex: filepath.Join(root, "codex"), Pi: filepath.Join(root, "pi")}
+	one, two := filepath.Join(root, "one"), filepath.Join(root, "two")
+	for _, dir := range []string{one, two} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(t, filepath.Join(cfg.Codex, ".codex-global-state.json"), "bad")
+	put(t, filepath.Join(cfg.Codex, "state_5.sqlite"), "invalid sqlite")
+	put(t, filepath.Join(cfg.Pi, "sessions", "bad.jsonl"), "not JSON")
+	put(t, filepath.Join(cfg.Pi, "sessions", "oversize.jsonl"), strings.Repeat(" ", 1<<20)+"{}")
+	seedCodexJSONL(t, cfg.Codex, "archived_sessions/one.jsonl", one, time.Now())
+	header, err := json.Marshal(map[string]any{"cwd": one, "payload": map[string]string{"cwd": two}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(cfg.Pi, "sessions", "one.jsonl"), string(header)+"\nignored conversation text")
+	seedPiWithTime(t, cfg.Pi, "two", two, time.Now())
+	m, err := projects.Open(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.Discover()
+	if err == nil || !strings.Contains(err.Error(), "Codex 项目") || !strings.Contains(err.Error(), "Codex 会话索引") || !strings.Contains(err.Error(), "bad.jsonl") || !strings.Contains(err.Error(), "oversize.jsonl") {
+		t.Errorf("incomplete discovery diagnostics: %v", err)
+	}
+	if len(got) != 2 || got[0].Path != one || !slices.Equal(got[0].Tools, []string{"Codex", "Pi"}) || got[1].Path != two || !slices.Equal(got[1].Tools, []string{"Pi"}) {
+		t.Fatalf("unexpected results %+v", got)
+	}
+	if _, err := os.Stat(cfg.Root); !os.IsNotExist(err) {
+		t.Error("discovery wrote configuration")
+	}
+}
+
+func BenchmarkDiscoverProjects(b *testing.B) {
+	root := b.TempDir()
+	cfg := projects.Config{Root: filepath.Join(root, "private"), Pi: filepath.Join(root, "pi")}
+	sessions := filepath.Join(cfg.Pi, "sessions")
+	if err := os.MkdirAll(sessions, 0700); err != nil {
+		b.Fatal(err)
+	}
+	for i := range 100 {
+		project := filepath.Join(root, fmt.Sprint("p", i))
+		if err := os.Mkdir(project, 0700); err != nil {
+			b.Fatal(err)
+		}
+		row, _ := json.Marshal(map[string]string{"cwd": project})
+		for j := range 3 {
+			if err := os.WriteFile(filepath.Join(sessions, fmt.Sprintf("%d-%d.jsonl", i, j)), row, 0600); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	m, err := projects.Open(cfg, nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		projects, err := m.Discover()
+		if err != nil || len(projects) != 100 {
+			b.Fatal(len(projects), err)
+		}
+	}
+}
+
+func TestDiscoverReportsDamagedIndexRowsAndKeepsOtherProjects(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "project")
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := projects.Config{Root: filepath.Join(root, "data"), Codex: filepath.Join(root, "codex")}
+	createSQLiteThreads(t, filepath.Join(cfg.Codex, "state_5.sqlite"),
+		"CREATE TABLE threads (cwd TEXT, updated_at_ms INTEGER, recency_at_ms INTEGER)",
+		func(db *sql.DB) error {
+			_, err := db.Exec("INSERT INTO threads VALUES (NULL,1,2), (?,80,52), (?,120,100), (?,0,0)", path, path, path)
+			return err
+		})
+	m, err := projects.Open(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.Discover()
+	if err == nil || !strings.Contains(err.Error(), "Codex 会话索引") {
+		t.Error("bad row was silent", err)
+	}
+	if len(got) != 1 || got[0].Path != path || got[0].LastActive.UnixMilli() != 100 {
+		t.Fatalf("lost healthy projects or priority: %+v", got)
+	}
+}
+
+func TestDiscoverChoosesValidTimeBeforeGroupingThreads(t *testing.T) {
+	root := t.TempDir()
+	cfg := projects.Config{Root: filepath.Join(root, "data"), Codex: filepath.Join(root, "codex")}
+	grouped, fallback, jsonOnly := filepath.Join(root, "grouped"), filepath.Join(root, "fallback"), filepath.Join(root, "json")
+	for _, dir := range []string{grouped, fallback, jsonOnly} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	createSQLiteThreads(t, filepath.Join(cfg.Codex, "state_5.sqlite"), "CREATE TABLE threads (cwd TEXT, recency_at_ms INTEGER, updated_at INTEGER)",
+		func(db *sql.DB) error {
+			_, err := db.Exec("INSERT INTO threads VALUES (?, 21, 30), (?, 'bad', 0), (?, -1, 40), (?, 'bad', NULL)", grouped, grouped, fallback, jsonOnly)
+			return err
+		})
+	fallbackTime := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
+	for _, path := range []string{grouped, fallback, jsonOnly} {
+		seedCodexJSONL(t, cfg.Codex, filepath.Join("sessions", filepath.Base(path)+".jsonl"), path, fallbackTime)
+	}
+	m, err := projects.Open(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.Discover()
+	if err == nil || !strings.Contains(err.Error(), "Codex 会话索引") {
+		t.Errorf("missing timestamp diagnostic: %v", err)
+	}
+	for path, want := range map[string]time.Time{grouped: time.UnixMilli(21), fallback: time.Unix(40, 0), jsonOnly: fallbackTime} {
+		if got, ok := findDiscovered(t, list, path); !ok || !got.LastActive.Equal(want) {
+			t.Errorf("%s time = %v want %v", path, got.LastActive, want)
+		}
 	}
 }

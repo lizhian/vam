@@ -4,8 +4,6 @@ package shell
 
 import (
 	"log"
-	"path/filepath"
-	"sync/atomic"
 	"time"
 
 	"github.com/vivaui/viva/app"
@@ -39,12 +37,11 @@ type Shell struct {
 	pages         []pages.Page
 	current       int
 	settingsPage  *settingspage.Page
-	settingsOpen  bool
-	projectsDirty atomic.Bool
+	projectsDirty bool
 	projectPage   *projectpage.Page
 	startupErr    error
 
-	idleCfg     settings.Settings
+	idleDelay   time.Duration
 	afterFunc   func(time.Duration, func()) func()
 	closeWindow func()
 	idleStop    func()
@@ -67,9 +64,6 @@ type Shell struct {
 	invalidator app.Invalidator
 }
 
-// New builds the window around the store that holds what it manages.
-func New(store domain.Store) *Shell { return NewWithOptions(store, agentsmd.Options{}) }
-
 // NewStartupError opens a minimal window explaining why startup stopped before
 // any local stores are opened or modified.
 func NewStartupError(err error) *Shell {
@@ -78,47 +72,34 @@ func NewStartupError(err error) *Shell {
 	return s
 }
 
-// NewWithOptions injects instruction storage.
-func NewWithOptions(store domain.Store, options agentsmd.Options) *Shell {
-	config, _ := projects.DefaultConfig(options.Storage)
-	// Injected instruction storage also isolates project state in tests.
-	if options.Storage.Root != "" {
-		config.Root = options.Storage.Root + "-projects"
-		config.LegacySkills = ""
-		config.Codex = ""
-		config.Pi = ""
-	}
-	return NewWithProjectOptions(store, options, config)
-}
-
-func NewWithProjectOptions(store domain.Store, options agentsmd.Options, config projects.Config) *Shell {
+// New shares one instruction library between the editor and project outputs.
+// All storage locations are explicit, including in headless windows.
+func New(store domain.Store, config projects.Config, settingsStore *settings.Store) *Shell {
 	s := &Shell{}
 	root := s.tree.Feature("shell")
 	s.divider = s.tree.ID(root, "divider")
 	s.pageDivider = s.tree.ID(root, "divider-page")
 
-	changed := func() { s.projectsDirty.Store(true); s.invalidator.Invalidate() }
-	options.OnChange = changed
-	store = notifyingStore{Store: store, changed: changed}
-	s.projectPage = projectpage.New(&s.tree, s.tree.Sub(root, s.tree.Name("projects")), config, store, &s.invalidator)
-	options.Invalidator = &s.invalidator
+	changed := func() {
+		s.projectsDirty = true
+		s.invalidator.Invalidate()
+	}
+	manager, projectErr := projects.Open(config, store)
+	s.projectPage = projectpage.New(&s.tree, s.tree.Sub(root, s.tree.Name("projects")), config.Home, manager, projectErr, &s.invalidator)
+	options := agentsmd.Options{Storage: config.Instructions, OnChange: changed, Invalidator: &s.invalidator}
+	options.Storage.RequireSnapshot = func() bool {
+		return projectErr != nil || manager.UsesSharedSnippets()
+	}
 	s.pages = []pages.Page{
-		skills.New(&s.tree, s.tree.Sub(root, s.tree.Name("skills")), store, &s.invalidator),
+		skills.New(&s.tree, s.tree.Sub(root, s.tree.Name("skills")), store, &s.invalidator, changed),
 		agentsmd.New(&s.tree, s.tree.Sub(root, s.tree.Name("agentsmd")), options),
 		s.projectPage,
 	}
-	var settingsPath string
-	if options.Storage.Root != "" {
-		settingsPath = filepath.Join(options.Storage.Root+"-settings", settings.FileName)
-	} else if path, err := settings.DefaultPath(); err == nil {
-		settingsPath = path
-	}
-	settingsStore := settings.NewStore(settingsPath)
 	loadedSettings, loadErr := settingsStore.Load()
 	if loadErr != nil {
 		log.Printf("加载软件设置失败，使用默认配置: %v", loadErr)
 	}
-	s.idleCfg = loadedSettings
+	s.onSettingsChange(loadedSettings)
 	s.settingsPage = settingspage.New(
 		&s.tree,
 		s.tree.Sub(root, s.tree.Name("settings")),
@@ -129,12 +110,15 @@ func NewWithProjectOptions(store domain.Store, options agentsmd.Options, config 
 	)
 
 	s.nav = kit.Nav{
-		Items:      pageNames(s.pages),
-		ItemID:     s.tree.Sub(root, s.tree.Name("nav")).At,
-		SettingsID: s.tree.ID(root, "settings"),
-		ToggleID:   s.tree.ID(root, "theme"),
-		Theme:      &s.theme,
+		Items:         pageNames(s.pages),
+		ItemID:        s.tree.Sub(root, s.tree.Name("nav")).At,
+		SettingsID:    s.tree.ID(root, "settings"),
+		SettingsLabel: s.settingsPage.Name(),
+		ToggleID:      s.tree.ID(root, "theme"),
+		Theme:         &s.theme,
 	}
+	s.pages = append(s.pages, s.settingsPage)
+	s.page().Enter()
 	s.view = ui.NewPage(ui.PageConfig{Tree: &s.tree, Theme: &s.paintTheme})
 	return s
 }
@@ -171,18 +155,28 @@ func (s *Shell) Config() app.Config {
 	// paint that reads it.
 	config.Invalidator = &s.invalidator
 	config.OnWake = s.wake
-	// Every page's fields are handed to the platform at once, so typing reaches
-	// whichever one has focus.
-	fields := ui.Fields(s.fields()...)
-	config.TextInput = func(context app.TextInputContext) *app.TextInput {
-		if s.startupErr == nil && len(s.pages) > 0 {
-			if page, ok := s.page().(interface {
-				TextInput(app.TextInputContext) *app.TextInput
-			}); ok {
-				return s.wrapTextInput(page.TextInput(context))
-			}
+	var owner gfx.ID
+	var last app.TextState
+	config.TextInput = func(ctx app.TextInputContext) *app.TextInput {
+		if s.startupErr != nil {
+			return nil
 		}
-		return s.wrapTextInput(fields(context))
+		input := s.page().TextInput(ctx)
+		// Leave native editor ownership, IME handoff and paste handling with
+		// Viva. Only a changed presentation for this field is text activity.
+		if input == nil || s.idleDelay == 0 {
+			owner, last = gfx.ID{}, app.TextState{}
+			return input
+		}
+		state := input.State
+		if input.Editor != nil {
+			state = app.TextStateOf(input.Editor)
+		}
+		if owner == ctx.ID && last != state {
+			s.noteActivity()
+		}
+		owner, last = ctx.ID, state
+		return input
 	}
 	config.OnCloseRequest = s.requestClose
 	return config
@@ -193,6 +187,11 @@ func (s *Shell) wake() {
 	for _, page := range s.pages {
 		page.Wake()
 	}
+	// All asset changes, including background results, arrive on this thread.
+	if s.projectsDirty {
+		s.projectsDirty = false
+		s.projectPage.Sync()
+	}
 	if s.idlePending && !s.anyPageBusy() {
 		s.idlePending = false
 		s.resetIdleTimer()
@@ -201,9 +200,6 @@ func (s *Shell) wake() {
 
 // page is the selected page.
 func (s *Shell) page() pages.Page {
-	if s.settingsOpen && s.settingsPage != nil {
-		return s.settingsPage
-	}
 	return s.pages[s.current]
 }
 
@@ -215,9 +211,6 @@ func (s *Shell) paint(canvas *gfx.Canvas, size gfx.Size) {
 		s.paintTheme = theme
 		s.view.Draw(canvas, bounds, func(f ui.C) { s.declareStartupError(f) })
 		return
-	}
-	if s.projectsDirty.Swap(false) && s.projectPage != nil {
-		s.projectPage.Sync()
 	}
 	theme := s.theme.Current()
 	s.fit(canvas)
@@ -243,32 +236,30 @@ func (s *Shell) paint(canvas *gfx.Canvas, size gfx.Size) {
 
 // declare paints the navigation, the panes and the selected page.
 func (s *Shell) declare(f ui.C, theme gfx.Theme) {
-	{
-		ui.Row(f).Fill().Children(func() {
-			s.nav.Draw(f, s.split.Pos, s.current, s.selectPage, s.settingsOpen, s.openSettings)
+	ui.Row(f).Fill().Children(func() {
+		s.nav.Draw(f, s.split.Pos, s.current, s.selectPage)
 
-			// The sidebar may grow, but not shrink past the width its labels need.
-			// What follows it is either the content, or one row holding the page's
-			// column and the content: a Splitter measures its limits against the
-			// next sibling, so that row has to grow for the sidebar to be able to.
-			pane := s.page().Pane()
-			if pane == nil {
-				ui.Splitter(f, &s.split).Mins(s.natural, contentMin)
-				s.content(f, theme)
-				return
-			}
-			ui.Splitter(f, &s.split).Mins(s.natural, pane.Min)
-			// FillWidth for the same reason as the content column below: the row's
-			// preferred width is the sum of its children's, and the page's column
-			// would otherwise claim the room the navigation needs.
-			ui.Row(f).FillWidth().Grow(1).Children(func() {
-				pane.Draw(f, theme, pane.Split.Pos)
-				ui.Splitter(f, pane.Split).Mins(pane.Min, contentMinBeside)
-				s.content(f, theme)
-			})
+		// The sidebar may grow, but not shrink past the width its labels need.
+		// What follows it is either the content, or one row holding the page's
+		// column and the content: a Splitter measures its limits against the
+		// next sibling, so that row has to grow for the sidebar to be able to.
+		pane := s.page().Pane()
+		if pane == nil {
+			ui.Splitter(f, &s.split).Mins(s.natural, contentMin)
+			s.content(f, theme)
+			return
+		}
+		ui.Splitter(f, &s.split).Mins(s.natural, pages.MinPaneWidth)
+		// FillWidth for the same reason as the content column below: the row's
+		// preferred width is the sum of its children's, and the page's column
+		// would otherwise claim the room the navigation needs.
+		ui.Row(f).FillWidth().Grow(1).Children(func() {
+			pane.Draw(f, theme, pane.Split.Pos)
+			ui.Splitter(f, pane.Split).Mins(pages.MinPaneWidth, contentMinBeside)
+			s.content(f, theme)
 		})
-		s.page().Dialog(f, theme)
-	}
+	})
+	s.page().Dialog(f, theme)
 }
 
 // content paints the body of the selected page.
@@ -341,12 +332,8 @@ func (s *Shell) onKey(event gfx.KeyEvent) gfx.EventResult {
 	if s.startupErr != nil || len(s.pages) == 0 {
 		return gfx.EventResult{}
 	}
-	if page, ok := s.page().(interface {
-		Key(gfx.KeyEvent) gfx.EventResult
-	}); ok {
-		if result := page.Key(event); result.Handled {
-			return result
-		}
+	if result := s.page().Key(event); result.Handled {
+		return result
 	}
 	if result := s.split.Key(event); result.Handled {
 		return result
@@ -357,58 +344,36 @@ func (s *Shell) onKey(event gfx.KeyEvent) gfx.EventResult {
 	return gfx.EventResult{}
 }
 
-// fields collects every page's text fields for the platform's text service.
-func (s *Shell) fields() []*ui.Field {
-	var fields []*ui.Field
-	for _, page := range s.pages {
-		fields = append(fields, page.Fields()...)
-	}
-	if s.settingsPage != nil {
-		fields = append(fields, s.settingsPage.Fields()...)
-	}
-	return fields
-}
-
 func (s *Shell) selectPage(index int) {
-	if !s.settingsOpen && index == s.current {
+	if index == s.current || !s.page().BeforeLeave() {
 		return
 	}
-	if page, ok := s.page().(interface{ BeforeLeave() bool }); ok && !page.BeforeLeave() {
-		return
-	}
-	s.settingsOpen = false
 	s.current = index
-	if page, ok := s.page().(interface{ Enter() }); ok {
-		page.Enter()
-	}
-}
-
-func (s *Shell) openSettings() {
-	if s.settingsOpen || s.settingsPage == nil {
-		return
-	}
-	if page, ok := s.page().(interface{ BeforeLeave() bool }); ok && !page.BeforeLeave() {
-		return
-	}
-	s.settingsOpen = true
+	s.page().Enter()
 }
 
 func (s *Shell) requestClose(allow func()) {
-	if s.closing {
+	if s.closing || s.startupErr != nil {
 		allow()
 		return
 	}
-	if s.settingsPage != nil {
+	if s.page() == s.settingsPage {
 		s.settingsPage.BeforeLeave()
 	}
-	for i, page := range s.pages {
-		if closer, ok := page.(interface{ RequestClose(func()) }); ok {
-			closer.RequestClose(allow)
-			if attention, ok := page.(interface{ NeedsAttention() bool }); ok && attention.NeedsAttention() {
-				s.settingsOpen = false
-				s.current = i
-				s.invalidator.Invalidate()
-			}
+	s.closeFrom(0, allow)
+}
+
+// A guard may answer immediately or after its dialog. Resume at the next
+// page so an earlier success never skips a later page's unsaved work.
+func (s *Shell) closeFrom(start int, allow func()) {
+	for i := start; i < len(s.pages); i++ {
+		guard, ok := s.pages[i].(pages.CloseGuard)
+		if !ok {
+			continue
+		}
+		if !guard.BeforeClose(func() { s.closeFrom(i+1, allow) }) {
+			s.current = i
+			s.invalidator.Invalidate()
 			return
 		}
 	}
@@ -416,12 +381,15 @@ func (s *Shell) requestClose(allow func()) {
 }
 
 func (s *Shell) onSettingsChange(cfg settings.Settings) {
-	s.idleCfg = cfg.Normalize()
+	s.idleDelay = 0
+	if cfg.AutoCloseEnabled {
+		s.idleDelay = cfg.IdleDuration()
+	}
 	s.resetIdleTimer()
 }
 
 func (s *Shell) noteActivity() {
-	if s.idleCfg.AutoCloseEnabled {
+	if s.idleDelay != 0 {
 		s.resetIdleTimer()
 	}
 }
@@ -438,17 +406,17 @@ func (s *Shell) stopIdleTimer() {
 
 func (s *Shell) resetIdleTimer() {
 	s.stopIdleTimer()
-	if s.startupErr != nil || s.afterFunc == nil || !s.idleCfg.AutoCloseEnabled || s.closing {
+	if s.startupErr != nil || s.afterFunc == nil || s.idleDelay == 0 || s.closing {
 		return
 	}
 	gen := s.idleGen
-	s.idleStop = s.afterFunc(s.idleCfg.IdleDuration(), func() {
+	s.idleStop = s.afterFunc(s.idleDelay, func() {
 		s.onIdleTimeout(gen)
 	})
 }
 
 func (s *Shell) onIdleTimeout(gen uint64) {
-	if gen != s.idleGen || !s.idleCfg.AutoCloseEnabled || s.closing {
+	if gen != s.idleGen || s.idleDelay == 0 || s.closing {
 		return
 	}
 	s.idleStop = nil
@@ -470,7 +438,7 @@ func (s *Shell) onIdleTimeout(gen uint64) {
 
 func (s *Shell) anyPageBusy() bool {
 	for _, page := range s.pages {
-		if busy, ok := page.(interface{ Busy() bool }); ok && busy.Busy() {
+		if page.Busy() {
 			return true
 		}
 	}
@@ -479,42 +447,11 @@ func (s *Shell) anyPageBusy() bool {
 
 func (s *Shell) anyNeedsAttention() bool {
 	for _, page := range s.pages {
-		if attention, ok := page.(interface{ NeedsAttention() bool }); ok && attention.NeedsAttention() {
+		if page.NeedsAttention() {
 			return true
 		}
 	}
 	return false
-}
-
-func (s *Shell) wrapTextInput(in *app.TextInput) *app.TextInput {
-	if in == nil {
-		return nil
-	}
-	wrapped := *in
-	if wrapped.Paste != nil {
-		paste := wrapped.Paste
-		wrapped.Paste = func(text string) bool {
-			s.noteActivity()
-			return paste(text)
-		}
-	}
-	if wrapped.Editor != nil {
-		editor := wrapped.Editor
-		wrapped.Editor = nil
-		wrapped.State = app.TextStateOf(editor)
-		wrapped.OnEvent = func(event app.TextEvent) (app.TextState, error) {
-			s.noteActivity()
-			event.Apply(editor)
-			return app.TextStateOf(editor), nil
-		}
-	} else if wrapped.OnEvent != nil {
-		onEvent := wrapped.OnEvent
-		wrapped.OnEvent = func(event app.TextEvent) (app.TextState, error) {
-			s.noteActivity()
-			return onEvent(event)
-		}
-	}
-	return &wrapped
 }
 
 // fit gives the navigation column the width of its widest label the first time

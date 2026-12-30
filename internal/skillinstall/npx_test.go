@@ -64,6 +64,16 @@ func TestParseRefusesPathsOutsideTheFolder(t *testing.T) {
 	}
 }
 
+func TestParseRejectsSymlinkOutsideTemporaryDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink(t.TempDir(), filepath.Join(dir, "outside")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parse(dir, []byte(`[{"name":"tdd","path":"outside"}]`)); err == nil {
+		t.Fatal("accepted an external symlink as an installation result")
+	}
+}
+
 // TestParseRejectsGarbage checks that output without JSON is reported rather
 // than read as no skills.
 func TestParseRejectsGarbage(t *testing.T) {

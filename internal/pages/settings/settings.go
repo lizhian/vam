@@ -2,6 +2,7 @@
 package settings
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -26,19 +27,20 @@ type Page struct {
 	onChange func(model.Settings)
 	errText  string
 
-	ids             pageIDs
-	intervalField   ui.Field
-	lastText        string
-	intervalFocused bool
+	ids                           pageIDs
+	intervalField                 ui.Field
+	intervalHint, intervalDefault string
+	intervalFocused               bool
 }
 
 // New constructs the settings page around an initial configuration and store.
 func New(tree *gfx.Tree, scope gfx.Scope, store *model.Store, initial model.Settings, loadErr error, onChange func(model.Settings)) *Page {
-	cfg := initial.Normalize()
 	p := &Page{
-		store:    store,
-		cfg:      cfg,
-		onChange: onChange,
+		store:           store,
+		cfg:             initial,
+		intervalDefault: strconv.Itoa(model.DefaultIdleCloseMinutes),
+		intervalHint:    fmt.Sprintf("软件内无操作达到设定时长后自动关闭（%d～%d 分钟，默认 %d 分钟）。", model.MinIdleCloseMinutes, model.MaxIdleCloseMinutes, model.DefaultIdleCloseMinutes),
+		onChange:        onChange,
 		ids: pageIDs{
 			autoClose: tree.ID(scope, "auto-close"),
 			interval:  tree.ID(scope, "idle-close-minutes"),
@@ -47,6 +49,7 @@ func New(tree *gfx.Tree, scope gfx.Scope, store *model.Store, initial model.Sett
 	if loadErr != nil {
 		p.errText = loadErr.Error()
 	}
+	p.BindFields(&p.intervalField)
 	p.syncIntervalText()
 	return p
 }
@@ -54,11 +57,8 @@ func New(tree *gfx.Tree, scope gfx.Scope, store *model.Store, initial model.Sett
 // Name is the page title.
 func (p *Page) Name() string { return "软件设置" }
 
-// Settings returns the current persisted settings value.
+// Settings returns the settings active in this window.
 func (p *Page) Settings() model.Settings { return p.cfg }
-
-// Fields exposes the page's text fields to the shell.
-func (p *Page) Fields() []*ui.Field { return []*ui.Field{&p.intervalField} }
 
 // BeforeLeave commits or reverts any pending interval text before leaving the page.
 func (p *Page) BeforeLeave() bool {
@@ -78,12 +78,7 @@ func (p *Page) Key(event gfx.KeyEvent) gfx.EventResult {
 
 // Header paints the page header bar.
 func (p *Page) Header(f ui.C, theme gfx.Theme) {
-	ui.Column(f).Height(32).Shrink(0).FillWidth().Children(func() {
-		ui.Row(f).Basis(0).Grow(1).FillWidth().PadSides(0, 8, 0, 16).Gap(8).Items(ui.Center).MovesWindow().Children(func() {
-			ui.Text(f, p.Name()).FontSize(12).Bold().Basis(0).Grow(1).Ellipsis()
-		})
-		ui.Row(f).Height(1).Shrink(0).FillWidth().Background(theme.Border)
-	})
+	kit.Toolbar(f, theme, kit.ToolbarSpec{Title: p.Name()}, nil)
 }
 
 // Content paints the settings items.
@@ -125,11 +120,13 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 					ui.Row(f).FillWidth().PadSides(12, 14, 12, 14).Items(ui.Center).Gap(16).Children(func() {
 						ui.Column(f).Basis(0).Grow(1).Gap(2).Children(func() {
 							ui.Text(f, "空闲关闭软件间隔").FontSize(13).Bold()
-							ui.Paragraph(f, "软件内无操作达到设定时长后自动关闭（1～1440 分钟，默认 5 分钟）。", 2).
+							ui.Paragraph(f, p.intervalHint, 2).
 								FontSize(11).Muted().FillWidth()
 						})
 						ui.Row(f).Shrink(0).Items(ui.Center).Gap(6).Children(func() {
-							ui.TextField(f, &p.intervalField, "空闲关闭软件间隔", "5", ui.WithID(p.ids.interval)).Width(84)
+							if ui.TextField(f, &p.intervalField, "空闲关闭软件间隔", p.intervalDefault, ui.WithID(p.ids.interval)).Width(84).Changed() {
+								p.apply(p.editedInterval(false))
+							}
 							ui.Text(f, "分钟").FontSize(12).Muted().Shrink(0)
 						})
 					})
@@ -137,67 +134,54 @@ func (p *Page) Content(f ui.C, theme gfx.Theme) {
 			})
 		})
 	})
-
-	if p.cfg.AutoCloseEnabled {
-		if text := p.intervalField.Text(); text != p.lastText {
-			p.lastText = text
-			p.applyIntervalIfValid(text)
-		}
-	}
 }
 
 func (p *Page) toggleAutoClose() {
-	if p.cfg.AutoCloseEnabled {
-		p.commitInterval()
-		p.cfg.AutoCloseEnabled = false
+	next := p.cfg
+	if next.AutoCloseEnabled {
+		next = p.editedInterval(true)
 		p.intervalFocused = false
-	} else {
-		p.cfg.AutoCloseEnabled = true
-		p.syncIntervalText()
 	}
-	p.persist()
+	next.AutoCloseEnabled = !next.AutoCloseEnabled
+	p.apply(next)
+	p.syncIntervalText()
 }
 
-func (p *Page) applyIntervalIfValid(raw string) {
-	trimmed := strings.TrimSpace(raw)
-	n, err := strconv.Atoi(trimmed)
-	if err != nil || n < model.MinIdleCloseMinutes || n > model.MaxIdleCloseMinutes {
-		return
+// While typing, leave incomplete and out-of-range values in the field.
+// On commit, clamp an explicit number or restore the last accepted value.
+func (p *Page) editedInterval(commit bool) model.Settings {
+	next := p.cfg
+	n, err := strconv.Atoi(strings.TrimSpace(p.intervalField.Text()))
+	if err == nil {
+		clamped := model.ClampMinutes(n)
+		if commit || n == clamped {
+			next.IdleCloseMinutes = clamped
+		}
 	}
-	if n == p.cfg.IdleCloseMinutes {
-		return
-	}
-	p.cfg.IdleCloseMinutes = n
-	p.persist()
+	return next
 }
 
 func (p *Page) commitInterval() {
-	raw := strings.TrimSpace(p.intervalField.Text())
-	if n, err := strconv.Atoi(raw); err == nil {
-		clamped := model.ClampMinutes(n)
-		if clamped != p.cfg.IdleCloseMinutes {
-			p.cfg.IdleCloseMinutes = clamped
-			p.persist()
-		}
-	}
+	p.apply(p.editedInterval(true))
 	p.syncIntervalText()
 }
 
 func (p *Page) syncIntervalText() {
-	text := strconv.Itoa(p.cfg.IdleCloseMinutes)
-	p.intervalField.SetText(text)
-	p.lastText = text
+	p.intervalField.SetText(strconv.Itoa(p.cfg.IdleCloseMinutes))
 }
 
-func (p *Page) persist() {
-	if p.store != nil {
-		if err := p.store.Save(p.cfg); err != nil {
-			p.errText = "保存软件设置失败：" + err.Error()
-		} else {
-			p.errText = ""
-		}
+// Preferences apply to this session even if persistence fails. Surface the
+// error until a later edit saves the full current settings successfully.
+func (p *Page) apply(next model.Settings) {
+	if next == p.cfg {
+		return
+	}
+	p.cfg = next
+	p.errText = ""
+	if err := p.store.Save(next); err != nil {
+		p.errText = "保存软件设置失败：" + err.Error()
 	}
 	if p.onChange != nil {
-		p.onChange(p.cfg)
+		p.onChange(next)
 	}
 }

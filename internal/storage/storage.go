@@ -1,18 +1,14 @@
-// Package storage defines vam's local data directory layout and handles
-// migrating existing installations from ~/.viva-agents-manager to ~/.vam.
+// Package storage owns local paths, atomic writes, managed skill links and
+// migration from prior on-disk layouts.
 package storage
 
 import (
-	"crypto/rand"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
+
+	"github.com/lizhian/vam/internal/domain"
 )
 
 const (
@@ -20,43 +16,31 @@ const (
 	LegacyDirName = ".viva-agents-manager"
 )
 
-// Dir returns the application's local data directory (~/.vam).
-func Dir() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, DirName), nil
+// Layout names the paths shared by startup, migration and live stores.
+// Resolving them is pure. Only the application entry point chooses a home.
+type Layout struct {
+	Data, Legacy, Skills, LegacySkills, Enabled, Projects string
 }
 
-// LegacyDir returns the previous application's local data directory (~/.viva-agents-manager).
-func LegacyDir() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
+func Paths(home string) Layout {
+	data := filepath.Join(home, DirName)
+	legacy := filepath.Join(home, LegacyDirName)
+	return Layout{
+		Data: data, Legacy: legacy,
+		Skills:       filepath.Join(data, "skills"),
+		LegacySkills: filepath.Join(legacy, "skills"),
+		Enabled:      filepath.Join(home, ".agents", "skills"),
+		Projects:     filepath.Join(data, "projects"),
 	}
-	return filepath.Join(home, LegacyDirName), nil
-}
-
-// MigrateDefault migrates the user's home data directory if needed.
-func MigrateDefault() error {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	return Migrate(home)
-}
-
-type projectsSnapshot struct {
-	Projects map[string]json.RawMessage `json:"projects"`
 }
 
 // Migrate moves ~/.viva-agents-manager to ~/.vam and atomically rewrites
 // managed symlinks pointing to the legacy skills root.
-func Migrate(home string) error {
-	home = filepath.Clean(home)
-	oldDir := filepath.Join(home, LegacyDirName)
-	newDir := filepath.Join(home, DirName)
+// Read project paths only after moving the directory, through the owner
+// of the project file format. This keeps storage independent of Projects.
+func Migrate(home string, projectPaths func(string) ([]string, error)) error {
+	paths := Paths(home)
+	oldDir, newDir := paths.Legacy, paths.Data
 
 	oldInfo, oldErr := os.Lstat(oldDir)
 	if oldErr != nil && !errors.Is(oldErr, os.ErrNotExist) {
@@ -74,7 +58,11 @@ func Migrate(home string) error {
 		if !oldInfo.IsDir() || oldInfo.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("旧数据路径 %s 不是独立目录，已中止迁移", oldDir)
 		}
-		if err := os.Rename(oldDir, newDir); err != nil {
+		files, err := prepareSkillsMove(paths.LegacySkills)
+		if err != nil {
+			return fmt.Errorf("准备迁移技能入口失败: %w", err)
+		}
+		if err := renameSkillTree(oldDir, newDir, files); err != nil {
 			return fmt.Errorf("迁移数据目录 %s 到 %s 失败: %w", oldDir, newDir, err)
 		}
 	case newErr == nil:
@@ -85,152 +73,78 @@ func Migrate(home string) error {
 		return nil
 	}
 
-	oldSkillsRoot := filepath.Join(oldDir, "skills")
-	newSkillsRoot := filepath.Join(newDir, "skills")
 	var failures []error
-	if err := RewriteManagedLinks(filepath.Join(home, ".agents", "skills"), oldSkillsRoot, newSkillsRoot); err != nil {
+	if err := GlobalLinks(paths.Skills, paths.Enabled).RewriteRoot(paths.LegacySkills); err != nil {
 		failures = append(failures, err)
 	}
-	if err := rewriteProjectLinks(newDir, oldSkillsRoot, newSkillsRoot); err != nil {
-		failures = append(failures, err)
-	}
-	return errors.Join(failures...)
-}
-
-func rewriteProjectLinks(dataDir, oldSkillsRoot, newSkillsRoot string) error {
-	data, err := os.ReadFile(filepath.Join(dataDir, "projects", "projects.json"))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	projects, err := projectPaths(paths.Projects)
 	if err != nil {
-		return err
+		return errors.Join(append(failures, err)...)
 	}
-	var snap projectsSnapshot
-	if err := json.Unmarshal(data, &snap); err != nil {
-		log.Printf("storage: 读取项目配置失败，跳过项目软链迁移: %v", err)
-		return nil
-	}
-	paths := make([]string, 0, len(snap.Projects))
-	for path := range snap.Projects {
-		paths = append(paths, path)
-	}
-	slices.Sort(paths)
-	var failures []error
-	for _, path := range paths {
-		ok, err := isIndependentProjectSkillsDir(path)
+	for _, path := range projects {
+		info, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			failures = append(failures, err)
 			continue
 		}
-		if !ok {
+		if !info.IsDir() {
 			continue
 		}
-		if err := RewriteManagedLinks(filepath.Join(path, ".agents", "skills"), oldSkillsRoot, newSkillsRoot); err != nil {
+		if err := ProjectLinks(paths.Skills, path).RewriteRoot(paths.LegacySkills); err != nil {
 			failures = append(failures, err)
 		}
 	}
 	return errors.Join(failures...)
 }
 
-func isIndependentProjectSkillsDir(projectPath string) (bool, error) {
-	if projectPath == "" || !filepath.IsAbs(projectPath) {
-		return false, nil
-	}
-	info, err := os.Stat(projectPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+// Only inspect the two levels owned by the library. Do not follow a
+// redirected skills root, source or skill into unrelated content.
+func prepareSkillsMove(root string) ([]movingEntry, error) {
+	info, err := os.Lstat(root)
+	if os.IsNotExist(err) {
+		return nil, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if !info.IsDir() {
-		return false, nil
+		return nil, nil
 	}
-	for _, dir := range []string{
-		filepath.Join(projectPath, ".agents"),
-		filepath.Join(projectPath, ".agents", "skills"),
-	} {
-		info, err := os.Lstat(dir)
-		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
-// RewriteManagedLinks atomically updates managed vam* symlinks in skillsDir
-// whose targets sit under oldSkillsRoot so they point to the matching path under newSkillsRoot.
-func RewriteManagedLinks(skillsDir, oldSkillsRoot, newSkillsRoot string) error {
-	oldRoot := filepath.Clean(oldSkillsRoot)
-	newRoot := filepath.Clean(newSkillsRoot)
-	if oldRoot == newRoot {
-		return nil
-	}
-	entries, err := os.ReadDir(skillsDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	sources, err := os.ReadDir(root)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var failures []error
-	for _, entry := range entries {
-		if !isManagedLinkName(entry.Name()) || entry.Type()&os.ModeSymlink == 0 {
-			continue
-		}
-		linkPath := filepath.Join(skillsDir, entry.Name())
-		target, err := os.Readlink(linkPath)
-		if err != nil {
-			failures = append(failures, err)
-			continue
-		}
-		resolved := target
-		if !filepath.IsAbs(resolved) {
-			resolved = filepath.Join(skillsDir, resolved)
-		}
-		resolved = filepath.Clean(resolved)
-		rel, err := filepath.Rel(oldRoot, resolved)
-		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			continue
-		}
-		if err := replaceSymlinkAtomic(skillsDir, linkPath, filepath.Join(newRoot, rel)); err != nil {
-			failures = append(failures, err)
-		}
-	}
-	return errors.Join(failures...)
-}
-
-func isManagedLinkName(name string) bool {
-	return strings.HasPrefix(name, "vam@") ||
-		strings.HasPrefix(name, "vam_@_") ||
-		strings.HasPrefix(name, "vam___")
-}
-
-func replaceSymlinkAtomic(dir, linkPath, target string) error {
-	for range 8 {
-		var buf [6]byte
-		if _, err := rand.Read(buf[:]); err != nil {
-			return err
-		}
-		tmpPath := filepath.Join(dir, ".vam-migrate-"+hex.EncodeToString(buf[:]))
-		err := os.Symlink(target, tmpPath)
-		if errors.Is(err, os.ErrExist) {
-			continue
-		}
+	var files []movingEntry
+	prepare := func(rel, file string) error {
+		valid, err := prepareEntryMove(filepath.Join(root, rel), file)
 		if err != nil {
 			return err
 		}
-		if err := os.Rename(tmpPath, linkPath); err != nil {
-			_ = os.Remove(tmpPath)
-			return err
-		}
+		files = append(files, movingEntry{path: filepath.Join(filepath.Base(root), rel, file), valid: valid})
 		return nil
 	}
-	return fmt.Errorf("无法为迁移创建临时软链：%s", linkPath)
+	for _, source := range sources {
+		if !IsLibraryDirectory(source) {
+			continue
+		}
+		if err := prepare(source.Name(), sourceMetadata); err != nil {
+			return nil, err
+		}
+		skills, err := os.ReadDir(filepath.Join(root, source.Name()))
+		if err != nil {
+			return nil, err
+		}
+		for _, skill := range skills {
+			if !IsLibraryDirectory(skill) {
+				continue
+			}
+			if err := prepare(filepath.Join(source.Name(), skill.Name()), domain.SkillFile); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return files, nil
 }

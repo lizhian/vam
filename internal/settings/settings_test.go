@@ -29,6 +29,9 @@ func TestStoreSaveAndReloadPreservesIntervalWhenDisabled(t *testing.T) {
 	if err := store.Save(want); err != nil {
 		t.Fatalf("Save() error = %v", err)
 	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "{\n  \"auto_close_enabled\": true,\n  \"idle_close_minutes\": 15\n}\n" {
+		t.Fatalf("settings format = %q, %v", data, err)
+	}
 	got, err := store.Load()
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
@@ -102,6 +105,23 @@ func TestClampMinutes(t *testing.T) {
 	} {
 		if got := ClampMinutes(tc.in); got != tc.want {
 			t.Errorf("ClampMinutes(%d) = %d, want %d", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestStoreRejectsNullAndDistinguishesMissingMinutesFromExplicitEdits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	store := NewStore(path)
+	if err := os.WriteFile(path, []byte("null"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.Load(); err == nil || got != Default() {
+		t.Error("null is not a settings object", got, err)
+	}
+	for _, n := range []int{-1, 0} {
+		got := Settings{IdleCloseMinutes: n}.Normalize()
+		if got.IdleCloseMinutes != DefaultIdleCloseMinutes || ClampMinutes(n) != MinIdleCloseMinutes {
+			t.Fatal("missing or nonpositive stored values must default, explicit edits clamp", n, got)
 		}
 	}
 }

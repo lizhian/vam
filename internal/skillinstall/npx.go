@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/lizhian/vam/internal/domain"
+	"github.com/lizhian/vam/internal/storage"
 )
 
 // pathProbeTimeout bounds the login-shell probe. A shell whose startup blocks
@@ -139,21 +140,12 @@ func parse(dir string, out []byte) ([]domain.PreparedSkill, error) {
 			path = filepath.Join(dir, path)
 		}
 		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil || !within(root, resolved) {
+		if err != nil || storage.RelativeTo(root, resolved) == "" {
 			return nil, fmt.Errorf("技能 %s 不在临时目录内", name)
 		}
 		prepared = append(prepared, domain.PreparedSkill{Name: name, Path: path})
 	}
 	return prepared, nil
-}
-
-// within reports whether path is root or sits inside it.
-func within(root, path string) bool {
-	rel, err := filepath.Rel(root, path)
-	if err != nil {
-		return false
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // lastLine is the most informative part of a CLI error: the CLI draws its own

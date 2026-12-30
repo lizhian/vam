@@ -13,6 +13,7 @@ import (
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
+	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
 )
 
@@ -23,7 +24,7 @@ func testPageTheme(t testing.TB, theme gfx.Theme) (*Page, app.Config) {
 	var tree gfx.Tree
 	invalidator := &app.Invalidator{}
 	p := New(&tree, tree.Feature("instructions"), Options{Invalidator: invalidator, Storage: instructions.Config{Root: filepath.Join(root, "library"), Target: filepath.Join(root, "agents", "AGENTS.md")}})
-	p.ensure()
+	p.Enter()
 	if p.loadErr != "" {
 		t.Fatal(p.loadErr)
 	}
@@ -62,7 +63,7 @@ func testPageTheme(t testing.TB, theme gfx.Theme) (*Page, app.Config) {
 	}
 	return p, config
 }
-func click(t *testing.T, d *app.Driver, label string) {
+func click(t testing.TB, d *app.Driver, label string) {
 	t.Helper()
 	for _, h := range d.Snapshot().Hits {
 		if h.Label == label {
@@ -137,7 +138,7 @@ func TestEditorCompositionNotSavedUntilCommit(t *testing.T) {
 	p, _ := testPage(t)
 	v := p.editor
 	d := p.buffer(v.selected)
-	input := v.textInput(app.TextInputContext{ID: v.ids["body"]})
+	input := p.TextInput(app.TextInputContext{ID: v.ids.body})
 	input.OnEvent(app.TextEvent{Kind: app.TextSetMarked, Text: "输入", MarkedSelection: app.TextRange{Start: 2, End: 2}})
 	if p.flush() {
 		t.Fatal("saved composing text")
@@ -281,7 +282,7 @@ func TestDragReordersSnippets(t *testing.T) {
 	if err := d.Release(to.X+to.Width/2, to.Y+to.Height/2, gfx.PointerButtonPrimary); err != nil {
 		t.Fatal(err)
 	}
-	if p.store.Data.Entries()[0].ID != id {
+	if p.store.Data.Ordered()[0].ID != id {
 		t.Fatal("drag did not reorder")
 	}
 	b, _ := os.ReadFile(p.store.Config.Target)
@@ -292,7 +293,7 @@ func TestDragReordersSnippets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if restored.Data.Entries()[0].ID != id {
+	if restored.Data.Ordered()[0].ID != id {
 		t.Fatal("drag order was not persisted")
 	}
 	// Dropping the first item into the list's empty space moves it to the end.
@@ -307,7 +308,7 @@ func TestDragReordersSnippets(t *testing.T) {
 	if err := d.Release(x, y, gfx.PointerButtonPrimary); err != nil {
 		t.Fatal(err)
 	}
-	if p.store.Data.Entries()[1].ID != id {
+	if p.store.Data.Ordered()[1].ID != id {
 		t.Fatal("drag to end failed")
 	}
 	b, _ = os.ReadFile(p.store.Config.Target)
@@ -475,5 +476,228 @@ func TestDetailScrollDirection(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestResolutionCommitsOnlyOnceWhenOutputIsReadOnly(t *testing.T) {
+	p, _ := testPage(t)
+	target := p.store.Config.Target
+	if err := os.WriteFile(target, []byte("external"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !p.save(true) || !p.store.Data.Paused {
+		t.Fatal("missing external conflict")
+	}
+	p.resolveDialog()
+	dir := filepath.Dir(target)
+	if err := os.Chmod(dir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+	if f, err := os.CreateTemp(dir, "probe"); err == nil {
+		f.Close()
+		t.Skip("test account can write to read-only directories")
+	}
+	before := len(p.store.Data.Snippets)
+	changes := 0
+	p.opts.OnChange = func() { changes++ }
+	p.resolve(true)
+	if len(p.store.Data.Snippets) != before+1 || p.store.Data.Paused || p.errorText == "" {
+		t.Fatalf("missing saved import or generation error: %s", p.errorText)
+	}
+	if p.modal.Open || changes != 1 {
+		t.Errorf("saved resolution still offered for import, open=%v, notifications=%d", p.modal.Open, changes)
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != "external" {
+		t.Fatal("overwrote external file", err)
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate another delivery of the original action after the import was saved.
+	reopened, err := instructions.Open(p.store.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reopened.Resolve(p.observed, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(reopened.Data.Snippets) != before+1 {
+		t.Error("retry imported the same observed body twice")
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != reopened.Data.Merge() {
+		t.Fatalf("output never caught up: %s, %v", b, err)
+	}
+}
+
+func TestDraftInputEventsCannotReachAnotherBinding(t *testing.T) {
+	p, _ := testPage(t)
+	v := p.editor
+	first := v.selected
+	other := p.store.Data.Add("other", "second")
+	d := p.buffer(first)
+	want := d.body.String()
+	old := p.TextInput(app.TextInputContext{ID: v.ids.body}).OnEvent
+	p.selectSnippet(other)
+	late := app.TextEvent{Kind: app.TextInsert, Text: "late"}
+	old(late)
+	if d.body.String() != want || p.buffer(other).body.String() != "second" {
+		t.Error("stale input edited a different selection")
+	}
+	p.selectSnippet(first)
+	p.TextInput(app.TextInputContext{ID: v.ids.body})
+	old(late)
+	if d.body.String() != want {
+		t.Error("an obsolete binding was revived by revisiting its snippet")
+	}
+}
+
+func BenchmarkFocusedEditorPaint(b *testing.B) {
+	for _, label := range []string{"片段名称", "Markdown 源码"} {
+		b.Run(label, func(b *testing.B) {
+			_, config := testPage(b)
+			d, err := app.NewDriver(config, new(gfx.Canvas))
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer d.Close()
+			click(b, d, label)
+			config.Invalidator.Invalidate()
+			if err := d.Pump(); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				config.Invalidator.Invalidate()
+				if err := d.Pump(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestDraftProvidersReuseTheBindingWithoutMixingOverlays(t *testing.T) {
+	p, _ := testPage(t)
+	body := app.TextInputContext{ID: p.editor.ids.body}
+	title := app.TextInputContext{ID: p.editor.ids.title}
+	b, n := p.TextInput(body), p.TextInput(title)
+	if !b.HideNativeOverlays || n.HideNativeOverlays || n.State.Value == b.State.Value {
+		t.Fatal("the two editors shared their presentation")
+	}
+	if got := testing.AllocsPerRun(100, func() {
+		if p.TextInput(body) != b || p.TextInput(title) != n {
+			t.Fatal("replaced an active binding")
+		}
+	}); got != 0 {
+		t.Errorf("provider allocs per pair = %.1f", got)
+	}
+}
+
+func TestFormattingToolbarAppliesToTheSelectedRunes(t *testing.T) {
+	for _, tc := range []struct{ action, expected string }{
+		{"标题", "# 回答"}, {"加粗", "**回答**"}, {"斜体", "*回答*"},
+		{"行内代码", "`回答`"}, {"代码块", "```\n回答\n```"},
+		{"无序列表", "- 回答"}, {"有序列表", "1. 回答"}, {"任务项", "- [ ] 回答"},
+		{"引用", "> 回答"}, {"链接", "[回答](https://)"},
+		{"表格", "\n| 列1 | 列2 |\n| --- | --- |\n| 回答 |  |\n"},
+		{"分隔线", "\n\n---\n\n回答"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			p, cfg := testPage(t)
+			driver, err := app.NewDriver(cfg, new(gfx.Canvas))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer driver.Close()
+			body := p.editor.binding.body
+			expected := strings.Replace(body.String(), "回答", tc.expected, 1)
+			body.SetSelection(text.Range{Start: 4, End: 2})
+			click(t, driver, tc.action)
+			if got := body.String(); got != expected {
+				t.Fatalf("formatted body %q, want %q", got, expected)
+			}
+		})
+	}
+}
+
+func TestWorkspaceModesKeepStableSelectionAndStoredNames(t *testing.T) {
+	p, cfg := testPage(t)
+	driver, err := app.NewDriver(cfg, new(gfx.Canvas))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer driver.Close()
+	seen := map[gfx.ID]string{}
+	labels := map[string]string{"源码": "source", "分栏": "split", "预览": "preview"}
+	for _, label := range []string{"分栏", "预览", "源码"} {
+		click(t, driver, label)
+		if p.editor.mode != labels[label] || p.store.LoadView().Mode != labels[label] {
+			t.Errorf("%s: selected %s, persisted %s", label, p.editor.mode, p.store.LoadView().Mode)
+		}
+		count := 0
+		for _, hit := range driver.Snapshot().Hits {
+			if _, ok := labels[hit.Label]; !ok {
+				continue
+			}
+			count++
+			if hit.ID.IsZero() || hit.Selected != (hit.Label == label) || hit.Hint != hit.Label {
+				t.Errorf("invalid mode hit: %+v", hit)
+			}
+			if prior := seen[hit.ID]; prior != "" && prior != hit.Label {
+				t.Errorf("%s and %s share an ID", prior, hit.Label)
+			}
+			seen[hit.ID] = hit.Label
+		}
+		if count != 3 || len(seen) != 3 {
+			t.Fatalf("unstable mode controls: %d hits, %v", count, seen)
+		}
+	}
+}
+
+func TestEditorViewRestoredBeforeFirstLayout(t *testing.T) {
+	for _, tc := range []struct {
+		input        string
+		hidden       bool
+		mode         string
+		width, split float32
+	}{
+		{`{"hidden":true,"mode":"split","width":264,"editor_split":320,"selected":"lost"}`, true, "split", 264, 320},
+		{`{"mode":"preview","width":182}`, false, "preview", 182, 0},
+		{`{"mode":"unknown","width":120}`, false, "source", 244, 0},
+		{`{"mode":"split","width":`, false, "source", 244, 0},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			root := t.TempDir()
+			cfg := instructions.Config{Root: filepath.Join(root, "library"), Target: filepath.Join(root, "AGENTS.md")}
+			if err := os.Mkdir(cfg.Root, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(cfg.Root, "view.json"), []byte(tc.input), 0600); err != nil {
+				t.Fatal(err)
+			}
+			tree := new(gfx.Tree)
+			p := New(tree, tree.Feature("page"), Options{Storage: cfg})
+			if _, err := os.Stat(filepath.Join(cfg.Root, "library.json")); !os.IsNotExist(err) {
+				t.Fatal("constructed page claimed the output")
+			}
+			p.Enter()
+			if p.store == nil {
+				t.Fatal("editor was not opened on enter")
+			}
+			if (p.Pane() == nil) != tc.hidden || p.split.Pos != tc.width || p.editor.mode != tc.mode || p.editor.split.Pos != tc.split || p.editor.selected != "" {
+				t.Fatalf("restored hidden=%v width=%v mode=%q split=%v selection=%q", p.Pane() == nil, p.split.Pos, p.editor.mode, p.editor.split.Pos, p.editor.selected)
+			}
+			p.toggleLibrary()
+			p.Enter()
+			if (p.Pane() == nil) == tc.hidden {
+				t.Error("editor reset its active view on re-entry")
+			}
+			saved := p.store.LoadView()
+			if saved.Hidden == tc.hidden || saved.Width != tc.width || saved.EditorSplit != tc.split || saved.Mode != tc.mode {
+				t.Errorf("persisted %+v", saved)
+			}
+		})
 	}
 }

@@ -1,7 +1,7 @@
 [app]
 name = "vam"
 id = "com.github.lizhian.vam"
-version = "1.4.0"
+version = "1.8.0"
 executable = "vam"
 package = "."
 icon = "assets/app-icon.png"

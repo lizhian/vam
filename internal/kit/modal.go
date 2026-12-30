@@ -12,11 +12,9 @@ import (
 // whole frame and is painted over everything else — the dialog then cannot be
 // closed by the button it offers.
 type Modal struct {
-	Scope   gfx.ID // the focus scope Tab stays inside
-	Dismiss gfx.ID // the scrim and Escape
-	Close   gfx.ID // the corner button
-	Primary gfx.ID // the confirming button
-	Cancel  gfx.ID // the dismissing button
+	scope   gfx.ID // the focus scope Tab stays inside
+	dismiss gfx.ID // the scrim and Escape
+	close   gfx.ID // the corner button
 
 	Open bool
 }
@@ -26,11 +24,9 @@ type Modal struct {
 func NewModal(tree *gfx.Tree, parent gfx.Scope, name string) *Modal {
 	scope := tree.Sub(parent, tree.Name(name))
 	return &Modal{
-		Scope:   tree.ID(scope, "scope"),
-		Dismiss: tree.ID(scope, "dismiss"),
-		Close:   tree.ID(scope, "close"),
-		Primary: tree.ID(scope, "primary"),
-		Cancel:  tree.ID(scope, "cancel"),
+		scope:   tree.ID(scope, "scope"),
+		dismiss: tree.ID(scope, "dismiss"),
+		close:   tree.ID(scope, "close"),
 	}
 }
 
@@ -43,8 +39,7 @@ type ModalSpec struct {
 }
 
 // Draw paints the dialog while it is open. body and footer declare what is
-// inside; the footer's buttons should use the modal's own identities. The
-// dialog closes itself when the scrim, the corner button or Escape is used.
+// inside. The dialog closes itself on the scrim, corner button or Escape.
 func (m *Modal) Draw(f ui.C, spec ModalSpec, body, footer func()) {
 	if !m.Open {
 		return
@@ -52,9 +47,9 @@ func (m *Modal) Draw(f ui.C, spec ModalSpec, body, footer func()) {
 	dialog := ui.Dialog(f, ui.DialogSpec{
 		Title:          spec.Title,
 		Width:          spec.Width,
-		Scope:          m.Scope,
-		DismissID:      m.Dismiss,
-		CloseID:        m.Close,
+		Scope:          m.scope,
+		DismissID:      m.dismiss,
+		CloseID:        m.close,
 		InitialFocusID: spec.Focus,
 	})
 	if body != nil {

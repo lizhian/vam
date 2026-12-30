@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lizhian/vam/internal/projects"
 	"github.com/lizhian/vam/internal/storage"
 )
 
@@ -68,7 +69,7 @@ func TestMigrateMovesDataDirAndRewritesManagedSymlinks(t *testing.T) {
 	makeSymlink(t, filepath.Join(oldDir, "skills", "owner@repo", "alpha"), filepath.Join(projSkillsDir, "vam@owner@repo@alpha"))
 	makeSymlink(t, foreignTarget, filepath.Join(projSkillsDir, "other-link"))
 
-	if err := storage.Migrate(home); err != nil {
+	if err := storage.Migrate(home, projects.PathsForMigration); err != nil {
 		t.Fatalf("Migrate failed: %v", err)
 	}
 
@@ -181,7 +182,7 @@ func TestMigrateSelfHealsInterruptedRunAndSkipsOfflineOrSymlinkedProjects(t *tes
 
 	// Run twice to verify idempotency and interrupted-state self-healing.
 	for i := range 2 {
-		if err := storage.Migrate(home); err != nil {
+		if err := storage.Migrate(home, projects.PathsForMigration); err != nil {
 			t.Fatalf("Migrate pass %d failed: %v", i+1, err)
 		}
 	}
@@ -235,7 +236,7 @@ func TestMigrateRejectsDualDirectoryConflictWithoutSideEffects(t *testing.T) {
 			oldTarget := filepath.Join(oldDir, "skills", "owner@repo", "alpha")
 			makeSymlink(t, oldTarget, globalLink)
 
-			err := storage.Migrate(home)
+			err := storage.Migrate(home, projects.PathsForMigration)
 			if err == nil {
 				t.Fatal("expected conflict error when both directories exist")
 			}
@@ -259,7 +260,7 @@ func TestMigrateRejectsDualDirectoryConflictWithoutSideEffects(t *testing.T) {
 
 func TestMigrateRejectsNonDirectoryLegacyPathAndAllowsFreshHome(t *testing.T) {
 	freshHome := t.TempDir()
-	if err := storage.Migrate(freshHome); err != nil {
+	if err := storage.Migrate(freshHome, projects.PathsForMigration); err != nil {
 		t.Fatalf("fresh Migrate failed: %v", err)
 	}
 	if _, err := os.Lstat(filepath.Join(freshHome, storage.DirName)); !os.IsNotExist(err) {
@@ -280,7 +281,7 @@ func TestMigrateRejectsNonDirectoryLegacyPathAndAllowsFreshHome(t *testing.T) {
 			} else {
 				makeSymlink(t, realDir, oldDir)
 			}
-			if err := storage.Migrate(home); err == nil {
+			if err := storage.Migrate(home, projects.PathsForMigration); err == nil {
 				t.Fatalf("expected error for non-directory legacy path (%s)", kind)
 			}
 			if _, err := os.Lstat(newDir); !os.IsNotExist(err) {
@@ -300,7 +301,7 @@ func TestMigrateIgnoresCorruptProjectsConfigWhileRewritingGlobalLinks(t *testing
 	globalLink := filepath.Join(home, ".agents", "skills", "vam@owner@repo@alpha")
 	makeSymlink(t, filepath.Join(oldDir, "skills", "owner@repo", "alpha"), globalLink)
 
-	if err := storage.Migrate(home); err != nil {
+	if err := storage.Migrate(home, projects.PathsForMigration); err != nil {
 		t.Fatalf("Migrate should not fail on corrupt projects.json: %v", err)
 	}
 	wantTarget := filepath.Join(newDir, "skills", "owner@repo", "alpha")
@@ -309,5 +310,230 @@ func TestMigrateIgnoresCorruptProjectsConfigWhileRewritingGlobalLinks(t *testing
 	}
 }
 
+func TestMigrateChecksParentsInTheMovedRootAndIgnoresForeignEntries(t *testing.T) {
+	home := t.TempDir()
+	paths := storage.Paths(home)
+	writeFile(t, filepath.Join(paths.LegacySkills, "a@b", "tdd", "SKILL.md"), "skill")
+	old := paths.LegacySkills + filepath.FromSlash("/a@b/../a@b/tdd")
+	link := filepath.Join(paths.Enabled, "vam@a@b@tdd")
+	makeSymlink(t, old, link)
+	if _, err := os.Stat(link); err != nil {
+		t.Fatal("original was not enabled", err)
+	}
+	ordinary := filepath.Join(home, "file")
+	writeFile(t, ordinary, "foreign")
+	raw := ordinary + filepath.FromSlash("/../skill")
+	for _, name := range []string{"vampire", "vam@other@name"} {
+		makeSymlink(t, raw, filepath.Join(paths.Enabled, name))
+	}
+	for range 2 {
+		if err := storage.Migrate(home, projects.PathsForMigration); err != nil {
+			t.Error("foreign traversal blocked migration", err)
+		}
+		if got, err := os.ReadFile(filepath.Join(link, "SKILL.md")); err != nil || string(got) != "skill" {
+			t.Errorf("lost live link during migration: %q %v", got, err)
+		}
+		for _, name := range []string{"vampire", "vam@other@name"} {
+			if got, err := os.Readlink(filepath.Join(paths.Enabled, name)); err != nil || got != raw {
+				t.Errorf("foreign link changed: %q %v", got, err)
+			}
+		}
+	}
+}
 
+func TestMigrationCannotUseAProjectSnapshotRejectedByTheManager(t *testing.T) {
+	for _, problem := range []string{"version", "nil selection", "invalid skill", "invalid temporary directory"} {
+		t.Run(problem, func(t *testing.T) {
+			home := t.TempDir()
+			layout := storage.Paths(home)
+			project := filepath.Join(home, "project")
+			record := map[string]any{}
+			entries := map[string]any{project: record}
+			snapshot := map[string]any{"version": 1, "projects": entries}
+			switch problem {
+			case "version":
+				snapshot["version"] = 2
+			case "nil selection":
+				entries[project] = nil
+			case "invalid skill":
+				record["skills"] = []map[string]string{{"Source": "a@b", "Name": "../elsewhere"}}
+			case "invalid temporary directory":
+				snapshot["tempConversationDirs"] = []map[string]string{{"name": "temp", "path": "relative"}}
+			}
+			data, err := json.Marshal(snapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(layout.Projects, "projects.json")
+			writeFile(t, file, string(data))
+			old := filepath.Join(layout.LegacySkills, "a@b", "tdd")
+			link := filepath.Join(project, ".agents", "skills", "vam@a@b@tdd")
+			global := filepath.Join(layout.Enabled, "vam@a@b@tdd")
+			makeSymlink(t, old, link)
+			makeSymlink(t, old, global)
+			if _, err := projects.Open(projects.Config{Root: layout.Projects}, nil); err == nil {
+				t.Fatal("fixture accepted by manager")
+			}
+			if err := storage.Migrate(home, projects.PathsForMigration); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.Readlink(link); err != nil || got != old {
+				t.Fatalf("rewrote a project from an invalid snapshot: %q %v", got, err)
+			}
+			if got, err := os.Readlink(global); err != nil || got != filepath.Join(layout.Skills, "a@b", "tdd") {
+				t.Fatalf("unrelated global link: %q %v", got, err)
+			}
+			if got, err := os.ReadFile(file); err != nil || string(got) != string(data) {
+				t.Fatal("modified an invalid snapshot")
+			}
+		})
+	}
+}
 
+func TestDataRootMigrationKeepsInternalEntryAndSiblingTraversal(t *testing.T) {
+	home := t.TempDir()
+	paths := storage.Paths(home)
+	dir := filepath.Join(paths.LegacySkills, "a@b", "review")
+	writeFile(t, filepath.Join(dir, "notes.md"), "original")
+	makeSymlink(t, dir+filepath.FromSlash("//notes.md"), filepath.Join(dir, "SKILL.md"))
+	if err := os.MkdirAll(filepath.Join(paths.Legacy, "other"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	raw := paths.Legacy + filepath.FromSlash("/other/../skills/a@b/review")
+	link := filepath.Join(paths.Enabled, "vam@a@b@review")
+	makeSymlink(t, raw, link)
+	if !storage.GlobalLinks(paths.LegacySkills, paths.Enabled).Enabled("a@b", "review") {
+		t.Fatal("invalid original link")
+	}
+	for range 2 {
+		if err := storage.Migrate(home, projects.PathsForMigration); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(filepath.Join(link, "SKILL.md")); err != nil || string(b) != "original" {
+			t.Fatalf("lost skill entry: %q %v", b, err)
+		}
+		if !storage.GlobalLinks(paths.Skills, paths.Enabled).Enabled("a@b", "review") {
+			t.Fatal("skill disabled by move")
+		}
+	}
+}
+
+func TestDataRootMoveRestoresDocumentsWithAbsoluteIntermediateLinks(t *testing.T) {
+	home := t.TempDir()
+	paths := storage.Paths(home)
+	dir := filepath.Join(paths.LegacySkills, "a@b", "review")
+	writeFile(t, filepath.Join(dir, "data.md"), "original")
+	makeSymlink(t, filepath.Join(dir, "data.md"), filepath.Join(dir, "notes.md"))
+	makeSymlink(t, "notes.md", filepath.Join(dir, "SKILL.md"))
+	link := filepath.Join(paths.Enabled, "vam@a@b@review")
+	makeSymlink(t, dir, link)
+	for range 2 {
+		if err := storage.Migrate(home, projects.PathsForMigration); err == nil {
+			t.Error("moved a chain that still depends on the old root")
+		}
+		if got, err := os.ReadFile(filepath.Join(link, "SKILL.md")); err != nil || string(got) != "original" {
+			t.Fatalf("lost entry after root move: %q, %v", got, err)
+		}
+		if _, err := os.Lstat(paths.Data); !os.IsNotExist(err) {
+			t.Errorf("left partial new data root: %v", err)
+		}
+	}
+}
+
+func TestDataRootMigrationPreservesSourceAddressEntry(t *testing.T) {
+	home := t.TempDir()
+	paths := storage.Paths(home)
+	source := filepath.Join(paths.LegacySkills, "a_@_b")
+	writeFile(t, filepath.Join(source, "tdd", "SKILL.md"), "original")
+	writeFile(t, filepath.Join(source, "address.json"), `{"address":"a_/_b"}`)
+	makeSymlink(t, filepath.Join(source, "address.json"), filepath.Join(source, ".source.json"))
+	if address, err := storage.ReadSourceAddress(source); err != nil || address != "a_/_b" {
+		t.Fatalf("invalid original address %q: %v", address, err)
+	}
+	if err := storage.Migrate(home, projects.PathsForMigration); err != nil {
+		t.Fatal(err)
+	}
+	address, err := storage.ReadSourceAddress(filepath.Join(paths.Skills, "a_@_b"))
+	if err != nil || address != "a_/_b" {
+		t.Fatalf("lost address %q: %v", address, err)
+	}
+}
+
+func TestMigrationMustNotEnableAnOldTraversalViaTheFutureRoot(t *testing.T) {
+	for _, kind := range []string{"absolute", "relative", "portable", "new-root", "new-root-alias", "new-root-via-old", "old-root", "deep"} {
+		t.Run(kind, func(t *testing.T) {
+			home := t.TempDir()
+			paths := storage.Paths(home)
+			writeFile(t, filepath.Join(paths.LegacySkills, "a@b", "tdd", "SKILL.md"), "original")
+			if err := os.Mkdir(filepath.Join(paths.Legacy, "inside"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(paths.Data, "inside")
+			switch kind {
+			case "relative":
+				target = filepath.Join("..", storage.DirName, "inside")
+			case "portable":
+				target = "inside"
+			}
+			makeSymlink(t, target, filepath.Join(paths.Legacy, "other"))
+			raw := paths.Legacy + filepath.FromSlash("/other/../skills/a@b/tdd")
+			suffix := filepath.FromSlash("/../" + storage.LegacyDirName + "/skills/a@b/tdd")
+			switch kind {
+			case "new-root":
+				raw = paths.Data + suffix
+			case "new-root-alias":
+				bridge := filepath.Join(home, "alias")
+				makeSymlink(t, paths.Data, bridge)
+				raw = bridge + suffix
+			case "new-root-via-old":
+				raw = paths.Legacy + filepath.FromSlash("/../"+storage.DirName) + suffix
+			case "old-root":
+				raw = paths.Legacy + suffix
+			case "deep":
+				last := "skills"
+				for i := range 12 {
+					next := "alias" + string(rune('A'+i))
+					makeSymlink(t, last, filepath.Join(paths.Legacy, next))
+					last = next
+				}
+				raw = paths.Legacy + filepath.FromSlash("/"+last+"/../skills/a@b/tdd")
+			}
+			link := filepath.Join(paths.Enabled, "vam@a@b@tdd")
+			makeSymlink(t, raw, link)
+			before := storage.GlobalLinks(paths.LegacySkills, paths.Enabled).Enabled("a@b", "tdd")
+			if before != (kind == "portable" || kind == "old-root" || kind == "deep") {
+				t.Fatal("invalid fixture")
+			}
+			for range 2 {
+				if err := storage.Migrate(home, projects.PathsForMigration); err != nil {
+					t.Fatal(err)
+				}
+				if after := storage.GlobalLinks(paths.Skills, paths.Enabled).Enabled("a@b", "tdd"); after != before {
+					t.Errorf("enabled changed: %v -> %v", before, after)
+				}
+				if got, err := os.Readlink(link); !before && (err != nil || got != raw) {
+					t.Fatalf("rewrote inactive link: %q %v", got, err)
+				}
+			}
+		})
+	}
+}
+
+func TestDataRootMoveDoesNotReviveAnInvalidDocument(t *testing.T) {
+	home := t.TempDir()
+	paths := storage.Paths(home)
+	old := filepath.Join(paths.LegacySkills, "a@b", "review")
+	writeFile(t, filepath.Join(old, "actual.md"), "original")
+	makeSymlink(t, filepath.Join(paths.Skills, "a@b", "review", "actual.md"), filepath.Join(old, "SKILL.md"))
+	link := filepath.Join(paths.Enabled, "vam@a@b@review")
+	makeSymlink(t, old, link)
+	if err := storage.Migrate(home, projects.PathsForMigration); err == nil {
+		t.Fatal("invalid document became active during migration")
+	}
+	if target, err := os.Readlink(link); err != nil || target != old {
+		t.Errorf("rewrote inactive link: %q %v", target, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(old, "actual.md")); err != nil || string(data) != "original" {
+		t.Errorf("lost original: %q %v", data, err)
+	}
+}

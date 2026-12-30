@@ -13,8 +13,9 @@ import (
 
 	"github.com/lizhian/vam/internal/domain"
 	"github.com/lizhian/vam/internal/instructions"
+	"github.com/lizhian/vam/internal/kit"
 	"github.com/lizhian/vam/internal/library"
-	"github.com/lizhian/vam/internal/pages/agentsmd"
+	"github.com/lizhian/vam/internal/projects"
 	"github.com/lizhian/vam/internal/settings"
 )
 
@@ -69,18 +70,6 @@ func (b *blockingInstaller) Prepare(ctx context.Context, repo, dir string) ([]do
 	return stubInstaller{}.Prepare(ctx, repo, dir)
 }
 
-func newIsolatedSettingsWindow(t *testing.T, store domain.Store, root string) (*Shell, string) {
-	t.Helper()
-	opts := agentsmd.Options{
-		Storage: instructions.Config{
-			Root:   filepath.Join(root, "agentsmd"),
-			Target: filepath.Join(root, "AGENTS.md"),
-		},
-	}
-	settingsPath := filepath.Join(opts.Storage.Root+"-settings", settings.FileName)
-	return NewWithOptions(store, opts), settingsPath
-}
-
 func clearAndType(t *testing.T, driver *app.Driver, label, value string) {
 	t.Helper()
 	clickLabel(t, driver, label)
@@ -99,7 +88,7 @@ func clearAndType(t *testing.T, driver *app.Driver, label, value string) {
 
 func TestSettingsPageNavigationPersistenceAndLayout(t *testing.T) {
 	root := t.TempDir()
-	window, settingsPath := newIsolatedSettingsWindow(t, domain.NewMemory(), root)
+	window, settingsPath := isolatedWindow(t, domain.NewMemory(), root)
 	session, err := headless.Open(window.Config(), nil, headless.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -246,7 +235,7 @@ func TestSettingsPageNavigationPersistenceAndLayout(t *testing.T) {
 	}
 
 	// Reloading in a new Shell reads persisted settings from disk.
-	reloaded, _ := newIsolatedSettingsWindow(t, domain.NewMemory(), root)
+	reloaded, _ := isolatedWindow(t, domain.NewMemory(), root)
 	if got := reloaded.settingsPage.Settings(); !got.AutoCloseEnabled || got.IdleCloseMinutes != 1 {
 		t.Fatalf("reloaded settings = %+v, want enabled=true minutes=1", got)
 	}
@@ -254,7 +243,7 @@ func TestSettingsPageNavigationPersistenceAndLayout(t *testing.T) {
 
 func TestIdleAutoCloseLifecycleAndActivityResets(t *testing.T) {
 	root := t.TempDir()
-	window, _ := newIsolatedSettingsWindow(t, domain.NewMemory(), root)
+	window, _ := isolatedWindow(t, domain.NewMemory(), root)
 	var sched fakeScheduler
 	closed := 0
 	window.SetIdleLifecycle(sched.after, func() { closed++ })
@@ -361,7 +350,7 @@ func TestIdleAutoCloseDeferredWhileSkillsBusy(t *testing.T) {
 	}
 	defer store.Close()
 
-	window, settingsPath := newIsolatedSettingsWindow(t, store, dir)
+	window, settingsPath := isolatedWindow(t, store, dir)
 	if err := settings.NewStore(settingsPath).Save(settings.Settings{
 		AutoCloseEnabled: true,
 		IdleCloseMinutes: 5,
@@ -369,7 +358,7 @@ func TestIdleAutoCloseDeferredWhileSkillsBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Reload window with auto-close enabled.
-	window, _ = newIsolatedSettingsWindow(t, store, dir)
+	window, _ = isolatedWindow(t, store, dir)
 
 	var sched fakeScheduler
 	closed := 0
@@ -421,14 +410,14 @@ func TestIdleAutoCloseDeferredWhileSkillsBusy(t *testing.T) {
 func TestIdleAutoCloseRespectsAgentsMDCloseRequest(t *testing.T) {
 	t.Run("flushes clean draft before closing", func(t *testing.T) {
 		root := t.TempDir()
-		_, settingsPath := newIsolatedSettingsWindow(t, domain.NewMemory(), root)
+		_, settingsPath := isolatedWindow(t, domain.NewMemory(), root)
 		if err := settings.NewStore(settingsPath).Save(settings.Settings{
 			AutoCloseEnabled: true,
 			IdleCloseMinutes: 5,
 		}); err != nil {
 			t.Fatal(err)
 		}
-		window, _ := newIsolatedSettingsWindow(t, domain.NewMemory(), root)
+		window, _ := isolatedWindow(t, domain.NewMemory(), root)
 		var sched fakeScheduler
 		closed := 0
 		window.SetIdleLifecycle(sched.after, func() { closed++ })
@@ -467,14 +456,14 @@ func TestIdleAutoCloseRespectsAgentsMDCloseRequest(t *testing.T) {
 
 	t.Run("blocks close and focuses AGENTS.md when flush fails", func(t *testing.T) {
 		root := t.TempDir()
-		_, settingsPath := newIsolatedSettingsWindow(t, domain.NewMemory(), root)
+		_, settingsPath := isolatedWindow(t, domain.NewMemory(), root)
 		if err := settings.NewStore(settingsPath).Save(settings.Settings{
 			AutoCloseEnabled: true,
 			IdleCloseMinutes: 5,
 		}); err != nil {
 			t.Fatal(err)
 		}
-		window, _ := newIsolatedSettingsWindow(t, domain.NewMemory(), root)
+		window, _ := isolatedWindow(t, domain.NewMemory(), root)
 		var sched fakeScheduler
 		closed := 0
 		window.SetIdleLifecycle(sched.after, func() { closed++ })
@@ -486,7 +475,7 @@ func TestIdleAutoCloseRespectsAgentsMDCloseRequest(t *testing.T) {
 		}
 		defer driver.Close()
 
-		// Create a snippet, then make the target AGENTS.md directory unwriteable so flush fails.
+		// Create a snippet before simulating a failed save.
 		clickLabel(t, driver, "AGENTS.md")
 		clickLabel(t, driver, "新建片段")
 		clickLabel(t, driver, "名称")
@@ -495,28 +484,184 @@ func TestIdleAutoCloseRespectsAgentsMDCloseRequest(t *testing.T) {
 		}
 		clickLabel(t, driver, "保存")
 
-		// Edit body to mark draft dirty, then corrupt library dir permissions so Save fails on flush.
+		// Force the atomic rename to fail even when the test runs as root.
 		clickLabel(t, driver, "Markdown 源码")
 		if err := driver.Type("unsaved edit"); err != nil {
 			t.Fatal(err)
 		}
-		agentsDir := filepath.Join(root, "agentsmd")
-		if err := os.Chmod(agentsDir, 0o500); err != nil {
+		snapshot := filepath.Join(root, "agentsmd", "library.json")
+		if err := os.Rename(snapshot, snapshot+".saved"); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = os.Chmod(agentsDir, 0o700) })
+		if err := os.Mkdir(snapshot, 0700); err != nil {
+			t.Fatal(err)
+		}
 
 		// Switch to settings page, then fire idle timeout.
-		window.settingsOpen = true
+		window.current = len(window.nav.Items)
 		sched.fireLatest(t)
 		if closed != 0 {
 			t.Fatalf("closed when flush fails = %d, want 0", closed)
 		}
-		if window.settingsOpen {
-			t.Fatal("settingsOpen should clear so AGENTS.md close modal is shown")
+		if window.page() == window.settingsPage {
+			t.Fatal("expected the instruction editor to own its close modal")
 		}
 		if !window.anyNeedsAttention() {
 			t.Fatal("expected AGENTS.md close confirmation modal to need attention")
 		}
 	})
+}
+
+func TestIdleTrackingKeepsNativeEditingAndObservesTextChanges(t *testing.T) {
+	window, _ := isolatedWindow(t, domain.NewMemory(), t.TempDir())
+	var sched fakeScheduler
+	window.SetIdleLifecycle(sched.after, func() {})
+	window.onSettingsChange(settings.Settings{AutoCloseEnabled: true, IdleCloseMinutes: 5})
+	cfg := window.Config()
+	var canvas gfx.Canvas
+	driver, err := app.NewDriver(cfg, &canvas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer driver.Close()
+	clickLabel(t, driver, "搜索 Skills")
+	field := hitByLabel(t, driver, "搜索 Skills")
+	input := cfg.TextInput(app.TextInputContext{ID: field.ID})
+	if input == nil || input.Editor == nil {
+		t.Error("activity tracking replaced the native editor and its composition handling")
+	}
+	for _, step := range []struct {
+		name string
+		run  func() error
+	}{
+		{"composition", func() error { return driver.Compose("ni") }},
+		{"commit", func() error { return driver.Type("你") }},
+		{"selection", func() error { return driver.SelectText(0, 1) }},
+		{"replace", func() error { return driver.Type("TDD") }},
+	} {
+		before := sched.active()
+		if err := step.run(); err != nil {
+			t.Fatal(err)
+		}
+		if sched.active() == nil || sched.active() == before || !before.stopped {
+			t.Errorf("%s did not reset the timer", step.name)
+		}
+		stable := sched.active()
+		window.invalidator.Invalidate()
+		if err := driver.Pump(); err != nil {
+			t.Fatal(err)
+		}
+		if sched.active() != stable {
+			t.Fatal("an unchanged paint reset the timer")
+		}
+	}
+	if input != nil && input.Editor != nil && input.Editor.String() != "TDD" {
+		t.Error("wrong committed text", input.Editor.String())
+	}
+}
+
+func TestSettingsSaveErrorPreservesTheActiveSessionAndCanRecover(t *testing.T) {
+	window, path := isolatedWindow(t, domain.NewMemory(), t.TempDir())
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var sched fakeScheduler
+	window.SetIdleLifecycle(sched.after, func() {})
+	session, err := headless.Open(window.Config(), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	driver := session.Driver()
+	clickLabel(t, driver, "软件设置")
+	clickLabel(t, driver, "空闲自动关闭软件")
+	if active := sched.active(); active == nil || active.delay != time.Duration(settings.DefaultIdleCloseMinutes)*time.Minute {
+		t.Fatalf("failed persistence changed session behavior: %+v", active)
+	}
+	if !window.settingsPage.Settings().AutoCloseEnabled {
+		t.Fatal("lost session update")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	clearAndType(t, driver, "空闲关闭软件间隔", "23")
+	cfg, err := settings.NewStore(path).Load()
+	if err != nil || !cfg.AutoCloseEnabled || cfg.IdleCloseMinutes != 23 {
+		t.Fatal("failed to persist after recovery", cfg, err)
+	}
+}
+
+func TestIdleDoesNotDismissAnInstructionDecision(t *testing.T) {
+	for _, scope := range []string{"global", "project"} {
+		t.Run(scope, func(t *testing.T) {
+			root := t.TempDir()
+			cfg := projects.Config{Root: filepath.Join(root, "data"), Pi: filepath.Join(root, "pi"),
+				Instructions: instructions.Config{Root: filepath.Join(root, "shared"), Target: filepath.Join(root, "AGENTS.md")}}
+			lib, err := instructions.Open(cfg.Instructions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := lib.Initialize(); err != nil {
+				t.Fatal(err)
+			}
+			id := lib.Data.Add("Shared", "Shared body")
+			if err := lib.Save(); err != nil {
+				t.Fatal(err)
+			}
+			dir, page, action, discard := root, "AGENTS.md", "处理外部修改", "丢弃修改并重新生成"
+			if scope == "project" {
+				dir, page, action, discard = filepath.Join(root, "repo"), "Projects", "处理项目外部修改", "丢弃项目外部修改"
+				writeProjectSeed(t, dir, "AGENTS.md", "Original")
+				seedPiSession(t, cfg.Pi, "project", dir)
+				m, err := projects.Open(cfg, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				o, err := m.Observe(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := m.TakeoverSnippet(dir, o, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeProjectSeed(t, dir, "AGENTS.md", "External")
+			w := New(domain.NewMemory(), cfg, nil)
+			var sched fakeScheduler
+			closed := 0
+			w.SetIdleLifecycle(sched.after, func() { closed++ })
+			w.onSettingsChange(settings.Settings{AutoCloseEnabled: true, IdleCloseMinutes: 5})
+			d, err := app.NewDriver(w.Config(), new(gfx.Canvas))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			clickLabel(t, d, page)
+			button := hitBounds(t, d, action)
+			_, trailing := w.view.View.Frame.Surface.TitlebarInsets()
+			if button.Y < kit.Titlebar && button.X+button.Width > d.Frame().Width-trailing {
+				t.Fatalf("%s overlaps window controls: %+v, reserved width %v", action, button, trailing)
+			}
+			clickLabel(t, d, action)
+			hitByLabel(t, d, discard)
+			sched.fireLatest(t)
+			if closed != 0 {
+				t.Fatal("idle timeout closed a pending conflict dialog")
+			}
+			hitByLabel(t, d, discard)
+			manual := 0
+			w.requestClose(func() { manual++ })
+			if manual != 1 {
+				t.Fatal("conflict blocked a deliberate close with no dirty draft")
+			}
+			clickLabel(t, d, "取消")
+			sched.fireLatest(t)
+			if closed != 1 {
+				t.Fatal("idle timeout did not resume after dismissal")
+			}
+			if b, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")); err != nil || string(b) != "External" {
+				t.Fatalf("lost external edit: %q %v", b, err)
+			}
+		})
+	}
 }

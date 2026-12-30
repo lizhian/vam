@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/lizhian/vam/internal/storage"
@@ -38,9 +37,8 @@ func Default() Settings {
 func (s Settings) Normalize() Settings {
 	if s.IdleCloseMinutes <= 0 {
 		s.IdleCloseMinutes = DefaultIdleCloseMinutes
-	} else if s.IdleCloseMinutes > MaxIdleCloseMinutes {
-		s.IdleCloseMinutes = MaxIdleCloseMinutes
 	}
+	s.IdleCloseMinutes = ClampMinutes(s.IdleCloseMinutes)
 	return s
 }
 
@@ -51,22 +49,7 @@ func (s Settings) IdleDuration() time.Duration {
 
 // ClampMinutes constrains an explicit user-supplied minute value to [MinIdleCloseMinutes, MaxIdleCloseMinutes].
 func ClampMinutes(minutes int) int {
-	if minutes < MinIdleCloseMinutes {
-		return MinIdleCloseMinutes
-	}
-	if minutes > MaxIdleCloseMinutes {
-		return MaxIdleCloseMinutes
-	}
-	return minutes
-}
-
-// DefaultPath returns ~/.vam/settings.json.
-func DefaultPath() (string, error) {
-	dir, err := storage.Dir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, FileName), nil
+	return min(MaxIdleCloseMinutes, max(MinIdleCloseMinutes, minutes))
 }
 
 // Store reads and atomically writes settings to a JSON file.
@@ -77,15 +60,6 @@ type Store struct {
 // NewStore returns a store backed by path. An empty path acts as an in-memory no-op store.
 func NewStore(path string) *Store {
 	return &Store{path: path}
-}
-
-// OpenDefault returns a store backed by ~/.vam/settings.json.
-func OpenDefault() (*Store, error) {
-	path, err := DefaultPath()
-	if err != nil {
-		return nil, err
-	}
-	return NewStore(path), nil
 }
 
 // Load reads settings from disk. Missing files return Default() without error;
@@ -101,9 +75,12 @@ func (s *Store) Load() (Settings, error) {
 	if err != nil {
 		return Default(), fmt.Errorf("读取软件设置失败: %w", err)
 	}
-	var cfg Settings
+	var cfg *Settings
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return Default(), fmt.Errorf("解析软件设置失败: %w", err)
+	}
+	if cfg == nil {
+		return Default(), errors.New("软件设置必须为 JSON 对象")
 	}
 	return cfg.Normalize(), nil
 }
@@ -118,29 +95,5 @@ func (s *Store) Save(cfg Settings) error {
 		return err
 	}
 	data = append(data, '\n')
-	return atomicWrite(s.path, data)
-}
-
-func atomicWrite(path string, data []byte) (err error) {
-	dir := filepath.Dir(path)
-	if err = os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".settings-*")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if _, err = f.Write(data); err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(name, path)
+	return storage.WriteFileAtomic(s.path, data)
 }

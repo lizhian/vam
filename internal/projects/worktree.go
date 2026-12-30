@@ -2,6 +2,7 @@ package projects
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,50 +22,16 @@ type worktreeInfo struct {
 // belonging to an existing non-bare main repository. It uses filesystem metadata
 // only and never spawns git subprocesses.
 func resolveWorktree(path string) (worktreeInfo, bool) {
-	dotGit := filepath.Join(path, ".git")
-	info, err := os.Lstat(dotGit)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxGitPointerSize {
+	gitDir := pointerPath(path, ".git", "gitdir:")
+	if gitDir == "" {
 		return worktreeInfo{}, false
 	}
-	b, err := os.ReadFile(dotGit)
-	if err != nil {
+	commonDir := pointerPath(gitDir, "commondir", "")
+	if filepath.Base(commonDir) != ".git" {
 		return worktreeInfo{}, false
 	}
-	firstLine, _, _ := strings.Cut(string(b), "\n")
-	rawGitDir, ok := strings.CutPrefix(strings.TrimSpace(firstLine), "gitdir:")
-	if !ok {
-		return worktreeInfo{}, false
-	}
-	rawGitDir = strings.TrimSpace(rawGitDir)
-	if rawGitDir == "" {
-		return worktreeInfo{}, false
-	}
-	if !filepath.IsAbs(rawGitDir) {
-		rawGitDir = filepath.Join(path, rawGitDir)
-	}
-	gitDir := filepath.Clean(rawGitDir)
-
-	commonFile := filepath.Join(gitDir, "commondir")
-	commonInfo, err := os.Stat(commonFile)
-	if err != nil || !commonInfo.Mode().IsRegular() || commonInfo.Size() > maxGitPointerSize {
-		return worktreeInfo{}, false
-	}
-	cb, err := os.ReadFile(commonFile)
-	if err != nil {
-		return worktreeInfo{}, false
-	}
-	rawCommon, _, _ := strings.Cut(string(cb), "\n")
-	rawCommon = strings.TrimSpace(rawCommon)
-	if rawCommon == "" {
-		return worktreeInfo{}, false
-	}
-	if !filepath.IsAbs(rawCommon) {
-		rawCommon = filepath.Join(gitDir, rawCommon)
-	}
-	commonDir := filepath.Clean(rawCommon)
-
 	cdInfo, err := os.Stat(commonDir)
-	if err != nil || !cdInfo.IsDir() || filepath.Base(commonDir) != ".git" {
+	if err != nil || !cdInfo.IsDir() {
 		return worktreeInfo{}, false
 	}
 	if isBareGitConfig(filepath.Join(commonDir, "config")) {
@@ -72,10 +39,6 @@ func resolveWorktree(path string) (worktreeInfo, bool) {
 	}
 
 	mainRepo := filepath.Dir(commonDir)
-	mainInfo, err := os.Stat(mainRepo)
-	if err != nil || !mainInfo.IsDir() {
-		return worktreeInfo{}, false
-	}
 	if canonicalPath(mainRepo) == canonicalPath(path) {
 		return worktreeInfo{}, false
 	}
@@ -94,17 +57,55 @@ func canonicalPath(path string) string {
 	return path
 }
 
-func readWorktreeBranch(headPath string) string {
-	info, err := os.Stat(headPath)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxGitPointerSize {
-		return ""
+// A worktree must have its own regular .git pointer. Metadata in the Git
+// admin directory may be linked. Bound the actual read as well as the stat.
+func readGitFile(path string, limit int64) ([]byte, error) {
+	stat := os.Stat
+	if filepath.Base(path) == ".git" {
+		stat = os.Lstat
 	}
-	b, err := os.ReadFile(headPath)
+	info, err := stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, os.ErrInvalid
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if int64(len(data)) > limit {
+		return nil, os.ErrInvalid
+	}
+	return data, err
+}
+
+func pointerLine(path string) string {
+	data, err := readGitFile(path, maxGitPointerSize)
 	if err != nil {
 		return ""
 	}
-	line, _, _ := strings.Cut(string(b), "\n")
-	line = strings.TrimSpace(line)
+	line, _, _ := strings.Cut(string(data), "\n")
+	return strings.TrimSpace(line)
+}
+
+func pointerPath(dir, file, prefix string) string {
+	raw, ok := strings.CutPrefix(pointerLine(filepath.Join(dir, file)), prefix)
+	raw = strings.TrimSpace(raw)
+	if !ok || raw == "" {
+		return ""
+	}
+	if !filepath.IsAbs(raw) {
+		return filepath.Join(dir, raw)
+	}
+	return filepath.Clean(raw)
+}
+
+func readWorktreeBranch(headPath string) string {
+	line := pointerLine(headPath)
 	rest, ok := strings.CutPrefix(line, "ref:")
 	if !ok {
 		return ""
@@ -117,16 +118,9 @@ func readWorktreeBranch(headPath string) string {
 }
 
 func isBareGitConfig(configPath string) bool {
-	info, err := os.Stat(configPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return false
-	}
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxGitConfigSize {
-		return true
-	}
-	b, err := os.ReadFile(configPath)
+	b, err := readGitFile(configPath, maxGitConfigSize)
 	if err != nil {
-		return true
+		return !errors.Is(err, os.ErrNotExist)
 	}
 	inCore := false
 	bare := false

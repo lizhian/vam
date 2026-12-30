@@ -2,11 +2,13 @@ package projects_test
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"errors"
+	"github.com/lizhian/vam/internal/domain"
 	"github.com/lizhian/vam/internal/instructions"
 	"github.com/lizhian/vam/internal/library"
 	"github.com/lizhian/vam/internal/projects"
@@ -44,10 +46,20 @@ func TestProjectSkillAdditionInheritanceAndExpiration(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(link, "SKILL.md")); err != nil || string(b) != "# Review" {
 		t.Fatalf("link %s %v", b, err)
 	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := m.View(project); err != nil || len(v.Skills) != 1 || !v.Skills[0].Added() || v.Skills[0].Enabled {
+		t.Fatalf("missing link must not erase the project choice: %+v %v", v, err)
+	}
+	m.Sync()
 	store.SetEnabled("source", "review", true)
 	m.Sync()
 	if _, err = os.Lstat(link); !os.IsNotExist(err) {
 		t.Fatal("global skill duplicated")
+	}
+	if v, err := m.View(project); err != nil || len(v.Skills) != 1 || !v.Skills[0].Selected || !v.Skills[0].Global || v.Skills[0].Added() || !v.Skills[0].Enabled {
+		t.Fatalf("inherited skill must keep the project choice: %+v %v", v, err)
 	}
 	store.SetEnabled("source", "review", false)
 	m.Sync()
@@ -148,17 +160,20 @@ func TestProjectInstructionsRequireTakeoverAndProtectExternalEdits(t *testing.T)
 	}
 	library.Data.Enable(id, true)
 	library.Save()
-	if err = m.Sync()[project]; err != nil {
+	if err = m.Sync()[project].Err(); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(target); string(b) != "# Original\n" {
 		t.Fatalf("global duplicated %q", b)
 	}
+	if v, err := m.View(project); err != nil || len(v.Snippets) != 1 || !v.Snippets[0].Selected || !v.Snippets[0].Global || v.Snippets[0].Added() || !v.Snippets[0].Enabled {
+		t.Fatalf("inherited snippet must keep the project choice: %+v %v", v, err)
+	}
 	library.Data.Enable(id, false)
 	library.Save()
 	m.Sync()
 	put(t, target, "# External")
-	if err = m.Sync()[project]; !errors.Is(err, instructions.ErrConflict) {
+	if err = m.Sync()[project].Err(); !errors.Is(err, instructions.ErrConflict) {
 		t.Fatalf("external overwrite: %v", err)
 	}
 	observation, _ = m.Observe(project)
@@ -177,7 +192,7 @@ func TestProjectInstructionsRequireTakeoverAndProtectExternalEdits(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = m.Sync()[project]; err != nil {
+	if err = m.Sync()[project].Err(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -207,7 +222,7 @@ func TestUnavailableProjectIsNotRecreatedAndOtherProjectsUpdate(t *testing.T) {
 	lib.Data.Snippet(id).Body = "Two"
 	lib.Save()
 	results := m.Sync()
-	if results[a] == nil || results[b] != nil {
+	if results[a].Err() == nil || results[b].Err() != nil {
 		t.Fatalf("results %v", results)
 	}
 	if _, err := os.Stat(a); !os.IsNotExist(err) {
@@ -334,7 +349,7 @@ func TestSharedInstructionsReorderRemoveAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = m.Sync()[project]; err != nil {
+	if err = m.Sync()[project].Err(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -404,7 +419,7 @@ func TestConfirmedSnippetIntentSurvivesTakeoverWriteFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = m.Sync()[project]; err != nil {
+	if err = m.Sync()[project].Err(); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(project, "AGENTS.md")); string(b) != "One\n" {
@@ -510,7 +525,7 @@ func TestSyncRewritesLegacyProjectLinksAfterOfflineMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	// First sync while project is still offline: must not create the project directory.
-	if res := m.Sync(); res[project] == nil {
+	if res := m.Sync(); res[project].Err() == nil {
 		t.Fatal("expected error syncing offline project")
 	}
 	if _, err := os.Lstat(project); !os.IsNotExist(err) {
@@ -531,7 +546,7 @@ func TestSyncRewritesLegacyProjectLinksAfterOfflineMigration(t *testing.T) {
 	put(t, filepath.Join(projSkills, "vam@source@conflict"), "mine")
 
 	res := m.Sync()
-	if res[project] == nil {
+	if res[project].Err() == nil {
 		t.Fatal("expected conflict error for vam@source@conflict, got nil")
 	}
 
@@ -638,7 +653,6 @@ func ConfigWithRepo(root string, shared instructions.Config) projects.Config {
 func TestTempConversationDirsCRUDValidationAndCompatibility(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
-	t.Setenv("HOME", home)
 	codexDir := filepath.Join(home, "Documents", "Codex")
 	realAlt := filepath.Join(root, "real-alt")
 	linkAlt := filepath.Join(root, "link-alt")
@@ -652,7 +666,7 @@ func TestTempConversationDirsCRUDValidationAndCompatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := projects.Config{Root: filepath.Join(root, "data"), Skills: filepath.Join(root, "skills")}
+	cfg := projects.Config{Home: home, Root: filepath.Join(root, "data"), Skills: filepath.Join(root, "skills")}
 	// Existing v1 projects.json without tempConversationDirs loads cleanly.
 	put(t, filepath.Join(cfg.Root, "projects.json"), `{"version":1,"projects":{}}`)
 
@@ -676,6 +690,14 @@ func TestTempConversationDirsCRUDValidationAndCompatibility(t *testing.T) {
 		}
 	}
 
+	// The startup home must remain authoritative even if the environment changes.
+	t.Setenv("HOME", filepath.Join(root, "another-home"))
+	if got := m.InitialTempDir("~/Documents/Codex"); got != codexDir {
+		t.Fatalf("picker = %q", got)
+	}
+	if got := m.InitialTempDir(missingDir); got != home {
+		t.Fatalf("picker fallback = %q", got)
+	}
 	// Add with ~/ expansion & trailing slash, plus nonexistent directory (allowed).
 	if err := m.SaveTempConversationDir("", projects.TempConversationDir{Name: " codex临时对话 ", Path: "~/Documents/Codex/"}); err != nil {
 		t.Fatalf("SaveTempConversationDir ~/ failed: %v", err)
@@ -802,5 +824,165 @@ func TestDeleteTempConversationDirPreservesProjectState(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(childDir, "AGENTS.md")); err != nil || string(data) != "Keep me\n" {
 		t.Fatalf("childDir AGENTS.md = %q, %v", data, err)
+	}
+}
+
+func TestProjectSyncAcceptsRelativeLinksAndPreservesRedirectedDirectory(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "repo")
+	cfg := projects.Config{Root: filepath.Join(root, "data"), Skills: filepath.Join(root, "skills")}
+	target := filepath.Join(cfg.Skills, "source", "review")
+	put(t, filepath.Join(target, "SKILL.md"), "# Review")
+	lib, err := library.New(library.Config{Root: cfg.Skills, Tmp: filepath.Join(root, "tmp"), DBPath: filepath.Join(root, "index"), Installer: skillinstall.Npx{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	m, err := projects.Open(cfg, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(project, ".agents", "skills")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(dir, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "vam@source@review")
+	if err := os.Symlink(rel, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetSkill(project, "source", "review", true); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := m.View(project); err != nil || !v.Skills[0].Enabled {
+		t.Fatalf("relative link missing from view: %+v, %v", v, err)
+	}
+	moved := filepath.Join(project, ".agents", "elsewhere")
+	if err := os.Rename(dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, dir); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := m.View(project); err != nil || v.Skills[0].Enabled {
+		t.Fatalf("directory redirect counted as enabled: %+v, %v", v, err)
+	}
+	if err := m.SetSkill(project, "source", "review", false); err == nil {
+		t.Fatal("expected conflict while disabling")
+	}
+	if got, err := os.Readlink(link); err != nil || got != rel {
+		t.Fatalf("redirected link changed: %q, %v", got, err)
+	}
+}
+
+func TestUnavailableSkillCatalogDoesNotRevokeSelections(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		lib  domain.SkillReader
+	}{{"missing", nil}, {"memory fallback", domain.NewMemory()}} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			cfg := projects.Config{
+				Root: filepath.Join(root, "projects"), Skills: filepath.Join(root, "skills"),
+				Instructions: instructions.Config{Root: filepath.Join(root, "instructions"), Target: filepath.Join(root, "global", "AGENTS.md")},
+			}
+			project := filepath.Join(root, "project")
+			dir := filepath.Join(project, ".agents", "skills")
+			link := filepath.Join(dir, "vam@source@review")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(cfg.Skills, "source", "review")
+			put(t, filepath.Join(target, "SKILL.md"), "mine")
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			config := filepath.Join(cfg.Root, "projects.json")
+			body := fmt.Sprintf(`{"version":1,"projects":{%q:{"skills":[{"Source":"source","Name":"review"}],"managed":[{"Source":"source","Name":"review"}]}}}`, project)
+			put(t, config, body)
+			m, err := projects.Open(cfg, tc.lib)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := m.Sync()[project].Err(); err == nil {
+				t.Error("missing catalog reported as successful reconciliation")
+			}
+			if m.Summary(project).Skills != 1 {
+				t.Error("revoked selection in memory")
+			}
+			if got, err := os.ReadFile(config); err != nil || string(got) != body {
+				t.Errorf("changed persisted intent: %q, %v", got, err)
+			}
+			if got, err := os.Readlink(link); err != nil || got != target {
+				t.Errorf("removed link: %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestUnconfirmedSourceCannotChangeProjectState(t *testing.T) {
+	for _, tc := range []struct {
+		selected bool
+		readable int
+	}{{true, 1}, {false, 1}, {true, 0}, {false, 0}} {
+		t.Run(fmt.Sprintf("selected=%v/readable=%d", tc.selected, tc.readable), func(t *testing.T) {
+			home := t.TempDir()
+			cfg := projects.Config{Root: filepath.Join(home, "projects"), Skills: filepath.Join(home, "skills")}
+			project := filepath.Join(home, "repo")
+			const name = "a__@__b"
+			dir := filepath.Join(cfg.Skills, name)
+			put(t, filepath.Join(dir, ".source.json"), `{"previousName":"a__@__b"}`)
+			target := filepath.Join(dir, "review")
+			if tc.readable == 1 {
+				put(t, filepath.Join(target, "SKILL.md"), "mine")
+			} else if err := os.MkdirAll(filepath.Join(target, "SKILL.md"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(dir, "broken", "SKILL.md"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(project, ".agents", "skills", "vam@"+name+"@review")
+			if err := os.MkdirAll(filepath.Dir(link), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			ref := `[{"Source":"a__@__b","Name":"review"}]`
+			choices := "[]"
+			if tc.selected {
+				choices = ref
+			}
+			file := filepath.Join(cfg.Root, "projects.json")
+			original := fmt.Sprintf(`{"version":1,"projects":{%q:{"skills":%s,"managed":%s}}}`, project, choices, ref)
+			put(t, file, original)
+			l, err := library.New(library.Config{Root: cfg.Skills, Tmp: filepath.Join(home, "tmp"), DBPath: filepath.Join(home, "db"), Installer: skillinstall.Npx{}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			if got := l.Catalog(); got.Err == nil || len(got.Sources) != 1 || !got.Sources[0].Unconfirmed || len(got.Sources[0].Skills) != tc.readable {
+				t.Errorf("lost unconfirmed source: %+v", got)
+			}
+			m, err := projects.Open(cfg, l)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := m.SetSkill(project, name, "review", false); err == nil {
+				t.Error("changed an unresolved choice")
+			}
+			if err := m.Sync()[project].Skills; err == nil {
+				t.Error("lost source warning")
+			}
+			if got, err := os.ReadFile(file); err != nil || string(got) != original {
+				t.Errorf("changed selection or ownership: %q, %v", got, err)
+			}
+			if got, err := os.Readlink(link); err != nil || got != target {
+				t.Errorf("lost project link: %q, %v", got, err)
+			}
+		})
 	}
 }

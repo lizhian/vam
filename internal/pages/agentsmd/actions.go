@@ -15,10 +15,21 @@ func (p *Page) Scroll(e gfx.ScrollEvent) gfx.EventResult { return p.editor.scrol
 func (p *Page) Shortcut(e gfx.KeyEvent) gfx.EventResult  { return p.editor.key(e) }
 func (p *Page) Key(e gfx.KeyEvent) gfx.EventResult       { return p.editor.key(e) }
 func (p *Page) TextInput(ctx app.TextInputContext) *app.TextInput {
-	if ctx.ID == p.editor.ids["body"] || ctx.ID == p.editor.ids["title"] {
-		return p.editor.textInput(ctx)
+	v := p.editor
+	if ctx.ID != v.ids.body && ctx.ID != v.ids.title {
+		return p.Base.TextInput(ctx)
 	}
-	return p.fields(ctx)
+	d := v.binding
+	if d == nil || p.store.Data.Snippet(v.selected) == nil {
+		return nil
+	}
+	input, editor := &d.bodyInput, d.body
+	if ctx.ID == v.ids.title {
+		input, editor = &d.titleInput, d.title
+	}
+	input.State = app.TextStateOf(editor)
+	input.NavigationKeys = ctx.NavigationKeys
+	return input
 }
 
 func (p *Page) dropDestination(source, target gfx.ID) (row, string, bool) {
@@ -37,7 +48,7 @@ func (p *Page) dropDestination(source, target gfx.ID) (row, string, bool) {
 	if !found {
 		return src, "", false
 	}
-	if target == p.ids["root"] {
+	if target == p.ids.root {
 		return src, "", true
 	}
 	for _, r := range p.rows {

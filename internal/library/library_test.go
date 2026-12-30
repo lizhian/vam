@@ -103,7 +103,7 @@ func TestInstallMigratesIntoTheLibrary(t *testing.T) {
 		t.Fatalf("a skill's other files were not copied: %v", err)
 	}
 
-	sources := library.Sources()
+	sources := library.Catalog().Sources
 	if len(sources) != 1 {
 		t.Fatalf("source count = %d, want 1", len(sources))
 	}
@@ -144,7 +144,7 @@ func TestInstallRefusesASecondTime(t *testing.T) {
 	if err := library.Install(context.Background(), "a/b", nil); !errors.Is(err, domain.ErrAlreadyInstalled) {
 		t.Fatalf("second install = %v, want ErrAlreadyInstalled", err)
 	}
-	if sources := library.Sources(); len(sources) != 1 {
+	if sources := library.Catalog().Sources; len(sources) != 1 {
 		t.Fatalf("source count after the refused install = %d, want 1", len(sources))
 	}
 }
@@ -172,7 +172,7 @@ func TestInstallFailureLeavesNothing(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(library.config.Root, "a@b")); !os.IsNotExist(err) {
 		t.Fatal("a failed install left a mirror behind")
 	}
-	if sources := library.Sources(); len(sources) != 0 {
+	if sources := library.Catalog().Sources; len(sources) != 0 {
 		t.Fatalf("a failed install left %d sources", len(sources))
 	}
 }
@@ -189,7 +189,7 @@ func TestInstallRefusesAnEmptyRepository(t *testing.T) {
 // TestInstallRefusesBadSkillNames checks that a skill cannot name a directory
 // outside the source it belongs to.
 func TestInstallRefusesBadSkillNames(t *testing.T) {
-	for _, name := range []string{"../escape", "a/b"} {
+	for _, name := range []string{"../escape", "a/b", "bad@name"} {
 		library := newLibrary(t, fakeInstaller{skills: []fakeSkill{
 			{Name: name, Files: map[string]string{"SKILL.md": "# x"}},
 		}})
@@ -226,7 +226,7 @@ func TestScanFindsLocalFolders(t *testing.T) {
 	}
 	library.rebuild()
 
-	sources := library.Sources()
+	sources := library.Catalog().Sources
 	if len(sources) != 1 {
 		t.Fatalf("source count = %d, want 1", len(sources))
 	}
@@ -245,7 +245,7 @@ func TestScanSkipsFoldersWithNoSkill(t *testing.T) {
 		}
 	}
 	library.rebuild()
-	if sources := library.Sources(); len(sources) != 0 {
+	if sources := library.Catalog().Sources; len(sources) != 0 {
 		t.Fatalf("source count = %d, want none", len(sources))
 	}
 }
@@ -277,7 +277,7 @@ func TestIndexFollowsTheDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { second.Close() })
-	if sources := second.Sources(); len(sources) != 1 {
+	if sources := second.Catalog().Sources; len(sources) != 1 {
 		t.Fatalf("source count = %d, want 1 after reopening", len(sources))
 	}
 
@@ -292,7 +292,7 @@ func TestIndexFollowsTheDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { third.Close() })
-	if sources := third.Sources(); len(sources) != 0 {
+	if sources := third.Catalog().Sources; len(sources) != 0 {
 		t.Fatalf("a folder deleted by hand is still listed: %d sources", len(sources))
 	}
 }
@@ -499,5 +499,232 @@ func TestDocumentRefusesALinkThatLeavesTheSkill(t *testing.T) {
 	}
 	if _, err := library.Document("a@b", "tdd", "leak.md"); !errors.Is(err, domain.ErrNoDocument) {
 		t.Fatalf("a link out of the skill was followed: %v", err)
+	}
+}
+
+func TestInstallRechecksDestinationAfterFetch(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	dst := filepath.Join(l.config.Root, "a@b")
+	err := l.Install(t.Context(), "a/b", func(stage domain.Progress) {
+		if stage == domain.ProgressMigrating {
+			if err := os.Mkdir(dst, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	if err == nil {
+		t.Fatal("replaced a directory created during fetch")
+	}
+	if entries, err := os.ReadDir(dst); err != nil || len(entries) != 0 {
+		t.Fatalf("new local directory was modified: %v, %v", entries, err)
+	}
+}
+
+func TestSkillDocumentMustStayWithinItsSkillAfterResolution(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	if err := l.Install(t.Context(), "a/b", nil); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(l.config.Root, "a@b", "tdd")
+	entry := filepath.Join(dir, "SKILL.md")
+	if err := os.Remove(entry); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"notes.md", filepath.Join(dir, "notes.md")} {
+		if err := os.Symlink(target, entry); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.SetEnabled("a@b", "tdd", true); err != nil {
+			t.Fatal("rejected internal link", err)
+		}
+		doc, err := l.Document("a@b", "tdd", "SKILL.md")
+		if err != nil || doc.Body != "notes" {
+			t.Fatalf("local document: %q %v", doc.Body, err)
+		}
+		if err := os.Remove(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("../code-review/SKILL.md", entry); err != nil {
+		t.Fatal(err)
+	}
+	if l.links.Enabled("a@b", "tdd") {
+		t.Error("link escaping the skill counted as enabled")
+	}
+	if err := l.SetEnabled("a@b", "tdd", true); err == nil {
+		t.Error("accepted document outside skill")
+	}
+	if _, err := l.Document("a@b", "tdd", "SKILL.md"); !errors.Is(err, domain.ErrNoDocument) {
+		t.Error("read external document", err)
+	}
+}
+
+func TestRejectReplacedSkillDirectoryWhenFollowingAStaleSelection(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	if err := l.Install(t.Context(), "a/b", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"tdd", "a@b"} {
+		path := filepath.Join(l.config.Root, "a@b", "tdd")
+		if name == "a@b" {
+			path = filepath.Dir(path)
+		}
+		outside := filepath.Join(t.TempDir(), "unrelated")
+		if err := os.Rename(path, outside); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, path); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.Document("a@b", "tdd", "SKILL.md"); !errors.Is(err, domain.ErrNoDocument) {
+			t.Error("read redirected directory", name, err)
+		}
+		if _, err := l.SkillFolder("a@b", "tdd"); !errors.Is(err, domain.ErrNoDocument) {
+			t.Error("revealed redirected directory", name, err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(outside, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestStartupCleanupPreservesUnknownAndRedirectedContent(t *testing.T) {
+	for _, kind := range []string{"dedicated", "redirected", "same-as-library", "same-as-enabled"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			skills, tmp := filepath.Join(root, "skills"), filepath.Join(root, ".tmp")
+			if err := os.Mkdir(skills, 0700); err != nil {
+				t.Fatal(err)
+			}
+			switch kind {
+			case "redirected":
+				target := filepath.Join(root, "personal")
+				if err := os.Mkdir(target, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, tmp); err != nil {
+					t.Fatal(err)
+				}
+			case "same-as-library":
+				tmp = skills
+			default:
+				if err := os.Mkdir(tmp, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var keep, remove []string
+			for _, name := range []string{"fetch-123", "install-456", "update-789"} {
+				if kind == "dedicated" {
+					remove = append(remove, filepath.Join(tmp, name))
+				} else {
+					keep = append(keep, filepath.Join(tmp, name))
+				}
+			}
+			for _, name := range []string{"foreign", "fetch-my-documents", "fetch-01", "install-000000000000001", "update-4294967296"} {
+				keep = append(keep, filepath.Join(tmp, name))
+			}
+			for _, name := range []string{".staging-mine", ".update-notes", ".update-0001", ".staging-000000000000000001"} {
+				keep = append(keep, filepath.Join(skills, name))
+			}
+			for _, path := range append(keep, remove...) {
+				if err := os.Mkdir(path, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(path, "mine"), []byte("data"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			regular := filepath.Join(tmp, "fetch-222")
+			if err := os.WriteFile(regular, []byte("notes"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(tmp, "update-3")
+			if err := os.Symlink(keep[0], link); err != nil {
+				t.Fatal(err)
+			}
+			cfg := Config{Root: skills, Tmp: tmp + string(filepath.Separator), DBPath: filepath.Join(root, "db"), Installer: twoSkills()}
+			if kind == "same-as-enabled" {
+				cfg.EnabledDir = tmp
+			}
+			l, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			for _, path := range keep {
+				if b, err := os.ReadFile(filepath.Join(path, "mine")); err != nil || string(b) != "data" {
+					t.Errorf("removed %s", filepath.Base(path))
+				}
+			}
+			for _, path := range remove {
+				if _, err := os.Lstat(path); !os.IsNotExist(err) {
+					t.Errorf("abandoned download remains: %v", path)
+				}
+			}
+			if b, err := os.ReadFile(regular); err != nil || string(b) != "notes" {
+				t.Error("removed a plain file")
+			}
+			if got, err := os.Readlink(link); err != nil || got != keep[0] {
+				t.Error("removed a symbolic link")
+			}
+		})
+	}
+}
+
+func TestStartupCleanupKeepsTreesUsedByConfiguredPaths(t *testing.T) {
+	for _, kind := range []string{"root", "enabled", "database", "staged-enabled", "staged-temp", "intermediate-link", "offline-alias"} {
+		t.Run(kind, func(t *testing.T) {
+			base := t.TempDir()
+			cfg := Config{Root: filepath.Join(base, "skills"), Tmp: filepath.Join(base, "tmp"), EnabledDir: filepath.Join(base, "enabled"), DBPath: filepath.Join(base, "index.db"), Installer: twoSkills()}
+			work := filepath.Join(cfg.Tmp, "fetch-123")
+			if strings.HasPrefix(kind, "staged-") {
+				work = filepath.Join(cfg.Root, ".staging-123")
+			}
+			data := filepath.Join(work, "data")
+			if err := os.MkdirAll(data, 0700); err != nil {
+				t.Fatal(err)
+			}
+			marker := filepath.Join(data, "mine")
+			if err := os.WriteFile(marker, []byte("preserve"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			symlink := func(target, link string) {
+				t.Helper()
+				if err := os.Symlink(target, link); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch kind {
+			case "root":
+				symlink(work, cfg.Root)
+			case "enabled", "staged-enabled":
+				symlink(data, cfg.EnabledDir)
+			case "database":
+				cfg.DBPath = filepath.Join(data, "index.db")
+			case "staged-temp":
+				symlink(data, cfg.Tmp)
+			case "offline-alias":
+				symlink(filepath.Join(base, "offline"), cfg.EnabledDir)
+			case "intermediate-link":
+				shared := filepath.Join(base, "shared")
+				if err := os.Mkdir(shared, 0700); err != nil {
+					t.Fatal(err)
+				}
+				via := filepath.Join(data, "via")
+				symlink(shared, via)
+				symlink(via, cfg.EnabledDir)
+			}
+			l, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			if body, err := os.ReadFile(marker); err != nil || string(body) != "preserve" {
+				t.Errorf("deleted managed tree: %q %v", body, err)
+			}
+		})
 	}
 }

@@ -5,9 +5,9 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/lizhian/vam/internal/icons"
 	"github.com/lizhian/vam/internal/instructions"
 	"github.com/lizhian/vam/internal/kit"
 	"github.com/lizhian/vam/internal/pages"
@@ -30,10 +30,15 @@ type draft struct {
 	due                 time.Time
 }
 type row struct {
-	instructions.Entry
+	instructions.Snippet
 	id, before, grip, toggle      gfx.ID
 	label, beforeLabel, dragLabel string
 }
+type pageIDs struct {
+	search, root, name, tagQuery gfx.ID
+	add                          kit.IconButtonSpec
+}
+
 type Page struct {
 	pages.Base
 	tree               *gfx.Tree
@@ -42,12 +47,10 @@ type Page struct {
 	store              *instructions.Store
 	loadErr, errorText string
 	saveFailed         bool
-	opened             bool
-	view               instructions.View
+	libraryHidden      bool
 	editor             *editorView
 	drafts             map[string]*draft
-	ids                map[string]gfx.ID
-	fields             app.TextInputProvider
+	ids                pageIDs
 	rows               []row
 	visible            map[string]bool
 	query              string
@@ -70,63 +73,66 @@ type Page struct {
 	dragState          ui.DragState
 	acceptDrop         func(gfx.ID, gfx.ID) bool
 	dropOn             func(gfx.ID, gfx.ID)
-	imageMu            sync.Mutex
-	imageResults       []imageResult
 }
 
 func New(tree *gfx.Tree, scope gfx.Scope, opts Options) *Page {
-	p := &Page{tree: tree, scope: scope, opts: opts, drafts: map[string]*draft{}, ids: map[string]gfx.ID{}}
-	for _, name := range []string{"search", "list", "add", "body", "name", "tags", "tag-query", "root", "resolve", "retry", "preview", "source", "split", "format", "find", "find-prev", "find-next", "find-close", "source-scroll", "preview-scroll", "preview-thumb", "preview-text", "load-images", "links", "copy-code", "title", "splitter"} {
-		p.ids[name] = tree.ID(scope, name)
+	p := &Page{tree: tree, scope: scope, opts: opts, drafts: map[string]*draft{}}
+	p.ids = pageIDs{
+		search: tree.ID(scope, "search"), root: tree.ID(scope, "root"),
+		name: tree.ID(scope, "name"), tagQuery: tree.ID(scope, "tag-query"),
+		add: kit.IconButtonSpec{ID: tree.ID(scope, "add"), Label: "新建片段", Icon: icons.SquarePen},
 	}
-	p.modal = kit.NewModal(tree, scope, "dialog")
-	p.split.Pos = 244
-	p.pane = pages.Pane{Split: &p.split, Min: 196, Draw: p.drawPane}
+	p.modal = p.NewModal(tree, scope, "dialog")
+	p.split.Pos = pages.DefaultPaneWidth
+	p.pane = pages.Pane{Split: &p.split, Draw: p.drawPane}
 	p.editor = newEditor(p, scope)
 	p.tagQuery.Bind(&p.tagEditor)
-	p.fields = ui.Fields(p.Fields()...)
+	p.BindFields(&p.search, &p.name, &p.tagQuery, &p.editor.findField)
 	p.acceptDrop = p.canDrop
 	p.dropOn = p.drop
 	return p
 }
 func (p *Page) Name() string { return "AGENTS.md" }
 func (p *Page) Pane() *pages.Pane {
-	if p.view.Hidden {
+	if p.libraryHidden {
 		return nil
 	}
 	return &p.pane
 }
-func (p *Page) Fields() []*ui.Field {
-	return []*ui.Field{&p.search, &p.name, &p.tagQuery, &p.editor.titleField, &p.editor.findField}
+
+// Load once on first navigation, before the shell asks for the pane.
+// A failed read stays on the retry screen until an explicit retry.
+func (p *Page) Enter() {
+	if p.store == nil {
+		p.loadLibrary()
+	}
 }
-func (p *Page) ensure() {
-	if p.opened {
-		return
-	}
-	p.opened = true
-	config := p.opts.Storage
-	if config.Root == "" {
-		var err error
-		config, err = instructions.DefaultConfig()
-		if err != nil {
-			p.loadErr = err.Error()
-			return
-		}
-	}
+
+func (p *Page) loadLibrary() {
+	p.loadErr = ""
 	var err error
-	p.store, err = instructions.Open(config)
+	p.store, err = instructions.Open(p.opts.Storage)
 	if err != nil {
 		p.loadErr = err.Error()
 		return
 	}
-	p.view = p.store.LoadView()
-	p.split.Pos = p.view.Width
+	view := p.store.LoadView()
+	p.libraryHidden = view.Hidden
+	// Older views may store widths below the current splitter minimum.
+	if view.Width >= 180 {
+		p.split.Pos = view.Width
+	}
 	if err = p.store.Initialize(); err != nil {
 		p.result(err)
 	}
-	p.editor.selected = p.view.Selected
-	p.editor.mode = p.view.Mode
-	p.editor.split.Pos = p.view.EditorSplit
+	p.editor.selected = view.Selected
+	for _, m := range workspaceModes {
+		if m.mode == view.Mode {
+			p.editor.mode = m.mode
+			break
+		}
+	}
+	p.editor.split.Pos = view.EditorSplit
 	if p.store.Data.Snippet(p.editor.selected) == nil {
 		if len(p.store.Data.Snippets) > 0 {
 			p.editor.selected = p.store.Data.Snippets[0].ID
@@ -155,10 +161,19 @@ func (p *Page) rebuild() {
 		return
 	}
 	p.rows = p.rows[:0]
-	for _, e := range p.store.Data.Entries() {
+	for _, e := range p.store.Data.Ordered() {
 		scope := p.tree.Sub(p.scope, p.tree.Name(e.ID))
 		label := "启用片段 " + e.Name
-		p.rows = append(p.rows, row{Entry: e, id: p.tree.ID(scope, "row"), before: p.tree.ID(scope, "before"), grip: p.tree.ID(scope, "grip"), toggle: p.tree.ID(scope, "toggle"), dragLabel: "拖动排序 " + e.Name, label: label, beforeLabel: "移到 " + e.Name + " 之前"})
+		p.rows = append(p.rows, row{
+			Snippet:     *e,
+			id:          p.tree.ID(scope, "row"),
+			before:      p.tree.ID(scope, "before"),
+			grip:        p.tree.ID(scope, "grip"),
+			toggle:      p.tree.ID(scope, "toggle"),
+			dragLabel:   "拖动排序 " + e.Name,
+			label:       label,
+			beforeLabel: "移到 " + e.Name + " 之前",
+		})
 	}
 	p.visible = p.visibleRows()
 	p.upToDate = p.store.UpToDate()
@@ -198,18 +213,27 @@ func (p *Page) save(generate bool) bool {
 	if p.store == nil || p.loadErr != "" {
 		return false
 	}
-	err := p.store.Save()
-	p.saveFailed = err != nil
-	if err == nil && generate {
-		err = p.store.Generate()
+	var err error
+	if generate {
+		var saved bool
+		saved, err = p.store.SaveAndGenerate()
+		p.saveFailed = !saved
+	} else {
+		err = p.store.Save()
+		p.saveFailed = err != nil
 	}
+	p.finishSave(!p.saveFailed, err)
+	return err == nil || errors.Is(err, instructions.ErrConflict)
+}
+
+func (p *Page) finishSave(saved bool, err error) {
 	p.rebuild()
-	if p.opts.OnChange != nil && !p.saveFailed {
+	if saved && p.opts.OnChange != nil {
 		p.opts.OnChange()
 	}
 	p.result(err)
-	return err == nil || errors.Is(err, instructions.ErrConflict)
 }
+
 func (p *Page) flush() bool {
 	if p.store == nil {
 		return p.loadErr == ""
@@ -279,36 +303,28 @@ func (p *Page) autosave(c *gfx.Canvas) {
 		}
 	}
 }
-func (p *Page) BeforeLeave() bool {
+func (p *Page) BeforeLeave() bool { return p.BeforeClose(nil) }
+
+func (p *Page) BeforeClose(resume func()) bool {
 	if p.flush() {
 		p.persistView()
 		return true
 	}
-	p.showClose(nil)
-	return false
-}
-func (p *Page) RequestClose(allow func()) {
-	if p.flush() {
-		p.persistView()
-		allow()
-		return
-	}
-	p.showClose(allow)
-}
-func (p *Page) showClose(allow func()) {
-	p.pendingClose = allow
+	p.pendingClose = resume
 	p.action = "close"
 	p.modal.Open = true
+	return false
 }
+
 func (p *Page) persistView() {
 	if p.store == nil || p.loadErr != "" {
 		return
 	}
-	p.view.Selected = p.editor.selected
-	p.view.Mode = p.editor.mode
-	p.view.Width = p.split.Pos
-	p.view.EditorSplit = p.editor.split.Pos
-	if err := p.store.SaveView(p.view); err != nil {
+	view := instructions.View{
+		Selected: p.editor.selected, Mode: p.editor.mode,
+		Hidden: p.libraryHidden, Width: p.split.Pos, EditorSplit: p.editor.split.Pos,
+	}
+	if err := p.store.SaveView(view); err != nil {
 		p.result(err)
 	}
 }
@@ -318,27 +334,26 @@ func (p *Page) selectSnippet(id string) {
 	}
 	p.tagsOpen = false
 	p.editor.selected = id
-	p.view.Selected = id
 	p.editor.bind()
 	p.persistView()
 }
 func (p *Page) Header(f ui.C, theme gfx.Theme) {}
 func (p *Page) Content(f ui.C, theme gfx.Theme) {
-	p.ensure()
 	if p.loadErr != "" {
 		ui.Column(f).Pad(24).Gap(12).Children(func() {
 			ui.Text(f, "读取指令库失败").Bold()
 			ui.Paragraph(f, p.loadErr, 4).Color(theme.Danger)
 			if ui.Button(f, "重新读取").Clicked() {
-				p.opened = false
-				p.loadErr = ""
+				f.After(p.loadLibrary)
 			}
 		})
 		return
 	}
 	ui.Column(f).Grow(1).FillWidth().Background(theme.Background).PadSides(8, 12, 12, 12).Children(func() {
 		if p.store.Data.Paused || p.errorText != "" || !p.upToDate {
-			ui.Row(f).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+			// This status row occupies the title bar in place of the editor toolbar.
+			_, trailing := f.TitlebarInsets()
+			ui.Row(f).FillWidth().PadRight(trailing).Items(ui.Center).Gap(8).Children(func() {
 				status := "等待重新生成"
 				if p.store.Data.Paused {
 					status = "外部修改 · 已暂停生成"
@@ -370,30 +385,29 @@ func (p *Page) Overlay(c *gfx.Canvas, theme gfx.Theme) {
 	p.editor.paint(c, theme)
 	p.autosave(c)
 	if p.tagsOpen && p.tagFocus {
-		c.RequestFocus(p.ids["tag-query"])
+		c.RequestFocus(p.ids.tagQuery)
 		p.tagFocus = false
 	}
 }
 func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
-	p.ensure()
 	if p.loadErr != "" {
 		return
 	}
 	ui.Column(f).Width(width).Background(theme.Card).PadSides(8, 8, 12, 8).Gap(0).Children(func() {
 		ui.Row(f).FillWidth().Height(24).PadSides(0, 0, 0, 0).Gap(6).MovesWindow().Children(func() {
-			if ui.TextField(f, &p.search, "搜索标题、正文和标签", "搜索片段…", ui.WithID(p.ids["search"])).Basis(0).Grow(1).FillWidth().Height(24).FontSize(12).Changed() {
+			if ui.TextField(f, &p.search, "搜索标题、正文和标签", "搜索片段…", ui.WithID(p.ids.search)).Basis(0).Grow(1).FillWidth().Height(24).FontSize(12).Changed() {
 				p.query = p.search.Text()
 				p.visible = p.visibleRows()
 			}
 
-			if p.icon(f, theme, "add", "新建片段", noteIcons["SquarePen"]) {
+			if kit.IconButton(f, theme, p.ids.add) {
 				p.create()
 			}
 		})
 		ui.Slot(f).Height(7)
 		ui.Divider(f).Background(theme.Border)
 		ui.Slot(f).Height(4)
-		ui.Scroll(f.Key("instruction-list")).Grow(1).FillWidth().HitWith(p.ids["root"], "片段列表", gfx.HitOptions{Role: gfx.RoleGroup, SkipTab: true}).DropTarget(&p.dragState, p.acceptDrop, p.dropOn).Children(func() {
+		ui.Scroll(f.Key("instruction-list")).Grow(1).FillWidth().HitWith(p.ids.root, "片段列表", gfx.HitOptions{Role: gfx.RoleGroup, SkipTab: true}).DropTarget(&p.dragState, p.acceptDrop, p.dropOn).Children(func() {
 			visible := p.visible
 			for i := range p.rows {
 				r := &p.rows[i]
@@ -408,13 +422,11 @@ func (p *Page) drawPane(f ui.C, theme gfx.Theme, width float32) {
 		})
 	})
 }
-func (p *Page) icon(f ui.C, theme gfx.Theme, id, label string, icon gfx.Icon) bool {
-	return iconAction(f, theme, p.ids[id], label, icon)
-}
 func (p *Page) visibleRows() map[string]bool {
 	visible := make(map[string]bool, len(p.rows))
-	for _, r := range p.rows {
-		visible[r.ID] = instructions.Matches(p.store.Data.Snippet(r.ID), p.query)
+	for i := range p.rows {
+		r := &p.rows[i]
+		visible[r.ID] = instructions.Matches(&r.Snippet, p.query)
 	}
 	return visible
 }
@@ -437,7 +449,7 @@ func (p *Page) drawRow(f ui.C, theme gfx.Theme, r *row) {
 				handle = handle.DragSource(&p.dragState)
 			}
 			handle.Children(func() { ui.Text(f, "⠿").FontSize(14).Muted() })
-			ui.Icon(f, noteIcons["MitMarkdown"]).Size(16, 16)
+			ui.Icon(f, icons.MitMarkdown).Size(16, 16)
 			ui.Text(f, r.Name).FontSize(12).Color(theme.Foreground).Ellipsis().FillWidth()
 		}).Clicked() {
 			p.selectSnippet(r.ID)
@@ -480,7 +492,7 @@ func (p *Page) Dialog(f ui.C, theme gfx.Theme) {
 	p.modal.Draw(f, kit.ModalSpec{Title: title, Width: 480}, func() {
 		switch p.action {
 		case "create":
-			ui.TextField(f, &p.name, "名称", "名称", ui.WithID(p.ids["name"])).FillWidth()
+			ui.TextField(f, &p.name, "名称", "名称", ui.WithID(p.ids.name)).FillWidth()
 		case "resolve":
 			ui.Paragraph(f, "AGENTS.md 已被外部修改。选择如何处理后恢复自动生成。", 3)
 		case "close":
@@ -489,7 +501,6 @@ func (p *Page) Dialog(f ui.C, theme gfx.Theme) {
 	}, func() {
 		if ui.Button(f.Key("dialog-cancel"), "取消").Outline().Clicked() {
 			p.modal.Open = false
-			p.pendingClose = nil
 		}
 		switch p.action {
 		case "create":
@@ -512,38 +523,35 @@ func (p *Page) Dialog(f ui.C, theme gfx.Theme) {
 				p.resolve(false)
 			}
 		case "close":
-			if ui.Button(f, "放弃修改").Outline().Clicked() {
+			discard := ui.Button(f, "放弃修改").Outline().Clicked()
+			retry := ui.Button(f.Key("dialog-primary"), "重试保存").Clicked()
+			if discard {
 				p.discard()
-				p.modal.Open = false
-				if p.pendingClose != nil {
-					allow := p.pendingClose
-					p.pendingClose = nil
-					allow()
-				}
 			}
-			if ui.Button(f.Key("dialog-primary"), "重试保存").Clicked() {
-				if p.flush() {
-					p.modal.Open = false
-					if p.pendingClose != nil {
-						allow := p.pendingClose
-						p.pendingClose = nil
-						allow()
-					}
+			if discard || (retry && p.flush()) {
+				p.modal.Open = false
+				if resume := p.pendingClose; resume != nil {
+					p.pendingClose = nil
+					resume()
 				}
 			}
 		}
 	})
+	if !p.modal.Open {
+		p.pendingClose = nil
+	}
 }
+
 func (p *Page) resolve(keep bool) {
 	if !p.flush() {
 		return
 	}
-	err := p.store.Resolve(p.observed, keep)
-	p.result(err)
-	p.rebuild()
-	if err == nil {
+	saved, err := p.store.Resolve(p.observed, keep)
+	p.finishSave(saved, err)
+	if saved {
 		p.modal.Open = false
-	} else if errors.Is(err, instructions.ErrConflict) {
+	}
+	if errors.Is(err, instructions.ErrConflict) {
 		p.resolveDialog()
 	}
 }
@@ -578,6 +586,3 @@ func (p *Page) toggleTag(tag string) {
 	n.Tags = append(n.Tags, tag)
 	p.save(false)
 }
-
-// NeedsAttention reports a failed close whose dialog must be brought into view.
-func (p *Page) NeedsAttention() bool { return p.modal.Open && p.action == "close" }

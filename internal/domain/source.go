@@ -13,6 +13,15 @@ import (
 	"time"
 )
 
+// SkillRef is the stable identity of a skill in a catalog, independent of
+// sort position and display label. Field names are the v1 project wire format.
+type SkillRef struct {
+	Source string `json:"Source"`
+	Name   string `json:"Name"`
+}
+
+func (ref SkillRef) Valid() bool { return ValidSourceName(ref.Source) && ValidSkillName(ref.Name) }
+
 // Skill is one skill a source provides, named as its directory is.
 type Skill struct {
 	Name    string
@@ -28,6 +37,28 @@ type Source struct {
 	Repo        string
 	InstalledAt time.Time
 	Skills      []Skill
+	// Unconfirmed sources can be read, but their directory names are
+	// unsafe as activation, expiration or project selection keys.
+	Unconfirmed bool
+}
+
+// NewRemoteSource compares normalized identities, including legacy URL
+// directories. Keep the exact URL for updates and use shorthand for GitHub.
+func NewRemoteSource(input string, installed []Source) (Source, error) {
+	identity, err := NormalizeSource(input)
+	if err != nil {
+		return Source{}, err
+	}
+	address := strings.TrimSpace(input)
+	if ValidRepo(identity) {
+		address = identity
+	}
+	for _, source := range installed {
+		if existing, err := NormalizeSource(source.Repo); err == nil && existing == identity {
+			return Source{}, fmt.Errorf("%w: %s", ErrAlreadyInstalled, address)
+		}
+	}
+	return Source{Name: SafeName(address), Repo: address}, nil
 }
 
 // Label is what the tree shows: the repository, or the folder's own name for a
@@ -37,27 +68,6 @@ func (s Source) Label() string {
 		return s.Repo
 	}
 	return s.Name
-}
-
-// Match reports whether the source's display label or any of its skills matches
-// query (case-insensitive substring).
-func (s Source) Match(query string) bool {
-	if containsFold(s.Label(), query) {
-		return true
-	}
-	for _, skill := range s.Skills {
-		if skill.Match(query) {
-			return true
-		}
-	}
-	return false
-}
-
-// Match reports whether the skill's name contains query, ignoring case.
-func (s Skill) Match(query string) bool { return containsFold(s.Name, query) }
-
-func containsFold(text, query string) bool {
-	return strings.Contains(strings.ToLower(text), strings.ToLower(query))
 }
 
 // repoPattern is the shape of a repository the application accepts: one slash,

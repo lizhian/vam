@@ -33,7 +33,7 @@ func TestUpdateSourceOnlyReplacesTheTarget(t *testing.T) {
 			if !slices.Equal(installer.addresses, []string{target}) {
 				t.Fatalf("fetched %v, want just %q", installer.addresses, target)
 			}
-			sources := library.Sources()
+			sources := library.Catalog().Sources
 			if len(sources) != len(addresses) {
 				t.Fatalf("sources after updating %q = %+v", target, sources)
 			}
@@ -79,7 +79,7 @@ func TestUpdateBringsTheSourceInLineWithTheRemote(t *testing.T) {
 		{Name: "tdd", Files: map[string]string{"SKILL.md": "# tdd, rewritten"}},
 	}}
 
-	results := library.UpdateAll(context.Background(), nil)
+	results := batchResults(t, library.UpdateAll(context.Background(), nil))
 	if len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("results = %+v, want one success", results)
 	}
@@ -95,7 +95,7 @@ func TestUpdateBringsTheSourceInLineWithTheRemote(t *testing.T) {
 	if string(data) != "# tdd, rewritten" {
 		t.Fatalf("SKILL.md = %q, want what the repository has now", data)
 	}
-	if sources := library.Sources(); len(sources) != 1 || len(sources[0].Skills) != 1 {
+	if sources := library.Catalog().Sources; len(sources) != 1 || len(sources[0].Skills) != 1 {
 		t.Fatalf("sources = %+v, want one source holding one skill", sources)
 	}
 }
@@ -110,11 +110,11 @@ func TestUpdateKeepsASourceThatFailed(t *testing.T) {
 	failure := errors.New("no network")
 	library.config.Installer = fakeInstaller{err: failure}
 
-	results := library.UpdateAll(context.Background(), nil)
+	results := batchResults(t, library.UpdateAll(context.Background(), nil))
 	if len(results) != 1 || !errors.Is(results[0].Err, failure) {
 		t.Fatalf("results = %+v, want the failure", results)
 	}
-	if sources := library.Sources(); len(sources) != 1 || len(sources[0].Skills) != 2 {
+	if sources := library.Catalog().Sources; len(sources) != 1 || len(sources[0].Skills) != 2 {
 		t.Fatalf("sources = %+v, want the source untouched", sources)
 	}
 }
@@ -130,7 +130,7 @@ func TestUpdateCarriesOnPastAFailure(t *testing.T) {
 	}
 	library.config.Installer = fakeInstaller{err: errors.New("no network")}
 
-	results := library.UpdateAll(context.Background(), nil)
+	results := batchResults(t, library.UpdateAll(context.Background(), nil))
 	if len(results) != 2 {
 		t.Fatalf("results = %+v, want one per source", results)
 	}
@@ -154,7 +154,7 @@ func TestUpdateSkipsLocalSources(t *testing.T) {
 	}
 	library.rebuild()
 
-	if results := library.UpdateAll(context.Background(), nil); len(results) != 0 {
+	if results := batchResults(t, library.UpdateAll(context.Background(), nil)); len(results) != 0 {
 		t.Fatalf("results = %+v, want none: a local source has nothing to fetch", results)
 	}
 }
@@ -170,16 +170,16 @@ func TestUpdateStopsWhenCancelled(t *testing.T) {
 	library.config.Installer = blockingInstaller{started: started}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan []domain.UpdateResult, 1)
+	done := make(chan domain.UpdateBatch, 1)
 	go func() { done <- library.UpdateAll(ctx, nil) }()
 	<-started
 	cancel()
-	results := <-done
+	results := batchResults(t, <-done)
 
 	if len(results) != 1 || !errors.Is(results[0].Err, context.Canceled) {
 		t.Fatalf("results = %+v, want the source reported as cancelled", results)
 	}
-	if sources := library.Sources(); len(sources) != 1 || len(sources[0].Skills) != 2 {
+	if sources := library.Catalog().Sources; len(sources) != 1 || len(sources[0].Skills) != 2 {
 		t.Fatalf("sources = %+v, want the source untouched", sources)
 	}
 }
@@ -238,5 +238,66 @@ func TestNewClearsTheLeftoversOfASwap(t *testing.T) {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("%s was left behind", filepath.Base(path))
 		}
+	}
+}
+
+func TestInstallAndUpdateStopBeforeCommitOnCancellation(t *testing.T) {
+	for _, op := range []string{"install", "update"} {
+		t.Run(op, func(t *testing.T) {
+			l := newLibrary(t, twoSkills())
+			if op == "update" {
+				if err := l.Install(t.Context(), "a/b", nil); err != nil {
+					t.Fatal(err)
+				}
+				l.config.Installer = fakeInstaller{skills: []fakeSkill{{Name: "other", Files: map[string]string{"SKILL.md": "new"}}}}
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var stages []domain.Progress
+			report := func(stage domain.Progress) {
+				stages = append(stages, stage)
+				if stage == domain.ProgressMigrating {
+					cancel()
+				}
+			}
+			var err error
+			if op == "install" {
+				err = l.Install(ctx, "a/b", report)
+			} else {
+				err = l.UpdateSource(ctx, "a@b", func(p domain.UpdateProgress) { report(p.Stage) }).Err
+			}
+			if !errors.Is(err, context.Canceled) || !slices.Equal(stages, []domain.Progress{domain.ProgressPreparing, domain.ProgressMigrating}) {
+				t.Errorf("published after cancellation: %v, %v", stages, err)
+			}
+			if got := l.Catalog().Sources; op == "install" && len(got) != 0 || op == "update" && (len(got) != 1 || !slices.Equal(names(got[0]), []string{"code-review", "tdd"})) {
+				t.Errorf("cancellation changed installed sources: %+v", got)
+			}
+			if entries, err := os.ReadDir(l.config.Tmp); err != nil || len(entries) != 0 {
+				t.Fatalf("temporary entries: %v, %v", entries, err)
+			}
+		})
+	}
+}
+
+func batchResults(t testing.TB, batch domain.UpdateBatch) []domain.UpdateResult {
+	t.Helper()
+	if batch.ScanErr != nil {
+		t.Fatal(batch.ScanErr)
+	}
+	return batch.Results
+}
+
+func TestUpdateBatchKeepsCatalogFailureOutsideSourceResults(t *testing.T) {
+	l := newLibrary(t, twoSkills())
+	if err := l.Install(t.Context(), "a/b", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(l.config.Root, ".previous-unrecognized", "possible-old-skill"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	l.config.Installer = fakeInstaller{err: errors.New("offline")}
+	batch := l.UpdateAll(t.Context(), nil)
+	if batch.ScanErr == nil || len(batch.Results) != 1 || batch.Results[0].Source != "a/b" || batch.Results[0].Err == nil {
+		t.Fatalf("wrong failure scope: %+v", batch)
 	}
 }

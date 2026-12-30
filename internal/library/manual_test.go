@@ -34,7 +34,7 @@ func TestInstallFromARealRepository(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sources := store.Sources()
+	sources := store.Catalog().Sources
 	if len(sources) != 1 {
 		t.Fatalf("source count = %d, want 1", len(sources))
 	}

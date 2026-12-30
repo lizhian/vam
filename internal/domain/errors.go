@@ -6,7 +6,8 @@ import "errors"
 // the desktop cannot do. The interface turns these into sentences; the raw
 // messages are for logs and tests.
 var (
-	ErrExpired = errors.New("技能已过期，请先取消过期标记")
+	ErrLibraryUnavailable = errors.New("技能库不可用，已暂停项目技能同步")
+	ErrExpired            = errors.New("技能已过期，请先取消过期标记")
 	// ErrEmptyRepo is what Install returns when it is given nothing to install.
 	ErrEmptyRepo = errors.New("domain: empty repository")
 	// ErrBadRepo is what Install returns for an invalid remote source.

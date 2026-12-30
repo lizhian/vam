@@ -1,6 +1,7 @@
 package kit
 
 import (
+	"github.com/lizhian/vam/internal/icons"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 )
@@ -59,4 +60,21 @@ func (spec IconButtonSpec) tint(theme gfx.Theme) gfx.Color {
 		color.Alpha *= 0.5
 	}
 	return color
+}
+
+// FoldButton takes one observation per visible group. An empty result
+// disables the action, and one open group makes the next action collapse.
+type FoldButton struct{ visible, open bool }
+
+func (b *FoldButton) Include(open bool) {
+	b.visible = true
+	b.open = b.open || open
+}
+
+func (b FoldButton) Draw(f ui.C, theme gfx.Theme, id gfx.ID) (expand, clicked bool) {
+	spec := IconButtonSpec{ID: id, Label: "全部展开", Icon: icons.ChevronsUpDown, Disabled: !b.visible}
+	if b.open {
+		spec.Label, spec.Icon = "全部收起", icons.ChevronsDownUp
+	}
+	return !b.open, IconButton(f, theme, spec)
 }

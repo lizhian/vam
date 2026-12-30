@@ -112,3 +112,17 @@ func TestCharacterCountIncludesFullFileAndSkipsWhitespace(t *testing.T) {
 		}
 	}
 }
+
+func TestDocumentWithHeading(t *testing.T) {
+	d := Document{Description: "Summary", Body: "Body"}
+	if got := d.WithHeading("directory"); got != "# directory\n\nSummary\n\nBody" {
+		t.Fatalf("fallback: %q", got)
+	}
+	d.Name = "Declared"
+	if got := d.WithHeading("directory"); got != "# Declared\n\nSummary\n\nBody" {
+		t.Fatalf("declared: %q", got)
+	}
+	if got := (Document{Body: "Body"}).WithHeading(""); got != "Body" {
+		t.Fatalf("empty heading: %q", got)
+	}
+}

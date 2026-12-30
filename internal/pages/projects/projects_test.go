@@ -5,10 +5,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lizhian/vam/internal/domain"
 	"github.com/lizhian/vam/internal/instructions"
 	model "github.com/lizhian/vam/internal/projects"
 	"github.com/vivaui/viva/gfx"
 )
+
+func projectListPage(home string) *Page {
+	tree := new(gfx.Tree)
+	return &Page{tree: tree, scope: tree.Feature("projects"), home: home}
+}
 
 func TestShortenAndLowPriorityPath(t *testing.T) {
 	home := filepath.Join(string(filepath.Separator), "Users", "alice")
@@ -54,9 +60,9 @@ func TestBuildSortAndFilterProjects(t *testing.T) {
 	summaries := map[string]model.ProjectSummary{
 		wtConfigured: {Skills: 1},
 	}
-	nodes := buildProjectTree(raw, home, func(path string) model.ProjectSummary {
+	nodes := projectListPage(home).buildProjectTree(raw, func(path string) model.ProjectSummary {
 		return summaries[path]
-	}, func(string) gfx.ID { return gfx.ID{} }, func(string) gfx.ID { return gfx.ID{} })
+	})
 
 	wantOrder := []string{alpha, zeta, root, scratch, wtConfigured, home}
 	if len(nodes) != len(wantOrder) {
@@ -69,10 +75,10 @@ func TestBuildSortAndFilterProjects(t *testing.T) {
 	}
 
 	var common []string
-	var vis projectNodeVisibility
+
 	for _, node := range nodes {
-		computeNodeVisibility(node, projectFilterCommon, "", &vis)
-		if vis.show {
+		node.filter(projectFilterCommon, "")
+		if node.show {
 			common = append(common, node.Path)
 		}
 	}
@@ -82,8 +88,8 @@ func TestBuildSortAndFilterProjects(t *testing.T) {
 
 	var configured []string
 	for _, node := range nodes {
-		computeNodeVisibility(node, projectFilterConfigured, "", &vis)
-		if vis.show {
+		node.filter(projectFilterConfigured, "")
+		if node.show {
 			configured = append(configured, node.Path)
 		}
 	}
@@ -93,8 +99,8 @@ func TestBuildSortAndFilterProjects(t *testing.T) {
 
 	var searched []string
 	for _, node := range nodes {
-		computeNodeVisibility(node, projectFilterCommon, "s1", &vis)
-		if vis.show {
+		node.filter(projectFilterCommon, "s1")
+		if node.show {
 			searched = append(searched, node.Path)
 		}
 	}
@@ -128,9 +134,9 @@ func TestWorktreeTreeGroupingVisibilitySortingAndCount(t *testing.T) {
 		alpha:        {Skills: 1},
 		wtZetaBranch: {Skills: 1},
 	}
-	nodes := buildProjectTree(raw, home, func(path string) model.ProjectSummary {
+	nodes := projectListPage(home).buildProjectTree(raw, func(path string) model.ProjectSummary {
 		return summaries[path]
-	}, nil, nil)
+	})
 
 	// Recency elevates unconfigured zeta (subtree max t3) above configured older alpha (t1),
 	// followed by zero-time orphanWt, and low-priority scratch last despite t3.
@@ -149,8 +155,8 @@ func TestWorktreeTreeGroupingVisibilitySortingAndCount(t *testing.T) {
 	}
 
 	zetaNode := nodes[0]
-	if !zetaNode.HasConfiguredChild || !zetaNode.SubtreeLastActive.Equal(t3) || zetaNode.Badge != "" {
-		t.Fatalf("unexpected zeta flags/badge: %+v", zetaNode)
+	if !zetaNode.HasConfiguredChild || !zetaNode.SubtreeLastActive.Equal(t3) || zetaNode.Summary.Configured() {
+		t.Fatalf("unexpected zeta configuration: %+v", zetaNode)
 	}
 	if len(zetaNode.Children) != 2 {
 		t.Fatalf("len(zeta.Children) = %d, want 2", len(zetaNode.Children))
@@ -164,20 +170,20 @@ func TestWorktreeTreeGroupingVisibilitySortingAndCount(t *testing.T) {
 	}
 
 	// 常用 keeps non-low-priority zeta and its hidden-dir worktrees, while hiding scratch.
-	var vis projectNodeVisibility
+
 	commonVisibleTotal := 0
 	for _, node := range nodes {
-		computeNodeVisibility(node, projectFilterCommon, "", &vis)
-		if node.Path == scratch && vis.show {
+		node.filter(projectFilterCommon, "")
+		if node.Path == scratch && node.show {
 			t.Fatal("scratch should stay hidden in 常用")
 		}
 		if node.Path == zeta {
-			if !vis.show || vis.visibleChildren != 2 || vis.childCountLabel != "2" {
-				t.Fatalf("zeta common visibility = %+v", vis)
+			if !node.show || node.visibleChildren != 2 || node.childCountLabel != "2" {
+				t.Fatalf("zeta common visibility = %+v", node)
 			}
 		}
-		if vis.show {
-			commonVisibleTotal += 1 + vis.visibleChildren
+		if node.show {
+			commonVisibleTotal += 1 + node.visibleChildren
 		}
 	}
 	if commonVisibleTotal != 5 {
@@ -185,65 +191,59 @@ func TestWorktreeTreeGroupingVisibilitySortingAndCount(t *testing.T) {
 	}
 
 	// 已配置 retains unconfigured parent zeta with only configured child wtZetaBranch (index 1).
-	computeNodeVisibility(zetaNode, projectFilterConfigured, "", &vis)
-	if !vis.show || vis.parentMatch || !vis.childMatched || vis.visibleChildren != 1 || vis.childCountLabel != "1" {
-		t.Fatalf("zeta configured visibility = %+v", vis)
+	zetaNode.filter(projectFilterConfigured, "")
+	if !zetaNode.show || zetaNode.parentMatch || !zetaNode.childMatched || zetaNode.visibleChildren != 1 || zetaNode.childCountLabel != "1" {
+		t.Fatalf("zeta configured visibility = %+v", zetaNode)
 	}
-	if vis.children[0] || !vis.children[1] {
-		t.Fatalf("zeta configured children = %v, want [false true]", vis.children)
+	if zetaNode.Children[0].show || !zetaNode.Children[1].show {
+		t.Fatalf("zeta configured children = %v, want [false true]", zetaNode.Children)
 	}
 
 	// Search matching parent shows parent + all children; childMatched stays false if children don't match.
-	computeNodeVisibility(zetaNode, projectFilterCommon, "documents/zeta", &vis)
-	if !vis.show || !vis.parentMatch || vis.childMatched || vis.visibleChildren != 2 {
-		t.Fatalf("parent search visibility = %+v", vis)
+	zetaNode.filter(projectFilterCommon, "documents/zeta")
+	if !zetaNode.show || !zetaNode.parentMatch || zetaNode.childMatched || zetaNode.visibleChildren != 2 {
+		t.Fatalf("parent search visibility = %+v", zetaNode)
 	}
 
 	// Search matching only child (by branch or dir basename) shows parent context and only matching child.
 	for _, q := range []string{"feat/tree-ui", "hash-1"} {
-		computeNodeVisibility(zetaNode, projectFilterCommon, q, &vis)
-		if !vis.show || vis.parentMatch || !vis.childMatched || vis.visibleChildren != 1 || vis.children[0] || !vis.children[1] {
-			t.Fatalf("child search %q visibility = %+v", q, vis)
+		zetaNode.filter(projectFilterCommon, q)
+		if !zetaNode.show || zetaNode.parentMatch || !zetaNode.childMatched || zetaNode.visibleChildren != 1 || zetaNode.Children[0].show || !zetaNode.Children[1].show {
+			t.Fatalf("child search %q visibility = %+v", q, zetaNode)
 		}
 	}
 
 	// Expansion state defaults and filter override behavior.
-	p := &Page{
-		nodes: nodes,
-		visibleNodes: func() []projectNodeVisibility {
-			out := make([]projectNodeVisibility, len(nodes))
-			for i, n := range nodes {
-				computeNodeVisibility(n, projectFilterCommon, "", &out[i])
-			}
-			return out
-		}(),
-	}
-	if !p.isProjectNodeOpen(zetaNode, p.visibleNodes[0]) {
+	p := &Page{}
+	zetaNode.filter(projectFilterCommon, "")
+	if !p.isProjectNodeOpen(zetaNode) {
 		t.Fatal("parent with configured child should default open")
 	}
 	unconfiguredParent := zetaNode
 	unconfiguredParent.HasConfiguredChild = false
-	if p.isProjectNodeOpen(unconfiguredParent, p.visibleNodes[0]) {
+	if p.isProjectNodeOpen(unconfiguredParent) {
 		t.Fatal("parent without configured child should default collapsed")
 	}
-	computeNodeVisibility(unconfiguredParent, projectFilterCommon, "feat/tree-ui", &vis)
-	p.projectQuery = "feat/tree-ui"
-	if !p.isProjectNodeOpen(unconfiguredParent, vis) {
+	unconfiguredParent.filter(projectFilterCommon, "feat/tree-ui")
+	p.projectSearch.Field.SetText("feat/tree-ui")
+	p.projectSearch.Update()
+	if !p.isProjectNodeOpen(unconfiguredParent) {
 		t.Fatal("child-matched search should auto-expand collapsed parent")
 	}
 }
 
 func TestSourceGroupingSortingAndMatching(t *testing.T) {
 	skills := []model.Skill{
-		{SkillRef: model.SkillRef{Source: "z-local", Name: "off"}, SourceLabel: "z-local"},
-		{SkillRef: model.SkillRef{Source: "z-local", Name: "glob"}, SourceLabel: "z-local", Global: true, Enabled: true},
-		{SkillRef: model.SkillRef{Source: "a@repo", Name: "off"}, SourceLabel: "a/repo"},
-		{SkillRef: model.SkillRef{Source: "a@repo", Name: "glob"}, SourceLabel: "a/repo", Global: true, Enabled: true},
-		{SkillRef: model.SkillRef{Source: "a@repo", Name: "added"}, SourceLabel: "a/repo", Selected: true, Enabled: true},
-		{SkillRef: model.SkillRef{Source: "b@repo", Name: "plain"}, SourceLabel: "b/repo"},
+		{SkillRef: domain.SkillRef{Source: "z-local", Name: "off"}, SourceLabel: "z-local"},
+		{SkillRef: domain.SkillRef{Source: "z-local", Name: "glob"}, SourceLabel: "z-local", Activation: model.Activation{Global: true, Enabled: true}},
+		{SkillRef: domain.SkillRef{Source: "a@repo", Name: "off"}, SourceLabel: "a/repo"},
+		{SkillRef: domain.SkillRef{Source: "a@repo", Name: "glob"}, SourceLabel: "a/repo", Activation: model.Activation{Selected: true, Global: true, Enabled: true}},
+		{SkillRef: domain.SkillRef{Source: "a@repo", Name: "added"}, SourceLabel: "a/repo", Activation: model.Activation{Selected: true, Enabled: true}},
+		{SkillRef: domain.SkillRef{Source: "b@repo", Name: "plain"}, SourceLabel: "b/repo"},
 	}
 
-	groups, enabled := buildSourceGroups(skills, nil, nil, nil)
+	p := projectListPage("")
+	groups, enabled := p.buildSourceGroups(skills)
 	if enabled != 3 {
 		t.Fatalf("enabled = %d, want 3", enabled)
 	}
@@ -260,33 +260,47 @@ func TestSourceGroupingSortingAndMatching(t *testing.T) {
 		t.Fatalf("SummaryLabel = %q", groups[0].SummaryLabel)
 	}
 
-	p := &Page{}
 	if !p.isGroupOpen(groups[0]) || p.isGroupOpen(groups[1]) || p.isGroupOpen(groups[2]) {
 		t.Fatalf("unexpected default expansion: %v %v %v", p.isGroupOpen(groups[0]), p.isGroupOpen(groups[1]), p.isGroupOpen(groups[2]))
 	}
-	if !matchSkill(groups[0], groups[0].Skills[0], statusFilterAdded, "") {
-		t.Fatal("added skill should match statusFilterAdded")
-	}
-	if matchSkill(groups[0], groups[0].Skills[1], statusFilterAdded, "") {
-		t.Fatal("global skill should not match statusFilterAdded")
-	}
-	if !matchSkill(groups[0], groups[0].Skills[2], statusFilterAll, "a/repo") {
-		t.Fatal("source label query should match skill")
+	p.groups = groups
+	for _, tc := range []struct {
+		query  string
+		status statusFilter
+		want   [3]bool
+	}{
+		{"", statusFilterAdded, [3]bool{true, false, false}},
+		{"a/repo", statusFilterAll, [3]bool{true, true, true}},
+		{"A/REPO", statusFilterEnabled, [3]bool{true, true, false}},
+		{"a@repo", statusFilterAll, [3]bool{}},
+		{"OFF", statusFilterAll, [3]bool{false, false, true}},
+	} {
+		p.statusFilter = tc.status
+		p.itemSearch.Field.SetText(tc.query)
+		p.itemSearch.Update()
+		p.filterItems()
+		got := groups[0].Skills
+		if visible := [3]bool{got[0].Visible, got[1].Visible, got[2].Visible}; visible != tc.want || groups[0].Visible != (tc.want != [3]bool{}) {
+			t.Errorf("%q status %v: %v, group visible %t", tc.query, tc.status, visible, groups[0].Visible)
+		}
 	}
 }
 
 func TestSnippetFilterPreservesOrder(t *testing.T) {
-	items, enabled := buildSnippetItems([]model.Snippet{
+	p := projectListPage("")
+	items, enabled := p.buildSnippetItems([]model.Snippet{
 		{ID: "1", Name: "First", Body: "one"},
-		{ID: "2", Name: "Second", Body: "two", Global: true, Enabled: true},
-		{ID: "3", Name: "Third", Body: "three", Selected: true, Enabled: true},
-	}, nil, nil)
+		{ID: "2", Name: "Second", Body: "two", Activation: model.Activation{Global: true, Enabled: true}},
+		{ID: "3", Name: "Third", Body: "three", Activation: model.Activation{Selected: true, Enabled: true}},
+	})
 	if enabled != 2 {
 		t.Fatalf("enabled = %d, want 2", enabled)
 	}
+	p.tab, p.statusFilter, p.snippets = tabInstructions, statusFilterEnabled, items
+	p.filterItems()
 	var names []string
 	for _, item := range items {
-		if matchSnippet(item, statusFilterEnabled, "") {
+		if item.Visible {
 			names = append(names, item.Name)
 		}
 	}
@@ -294,15 +308,51 @@ func TestSnippetFilterPreservesOrder(t *testing.T) {
 		t.Fatalf("enabled snippet order = %v, want [Second Third]", names)
 	}
 
-	retained := buildRetainedItems([]instructions.Snippet{
+	retained := p.buildRetainedItems([]instructions.Snippet{
 		{ID: "r1", Name: "Original", Body: "body", Enabled: true},
 		{ID: "r2", Name: "External", Body: "ext", Enabled: false},
-	}, nil)
-	if matchRetained(retained[0], statusFilterAdded, "") {
+	})
+	p.retained = retained
+	p.statusFilter = statusFilterAdded
+	p.filterItems()
+	if retained[0].Visible || !items[2].Visible || items[1].Visible {
 		t.Fatal("retained should not match statusFilterAdded")
 	}
-	if !matchRetained(retained[0], statusFilterEnabled, "") || matchRetained(retained[1], statusFilterEnabled, "") {
+	p.statusFilter = statusFilterEnabled
+	p.filterItems()
+	if !retained[0].Visible || retained[1].Visible {
 		t.Fatal("retained enabled filter mismatch")
+	}
+}
+
+func TestInstructionSearchCombinesTitleOrBodyWithStatus(t *testing.T) {
+	p := projectListPage("")
+	p.tab = tabInstructions
+	p.snippets, _ = p.buildSnippetItems([]model.Snippet{
+		{ID: "s", Name: "Shared", Body: "正文 A", Activation: model.Activation{Selected: true, Enabled: true}},
+	})
+	p.retained = p.buildRetainedItems([]instructions.Snippet{
+		{ID: "r", Name: "Original", Body: "正文 B", Enabled: true},
+	})
+	for _, tc := range []struct {
+		query            string
+		status           statusFilter
+		shared, retained bool
+	}{
+		{"  SHARED ", statusFilterAll, true, false},
+		{"oRiGiNaL", statusFilterAll, false, true},
+		{"正文", statusFilterEnabled, true, true},
+		{"正文", statusFilterAdded, true, false},
+		{"正文 b", statusFilterEnabled, false, true},
+		{"SHARED正文", statusFilterAll, false, false},
+	} {
+		p.statusFilter = tc.status
+		p.itemSearch.Field.SetText(tc.query)
+		p.itemSearch.Update()
+		p.filterItems()
+		if p.snippets[0].Visible != tc.shared || p.retained[0].Visible != tc.retained {
+			t.Errorf("%q status %v: shared=%v retained=%v", tc.query, tc.status, p.snippets[0].Visible, p.retained[0].Visible)
+		}
 	}
 }
 
@@ -328,9 +378,9 @@ func TestTempConversationDirTreeGroupingSortingAndVisibility(t *testing.T) {
 	summaries := map[string]model.ProjectSummary{
 		childA: {Skills: 1},
 	}
-	nodes := buildProjectTree(raw, home, func(path string) model.ProjectSummary {
+	nodes := projectListPage(home).buildProjectTree(raw, func(path string) model.ProjectSummary {
 		return summaries[path]
-	}, nil, nil)
+	})
 
 	// Subtree max recency (t3) elevates dotTemp above normal (t2), followed by zero-time emptyGroup;
 	// LowPriority is false for dotTemp even though it sits under ~/.t3.
@@ -354,42 +404,97 @@ func TestTempConversationDirTreeGroupingSortingAndVisibility(t *testing.T) {
 		t.Fatalf("child[1] = %+v", groupNode.Children[1])
 	}
 
-	var vis projectNodeVisibility
 	// 常用 keeps dotTemp and its children even under dot-dir ~/.t3.
-	computeNodeVisibility(groupNode, projectFilterCommon, "", &vis)
-	if !vis.show || vis.visibleChildren != 2 || vis.childCountLabel != "2" {
-		t.Fatalf("common visibility = %+v", vis)
+	groupNode.filter(projectFilterCommon, "")
+	if !groupNode.show || groupNode.visibleChildren != 2 || groupNode.childCountLabel != "2" {
+		t.Fatalf("common visibility = %+v", groupNode)
 	}
 
 	// Default expansion: collapsed when unconfigured, open when child configured or matched in search.
-	p := &Page{nodes: nodes, visibleNodes: []projectNodeVisibility{vis, {}, {}}}
-	if !p.isProjectNodeOpen(groupNode, vis) {
+	p := &Page{}
+	if !p.isProjectNodeOpen(groupNode) {
 		t.Fatal("group with configured child should default open")
 	}
 	unconfigured := groupNode
 	unconfigured.HasConfiguredChild = false
-	if p.isProjectNodeOpen(unconfigured, vis) {
+	if p.isProjectNodeOpen(unconfigured) {
 		t.Fatal("unconfigured group should default collapsed")
 	}
 
 	// Search by group name shows parent + all children.
-	computeNodeVisibility(unconfigured, projectFilterCommon, "codex临时", &vis)
-	if !vis.show || !vis.parentMatch || vis.visibleChildren != 2 {
-		t.Fatalf("group name search visibility = %+v", vis)
+	unconfigured.filter(projectFilterCommon, "codex临时")
+	if !unconfigured.show || !unconfigured.parentMatch || unconfigured.visibleChildren != 2 {
+		t.Fatalf("group name search visibility = %+v", unconfigured)
 	}
 	// Search by child relative path auto-expands collapsed parent and narrows to matching child.
-	computeNodeVisibility(unconfigured, projectFilterCommon, "sub/chat-b", &vis)
-	p.projectQuery = "sub/chat-b"
-	if !vis.show || vis.parentMatch || !vis.childMatched || vis.visibleChildren != 1 || !vis.children[0] || vis.children[1] {
-		t.Fatalf("child rel search visibility = %+v", vis)
+	unconfigured.filter(projectFilterCommon, "sub/chat-b")
+	p.projectSearch.Field.SetText("sub/chat-b")
+	p.projectSearch.Update()
+	if !unconfigured.show || unconfigured.parentMatch || !unconfigured.childMatched || unconfigured.visibleChildren != 1 || !unconfigured.Children[0].show || unconfigured.Children[1].show {
+		t.Fatalf("child rel search visibility = %+v", unconfigured)
 	}
-	if !p.isProjectNodeOpen(unconfigured, vis) {
+	if !p.isProjectNodeOpen(unconfigured) {
 		t.Fatal("child-matched search should auto-expand group")
 	}
 
 	// 已配置 filter retains parent context and only configured childA (index 1).
-	computeNodeVisibility(groupNode, projectFilterConfigured, "", &vis)
-	if !vis.show || vis.parentMatch || !vis.childMatched || vis.visibleChildren != 1 || vis.children[0] || !vis.children[1] {
-		t.Fatalf("configured filter visibility = %+v", vis)
+	groupNode.filter(projectFilterConfigured, "")
+	if !groupNode.show || groupNode.parentMatch || !groupNode.childMatched || groupNode.visibleChildren != 1 || groupNode.Children[0].show || !groupNode.Children[1].show {
+		t.Fatalf("configured filter visibility = %+v", groupNode)
+	}
+}
+
+func TestLowPriorityProjectFiltersDoNotInheritSiblingMatches(t *testing.T) {
+	node := projectNode{projectItem: projectItem{LowPriority: true, SearchBlob: "parent"},
+		Children: []projectItem{
+			{LowPriority: true, SearchBlob: "child"},
+			{LowPriority: true, SearchBlob: "configured", Summary: model.ProjectSummary{Skills: 1}},
+			{SearchBlob: "ordinary"},
+		},
+	}
+
+	for _, tc := range []struct {
+		filter         projectFilter
+		query          string
+		parent, expand bool
+		children       [3]bool
+	}{
+		{projectFilterCommon, "", false, false, [3]bool{false, true, true}},
+		{projectFilterConfigured, "", false, true, [3]bool{false, true, false}},
+		{projectFilterAll, "", true, false, [3]bool{true, true, true}},
+		{projectFilterConfigured, "parent", true, false, [3]bool{true, true, true}},
+		{projectFilterCommon, "child", false, true, [3]bool{true, false, false}},
+		{projectFilterCommon, "missing", false, false, [3]bool{}},
+	} {
+		node.filter(tc.filter, tc.query)
+		visible := [3]bool{node.Children[0].show, node.Children[1].show, node.Children[2].show}
+		if visible != tc.children || node.parentMatch != tc.parent || node.childMatched != tc.expand || node.show != (tc.parent || visible != [3]bool{}) {
+			t.Errorf("filter %d query %q: %+v", tc.filter, tc.query, node)
+		}
+		if !node.show && (node.childCountLabel != "" || node.visibleChildren != 0) {
+			t.Error("stale count")
+		}
+	}
+}
+
+func TestActivationBadgeAndPreviewUseTheSameState(t *testing.T) {
+	for _, theme := range []gfx.Theme{gfx.LightTheme(), gfx.DarkTheme()} {
+		for _, tc := range []struct {
+			state           model.Activation
+			badge, subtitle string
+			color           gfx.Color
+		}{
+			{model.Activation{Global: true, Selected: true, Enabled: true}, "全局", "全局继承", theme.MutedForeground},
+			{model.Activation{Selected: true, Enabled: true}, "追加", "项目追加", theme.Success},
+			{model.Activation{Selected: true}, "追加未生效", "追加未生效", theme.Danger},
+		} {
+			label := describeActivation(tc.state)
+			if label.badge != tc.badge || label.subtitle != tc.subtitle || label.color(theme) != tc.color {
+				t.Errorf("%+v: got %q and %q with color %v", tc.state, label.badge, label.subtitle, label.color(theme))
+			}
+		}
+	}
+	if label := describeActivation(model.Activation{}); label.badge != "" || label.subtitle != "" {
+		t.Fatal("unselected entry has an origin")
 	}
 }
