@@ -1,9 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
-	_ "embed"
+	"embed"
 	"image"
 	"image/draw"
 	"image/png"
@@ -24,8 +23,10 @@ import (
 	"github.com/lizhian/vam/internal/storage"
 )
 
-//go:embed assets/app-icon.png
-var appIconPNG []byte
+// Keep both notices in every distributed executable, including standalone builds.
+//
+//go:embed assets/app-icon.png LICENSE internal/icons/LICENSE
+var appFiles embed.FS
 
 func main() {
 	home, err := os.UserHomeDir()
@@ -96,7 +97,12 @@ func openStore(config library.Config) domain.Store {
 // loadAppIcon supplies straight RGBA pixels to Viva for unbundled development
 // runs. Packaged applications use the same PNG through viva.toml.
 func loadAppIcon() (app.WindowIcon, error) {
-	source, err := png.Decode(bytes.NewReader(appIconPNG))
+	icon, err := appFiles.Open("assets/app-icon.png")
+	if err != nil {
+		return app.WindowIcon{}, err
+	}
+	defer icon.Close()
+	source, err := png.Decode(icon)
 	if err != nil {
 		return app.WindowIcon{}, err
 	}
